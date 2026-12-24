@@ -1,0 +1,636 @@
+use crate::cursor::{self, CursorController};
+use crate::types::GamepadInfo;
+use gilrs::{Axis, Button, Event, EventType, GamepadId, Gilrs};
+use std::collections::HashMap;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Zona muerta del stick izquierdo para navegación por direcciones.
+pub const STICK_DEADZONE: f32 = 0.35;
+
+const REPEAT_DELAY: Duration = Duration::from_millis(400);
+const REPEAT_INTERVAL: Duration = Duration::from_millis(120);
+const OVERLAY_HOLD: Duration = Duration::from_millis(900);
+const POLL_INTERVAL: Duration = Duration::from_millis(8);
+
+/// Detecta el layout del mando por su nombre.
+pub fn detect_layout(name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    if [
+        "dualshock",
+        "dualsense",
+        "playstation",
+        "sony",
+        "ps4",
+        "ps5",
+    ]
+    .iter()
+    .any(|key| lower.contains(key))
+    {
+        "ps"
+    } else if ["xbox", "xinput", "microsoft", "8bitdo", "generic x-box"]
+        .iter()
+        .any(|key| lower.contains(key))
+    {
+        "xbox"
+    } else {
+        "generic"
+    }
+}
+
+/// Dirección dominante del stick izquierdo (Y positivo = arriba en gilrs/Linux).
+pub fn stick_direction(x: f32, y: f32, deadzone: f32) -> Option<&'static str> {
+    if x.abs() < deadzone && y.abs() < deadzone {
+        return None;
+    }
+    if y.abs() >= x.abs() {
+        Some(if y > 0.0 { "up" } else { "down" })
+    } else {
+        Some(if x > 0.0 { "right" } else { "left" })
+    }
+}
+
+fn cursor_axis(value: f32) -> i32 {
+    (value.clamp(-1.0, 1.0) * 1000.0).round() as i32
+}
+
+fn input_mode(cursor_active: bool) -> &'static str {
+    if cursor_active {
+        "cursor"
+    } else {
+        "game"
+    }
+}
+
+fn button_action(button: Button, cursor_active: bool) -> Option<&'static str> {
+    match (cursor_active, button) {
+        // En modo cursor solo se conservan Y (abrir OSK) y el combo overlay.
+        (true, Button::North) => Some("y"),
+        (false, Button::South) => Some("confirm"),
+        (false, Button::East) => Some("back"),
+        (false, Button::West) => Some("x"),
+        (false, Button::North) => Some("y"),
+        (false, Button::LeftTrigger) => Some("lb"),
+        (false, Button::RightTrigger) => Some("rb"),
+        (false, Button::Start) => Some("start"),
+        (false, Button::Select) => Some("select"),
+        _ => None,
+    }
+}
+
+/// Repetición con retardo inicial para navegación direccional.
+struct DirectionRepeat {
+    dir: Option<&'static str>,
+    next_repeat: Instant,
+}
+
+impl DirectionRepeat {
+    fn new(now: Instant) -> Self {
+        Self {
+            dir: None,
+            next_repeat: now,
+        }
+    }
+
+    /// Cambia de dirección sin emitir nada (p. ej. al entrar en modo cursor).
+    fn reset_silent(&mut self) {
+        self.dir = None;
+    }
+
+    /// Fija la dirección deseada; devuelve acción solo si cambió.
+    fn set(&mut self, next: Option<&'static str>, now: Instant) -> Option<&'static str> {
+        if next != self.dir {
+            self.dir = next;
+            self.next_repeat = now + REPEAT_DELAY;
+            next
+        } else {
+            None
+        }
+    }
+
+    /// Devuelve la dirección a repetir cuando vence el temporizador.
+    fn tick(&mut self, now: Instant) -> Option<&'static str> {
+        let dir = self.dir?;
+        if now >= self.next_repeat {
+            self.next_repeat = now + REPEAT_INTERVAL;
+            Some(dir)
+        } else {
+            None
+        }
+    }
+}
+
+struct PadState {
+    select_held: bool,
+    start_held: bool,
+    combo_since: Option<Instant>,
+    combo_fired: bool,
+    dpad: [bool; 4], // up, down, left, right
+    stick_x: f32,
+    stick_y: f32,
+    repeat: DirectionRepeat,
+}
+
+impl PadState {
+    fn new(now: Instant) -> Self {
+        Self {
+            select_held: false,
+            start_held: false,
+            combo_since: None,
+            combo_fired: false,
+            dpad: [false; 4],
+            stick_x: 0.0,
+            stick_y: 0.0,
+            repeat: DirectionRepeat::new(now),
+        }
+    }
+
+    fn dpad_slot(button: Button) -> Option<usize> {
+        match button {
+            Button::DPadUp => Some(0),
+            Button::DPadDown => Some(1),
+            Button::DPadLeft => Some(2),
+            Button::DPadRight => Some(3),
+            _ => None,
+        }
+    }
+
+    fn dpad_dir(&self) -> Option<&'static str> {
+        if self.dpad[0] {
+            Some("up")
+        } else if self.dpad[1] {
+            Some("down")
+        } else if self.dpad[2] {
+            Some("left")
+        } else if self.dpad[3] {
+            Some("right")
+        } else {
+            None
+        }
+    }
+}
+
+fn layout_of_gamepad(gp: &gilrs::Gamepad<'_>) -> &'static str {
+    let mut layout = detect_layout(gp.os_name());
+    if layout == "generic" {
+        layout = detect_layout(gp.name());
+    }
+    if layout == "generic" {
+        layout = detect_layout(gp.map_name().unwrap_or(""));
+    }
+    layout
+}
+
+fn collect_controllers(gilrs: &Gilrs) -> Vec<GamepadInfo> {
+    let mut list: Vec<(usize, GamepadInfo)> = gilrs
+        .gamepads()
+        .map(|(id, gp)| {
+            let raw = usize::from(id);
+            let name = if gp.os_name().is_empty() {
+                gp.name().to_string()
+            } else {
+                gp.os_name().to_string()
+            };
+            (
+                raw,
+                GamepadInfo {
+                    id: raw,
+                    name,
+                    layout: layout_of_gamepad(&gp).to_string(),
+                },
+            )
+        })
+        .collect();
+    list.sort_by_key(|(raw, _)| *raw);
+    list.into_iter()
+        .enumerate()
+        .map(|(player, (_, mut info))| {
+            info.id = player;
+            info
+        })
+        .collect()
+}
+
+/// Índice de jugador (0..n, en orden estable de IDs de gilrs) y layout.
+fn player_layout(gilrs: &Gilrs, id: GamepadId) -> (usize, &'static str) {
+    let mut ids: Vec<usize> = gilrs.gamepads().map(|(gid, _)| usize::from(gid)).collect();
+    ids.sort_unstable();
+    let player = ids
+        .iter()
+        .position(|&raw| raw == usize::from(id))
+        .unwrap_or(0);
+    let layout = gilrs
+        .connected_gamepad(id)
+        .map(|gp| layout_of_gamepad(&gp))
+        .unwrap_or("generic");
+    (player, layout)
+}
+
+struct Runtime<F, G, H> {
+    gilrs: Gilrs,
+    cursor: Arc<CursorController>,
+    on_action: F,
+    on_input: G,
+    on_controllers: H,
+    controllers: Arc<Mutex<Vec<GamepadInfo>>>,
+    pads: HashMap<GamepadId, PadState>,
+    cursor_was_enabled: bool,
+}
+
+impl<F, G, H> Runtime<F, G, H>
+where
+    F: Fn(usize, &str, &str),
+    G: Fn(&str, &str),
+    H: Fn(Vec<GamepadInfo>),
+{
+    fn refresh_controllers(&mut self) {
+        let list = collect_controllers(&self.gilrs);
+        *self
+            .controllers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = list.clone();
+        (self.on_controllers)(list);
+    }
+
+    fn reset_cursor_axes(&self) {
+        self.cursor.left_x.store(0, Ordering::Relaxed);
+        self.cursor.left_y.store(0, Ordering::Relaxed);
+        self.cursor.right_y.store(0, Ordering::Relaxed);
+    }
+
+    fn check_cursor_transition(&mut self) {
+        let enabled = self.cursor.is_enabled();
+        if enabled == self.cursor_was_enabled {
+            return;
+        }
+        self.cursor_was_enabled = enabled;
+        self.reset_cursor_axes();
+        for pad in self.pads.values_mut() {
+            pad.repeat.reset_silent();
+        }
+    }
+
+    fn handle_event(&mut self, ev: Event) {
+        let now = Instant::now();
+        match ev.event {
+            EventType::Connected => {
+                self.refresh_controllers();
+            }
+            EventType::Disconnected => {
+                self.pads.remove(&ev.id);
+                self.reset_cursor_axes();
+                self.refresh_controllers();
+            }
+            EventType::ButtonPressed(button, _) => {
+                let (player, layout) = player_layout(&self.gilrs, ev.id);
+                let cursor_active = self.cursor.is_enabled();
+                {
+                    let pad = self.pads.entry(ev.id).or_insert_with(|| PadState::new(now));
+                    match button {
+                        Button::Select => {
+                            pad.select_held = true;
+                            if pad.start_held && pad.combo_since.is_none() {
+                                pad.combo_since = Some(now);
+                            }
+                        }
+                        Button::Start => {
+                            pad.start_held = true;
+                            if pad.select_held && pad.combo_since.is_none() {
+                                pad.combo_since = Some(now);
+                            }
+                        }
+                        _ => {}
+                    }
+                    if let Some(slot) = PadState::dpad_slot(button) {
+                        pad.dpad[slot] = true;
+                    }
+                }
+
+                if cursor_active {
+                    match button {
+                        Button::South => cursor::click_left(),
+                        Button::East => cursor::send_esc(),
+                        Button::West => cursor::send_space(),
+                        _ => {}
+                    }
+                }
+
+                (self.on_input)(input_mode(cursor_active), layout);
+                if let Some(action) = button_action(button, cursor_active) {
+                    (self.on_action)(player, action, layout);
+                }
+                self.sync_direction(ev.id, now);
+            }
+            EventType::ButtonReleased(button, _) => {
+                let cursor_active = self.cursor.is_enabled();
+                if let Some(pad) = self.pads.get_mut(&ev.id) {
+                    match button {
+                        Button::Select => {
+                            pad.select_held = false;
+                            pad.combo_since = None;
+                            pad.combo_fired = false;
+                        }
+                        Button::Start => {
+                            pad.start_held = false;
+                            pad.combo_since = None;
+                            pad.combo_fired = false;
+                        }
+                        _ => {}
+                    }
+                    if let Some(slot) = PadState::dpad_slot(button) {
+                        pad.dpad[slot] = false;
+                    }
+                }
+                if !cursor_active {
+                    self.sync_direction(ev.id, now);
+                }
+            }
+            EventType::AxisChanged(axis, value, _) => {
+                let cursor_active = self.cursor.is_enabled();
+                match axis {
+                    Axis::LeftStickX => {
+                        self.pads
+                            .entry(ev.id)
+                            .or_insert_with(|| PadState::new(now))
+                            .stick_x = value;
+                        if cursor_active {
+                            self.cursor
+                                .left_x
+                                .store(cursor_axis(value), Ordering::Relaxed);
+                        }
+                    }
+                    Axis::LeftStickY => {
+                        self.pads
+                            .entry(ev.id)
+                            .or_insert_with(|| PadState::new(now))
+                            .stick_y = value;
+                        if cursor_active {
+                            self.cursor
+                                .left_y
+                                .store(cursor_axis(value), Ordering::Relaxed);
+                        }
+                    }
+                    Axis::RightStickY if cursor_active => {
+                        self.cursor
+                            .right_y
+                            .store(cursor_axis(value), Ordering::Relaxed);
+                    }
+                    _ => {}
+                }
+
+                let (_, layout) = player_layout(&self.gilrs, ev.id);
+                (self.on_input)(input_mode(cursor_active), layout);
+                if !cursor_active {
+                    self.sync_direction(ev.id, now);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn sync_direction(&mut self, id: GamepadId, now: Instant) {
+        let cursor_active = self.cursor.is_enabled();
+        let next = match self.pads.get(&id) {
+            Some(pad) if !cursor_active => pad
+                .dpad_dir()
+                .or_else(|| stick_direction(pad.stick_x, pad.stick_y, STICK_DEADZONE)),
+            _ => None,
+        };
+        let action = self
+            .pads
+            .get_mut(&id)
+            .and_then(|pad| pad.repeat.set(next, now));
+        if let Some(action) = action {
+            let (player, layout) = player_layout(&self.gilrs, id);
+            (self.on_action)(player, action, layout);
+        }
+    }
+
+    /// Temporizadores: combo Select+Start (>=900 ms) y auto-repetición direccional.
+    fn tick(&mut self, now: Instant) {
+        let cursor_active = self.cursor.is_enabled();
+        let ids: Vec<GamepadId> = self.pads.keys().copied().collect();
+        for id in ids {
+            let (overlay, direction) = {
+                let Some(pad) = self.pads.get_mut(&id) else {
+                    continue;
+                };
+                let mut overlay = false;
+                if pad.select_held && pad.start_held && !pad.combo_fired {
+                    if let Some(since) = pad.combo_since {
+                        if now.saturating_duration_since(since) >= OVERLAY_HOLD {
+                            pad.combo_fired = true;
+                            overlay = true;
+                        }
+                    }
+                }
+                let desired = if cursor_active {
+                    None
+                } else {
+                    pad.dpad_dir()
+                        .or_else(|| stick_direction(pad.stick_x, pad.stick_y, STICK_DEADZONE))
+                };
+                let direction = match pad.repeat.set(desired, now) {
+                    Some(action) => Some(action),
+                    None => pad.repeat.tick(now),
+                };
+                (overlay, direction)
+            };
+            if overlay || direction.is_some() {
+                let (player, layout) = player_layout(&self.gilrs, id);
+                if overlay {
+                    (self.on_action)(player, "overlay", layout);
+                }
+                if let Some(action) = direction {
+                    (self.on_action)(player, action, layout);
+                }
+            }
+        }
+    }
+}
+
+pub struct GamepadService;
+
+impl GamepadService {
+    /// Arranca el hilo dedicado de `gilrs`. Devuelve la lista compartida de mandos.
+    pub fn start<F, G, H>(
+        cursor: Arc<CursorController>,
+        on_action: F,
+        on_input: G,
+        on_controllers: H,
+    ) -> Arc<Mutex<Vec<GamepadInfo>>>
+    where
+        F: Fn(usize, &str, &str) + Send + 'static,
+        G: Fn(&str, &str) + Send + 'static,
+        H: Fn(Vec<GamepadInfo>) + Send + 'static,
+    {
+        let controllers = Arc::new(Mutex::new(Vec::new()));
+        let thread_controllers = controllers.clone();
+
+        let spawned = thread::Builder::new()
+            .name("gamepad-gilrs".to_string())
+            .spawn(move || {
+                let gilrs = match Gilrs::new() {
+                    Ok(gilrs) => gilrs,
+                    Err(err) => {
+                        eprintln!("[gamepad] gilrs no disponible: {}", err);
+                        (on_controllers)(Vec::new());
+                        return;
+                    }
+                };
+                let cursor_was_enabled = cursor.is_enabled();
+                let mut runtime = Runtime {
+                    gilrs,
+                    cursor,
+                    on_action,
+                    on_input,
+                    on_controllers,
+                    controllers: thread_controllers,
+                    pads: HashMap::new(),
+                    cursor_was_enabled,
+                };
+                runtime.refresh_controllers();
+
+                loop {
+                    runtime.check_cursor_transition();
+                    if let Some(ev) = runtime.gilrs.next_event_blocking(Some(POLL_INTERVAL)) {
+                        runtime.handle_event(ev);
+                    }
+                    runtime.tick(Instant::now());
+                }
+            });
+
+        if let Err(err) = spawned {
+            eprintln!("[gamepad] no se pudo crear el hilo de mandos: {}", err);
+        }
+        controllers
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_detection_ps_xbox_generic() {
+        for name in [
+            "DualShock 4",
+            "Sony DualSense Wireless Controller",
+            "PlayStation 5 Controller",
+            "PS4 Controller",
+            "PS5 Controller",
+            "Wireless Controller (PS4)",
+        ] {
+            assert_eq!(detect_layout(name), "ps", "nombre: {}", name);
+        }
+        for name in [
+            "Xbox Wireless Controller",
+            "Microsoft X-Box 360 pad",
+            "XInput Gamepad",
+            "8BitDo Ultimate Wireless",
+            "Generic X-Box pad",
+            "xbox series x controller",
+        ] {
+            assert_eq!(detect_layout(name), "xbox", "nombre: {}", name);
+        }
+        for name in [
+            "Logitech F310",
+            "Nintendo Switch Pro Controller",
+            "Vendor 1234 Gamepad",
+            "",
+        ] {
+            assert_eq!(detect_layout(name), "generic", "nombre: {}", name);
+        }
+    }
+
+    #[test]
+    fn stick_direction_respects_deadzone_and_dominant_axis() {
+        assert_eq!(stick_direction(0.0, 0.0, STICK_DEADZONE), None);
+        assert_eq!(stick_direction(0.30, -0.20, STICK_DEADZONE), None);
+        assert_eq!(stick_direction(0.0, 0.80, STICK_DEADZONE), Some("up"));
+        assert_eq!(stick_direction(0.0, -0.80, STICK_DEADZONE), Some("down"));
+        assert_eq!(stick_direction(-0.80, 0.0, STICK_DEADZONE), Some("left"));
+        assert_eq!(stick_direction(0.80, 0.0, STICK_DEADZONE), Some("right"));
+        // Eje dominante en diagonales.
+        assert_eq!(stick_direction(0.40, 0.90, STICK_DEADZONE), Some("up"));
+        assert_eq!(stick_direction(-0.90, 0.40, STICK_DEADZONE), Some("left"));
+        assert_eq!(stick_direction(0.90, -0.40, STICK_DEADZONE), Some("right"));
+        // Justo en el umbral cuenta como activo.
+        assert_eq!(stick_direction(0.0, 0.35, STICK_DEADZONE), Some("up"));
+        assert_eq!(stick_direction(0.35, 0.0, STICK_DEADZONE), Some("right"));
+    }
+
+    #[test]
+    fn direction_repeat_emits_initial_then_repeats() {
+        let start = Instant::now();
+        let mut repeat = DirectionRepeat::new(start);
+
+        assert_eq!(repeat.set(Some("up"), start), Some("up"));
+        assert_eq!(
+            repeat.set(Some("up"), start + Duration::from_millis(50)),
+            None
+        );
+        assert_eq!(repeat.tick(start + Duration::from_millis(399)), None);
+        assert_eq!(repeat.tick(start + Duration::from_millis(400)), Some("up"));
+        assert_eq!(repeat.tick(start + Duration::from_millis(450)), None);
+        assert_eq!(repeat.tick(start + Duration::from_millis(520)), Some("up"));
+        // Cambio de dirección: emisión inmediata y reinicio del retardo.
+        assert_eq!(
+            repeat.set(Some("down"), start + Duration::from_millis(530)),
+            Some("down")
+        );
+        assert_eq!(repeat.tick(start + Duration::from_millis(600)), None);
+        assert_eq!(
+            repeat.tick(start + Duration::from_millis(930)),
+            Some("down")
+        );
+        // Soltar: sin más repeticiones.
+        assert_eq!(repeat.set(None, start + Duration::from_millis(940)), None);
+        assert_eq!(repeat.tick(start + Duration::from_secs(5)), None);
+        // Reset silencioso no emite.
+        assert_eq!(
+            repeat.set(Some("left"), start + Duration::from_secs(6)),
+            Some("left")
+        );
+        repeat.reset_silent();
+        assert_eq!(
+            repeat.set(Some("left"), start + Duration::from_secs(7)),
+            Some("left")
+        );
+    }
+
+    #[test]
+    fn button_mapping_differs_with_cursor_mode() {
+        // Modo normal.
+        assert_eq!(button_action(Button::South, false), Some("confirm"));
+        assert_eq!(button_action(Button::East, false), Some("back"));
+        assert_eq!(button_action(Button::West, false), Some("x"));
+        assert_eq!(button_action(Button::North, false), Some("y"));
+        assert_eq!(button_action(Button::LeftTrigger, false), Some("lb"));
+        assert_eq!(button_action(Button::RightTrigger, false), Some("rb"));
+        assert_eq!(button_action(Button::Start, false), Some("start"));
+        assert_eq!(button_action(Button::Select, false), Some("select"));
+        assert_eq!(button_action(Button::DPadUp, false), None);
+
+        // Modo cursor: solo Y y overlay (gestionado aparte) siguen emitiendo acción.
+        assert_eq!(button_action(Button::North, true), Some("y"));
+        assert_eq!(button_action(Button::South, true), None);
+        assert_eq!(button_action(Button::East, true), None);
+        assert_eq!(button_action(Button::West, true), None);
+        assert_eq!(button_action(Button::Start, true), None);
+        assert_eq!(button_action(Button::Select, true), None);
+        assert_eq!(button_action(Button::LeftTrigger, true), None);
+    }
+
+    #[test]
+    fn cursor_axis_scaling() {
+        assert_eq!(cursor_axis(0.0), 0);
+        assert_eq!(cursor_axis(1.0), 1000);
+        assert_eq!(cursor_axis(-1.0), -1000);
+        assert_eq!(cursor_axis(0.5), 500);
+        assert_eq!(cursor_axis(-0.2504), -250);
+        assert_eq!(cursor_axis(3.0), 1000);
+    }
+}

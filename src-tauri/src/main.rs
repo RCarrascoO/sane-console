@@ -1,13 +1,379 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod config;
+mod cursor;
+mod gamepad;
+mod launcher;
+mod library;
+mod modes;
+mod spotifast;
+mod types;
+
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::Mutex;
+
+use crate::cursor::CursorController;
+use crate::gamepad::GamepadService;
+use crate::launcher::SessionManager;
+use crate::modes::InhibitGuard;
+use crate::types::{
+    ActiveSession, AppConfig, ConsoleState, GameEntry, GamepadInfo, GamingProfile, MediaApp, Mode,
+    NowPlaying, OutputInfo,
+};
+
+struct AppState {
+    cfg: AppConfig,
+    mode: Mutex<Mode>,
+    profile: Mutex<GamingProfile>,
+    inhibit: Mutex<InhibitGuard>,
+    sessions: SessionManager,
+    cursor: Arc<CursorController>,
+    controllers: Arc<StdMutex<Vec<GamepadInfo>>>,
+}
+
+#[derive(Clone, Serialize)]
+struct GamepadActionPayload<'a> {
+    player: usize,
+    action: &'a str,
+    layout: &'a str,
+}
+
+#[derive(Clone, Serialize)]
+struct InputDevicePayload<'a> {
+    mode: &'a str,
+    layout: &'a str,
+}
+
+#[derive(Clone, Serialize)]
+struct ModeChangedPayload {
+    mode: Mode,
+    profile: GamingProfile,
+}
+
+impl AppState {
+    async fn snapshot(&self) -> ConsoleState {
+        let mode = *self.mode.lock().await;
+        let profile = *self.profile.lock().await;
+        let inhibit_active = self.inhibit.lock().await.is_active();
+        let controllers = self
+            .controllers
+            .lock()
+            .map(|c| c.clone())
+            .unwrap_or_default();
+        let active_session = self.sessions.current().await;
+        let outputs = modes::get_niri_outputs().await;
+
+        ConsoleState {
+            mode,
+            profile,
+            controllers,
+            active_session,
+            outputs,
+            inhibit_active,
+        }
+    }
+}
+
 #[tauri::command]
-fn ping() -> &'static str {
-    "pong"
+async fn get_state(state: State<'_, AppState>) -> Result<ConsoleState, String> {
+    Ok(state.snapshot().await)
+}
+
+#[tauri::command]
+async fn get_config(state: State<'_, AppState>) -> Result<AppConfig, String> {
+    Ok(state.cfg.clone())
+}
+
+#[tauri::command]
+async fn get_niri_outputs() -> Result<Vec<OutputInfo>, String> {
+    Ok(modes::get_niri_outputs().await)
+}
+
+#[tauri::command]
+async fn switch_mode(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mode: Mode,
+    profile: Option<GamingProfile>,
+) -> Result<ConsoleState, String> {
+    let target_profile = match profile {
+        Some(p) => p,
+        None => *state.profile.lock().await,
+    };
+
+    if mode != Mode::Gaming {
+        state.cursor.set_enabled(false);
+    }
+
+    {
+        let mut inhibit = state.inhibit.lock().await;
+        modes::apply_mode(mode, target_profile, &state.cfg, &mut inhibit).await?;
+    }
+
+    *state.mode.lock().await = mode;
+    *state.profile.lock().await = target_profile;
+
+    let _ = app.emit(
+        "mode-changed",
+        ModeChangedPayload {
+            mode,
+            profile: target_profile,
+        },
+    );
+
+    Ok(state.snapshot().await)
+}
+
+#[tauri::command]
+async fn set_gaming_profile(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    profile: GamingProfile,
+) -> Result<ConsoleState, String> {
+    *state.profile.lock().await = profile;
+    let current_mode = *state.mode.lock().await;
+
+    if current_mode == Mode::Gaming {
+        let mut inhibit = state.inhibit.lock().await;
+        modes::apply_mode(Mode::Gaming, profile, &state.cfg, &mut inhibit).await?;
+    }
+
+    let _ = app.emit(
+        "mode-changed",
+        ModeChangedPayload {
+            mode: current_mode,
+            profile,
+        },
+    );
+
+    Ok(state.snapshot().await)
+}
+
+#[tauri::command]
+async fn list_games(state: State<'_, AppState>) -> Result<Vec<GameEntry>, String> {
+    Ok(library::scan_all(&state.cfg))
+}
+
+#[tauri::command]
+async fn list_media_apps(state: State<'_, AppState>) -> Result<Vec<MediaApp>, String> {
+    Ok(library::list_media_apps(&state.cfg))
+}
+
+#[tauri::command]
+async fn launch_game(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    gamescope: Option<bool>,
+) -> Result<ActiveSession, String> {
+    let game = library::scan_all(&state.cfg)
+        .into_iter()
+        .find(|g| g.id == id)
+        .ok_or_else(|| format!("Juego no encontrado: {id}"))?;
+
+    let app_exit = app.clone();
+    let session = state
+        .sessions
+        .launch_game(&game, &state.cfg, gamescope, move || {
+            let _ = app_exit.emit("session-changed", Option::<ActiveSession>::None);
+            tauri::async_runtime::spawn(async {
+                let _ = modes::focus_console().await;
+            });
+        })
+        .await?;
+
+    let _ = app.emit("session-changed", Some(&session));
+    Ok(session)
+}
+
+#[tauri::command]
+async fn launch_media(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<ActiveSession, String> {
+    let media = library::list_media_apps(&state.cfg)
+        .into_iter()
+        .find(|m| m.id == id)
+        .ok_or_else(|| format!("App media no encontrada: {id}"))?;
+
+    let app_exit = app.clone();
+    let session = state
+        .sessions
+        .launch_media(&media, Arc::clone(&state.cursor), move || {
+            let _ = app_exit.emit("session-changed", Option::<ActiveSession>::None);
+            tauri::async_runtime::spawn(async {
+                let _ = modes::focus_console().await;
+            });
+        })
+        .await?;
+
+    let _ = app.emit("session-changed", Some(&session));
+    Ok(session)
+}
+
+#[tauri::command]
+async fn launch_pepomote(state: State<'_, AppState>) -> Result<(), String> {
+    state.sessions.launch_pepomote(&state.cfg.paths.pepomote_bin).await
+}
+
+#[tauri::command]
+async fn close_active_session(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.sessions.close_active(Arc::clone(&state.cursor)).await?;
+    let _ = app.emit("session-changed", Option::<ActiveSession>::None);
+    let _ = modes::focus_console().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn focus_console() -> Result<(), String> {
+    modes::focus_console().await
+}
+
+#[tauri::command]
+async fn spotifast_status(state: State<'_, AppState>) -> Result<NowPlaying, String> {
+    Ok(spotifast::get_status(&state.cfg.paths.spotifast_bin).await)
+}
+
+#[tauri::command]
+async fn spotifast_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    action: String,
+    value: Option<String>,
+) -> Result<NowPlaying, String> {
+    let np = spotifast::run_command(&state.cfg.paths.spotifast_bin, &action, value.as_deref()).await?;
+    let _ = app.emit("spotifast-changed", &np);
+    Ok(np)
+}
+
+#[tauri::command]
+async fn spotifast_play_search(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    query: String,
+    kind: Option<String>,
+) -> Result<NowPlaying, String> {
+    let np = spotifast::play_search(&state.cfg.paths.spotifast_bin, &query, kind.as_deref()).await?;
+    let _ = app.emit("spotifast-changed", &np);
+    Ok(np)
+}
+
+#[tauri::command]
+async fn spotifast_devices(state: State<'_, AppState>) -> Result<String, String> {
+    spotifast::devices(&state.cfg.paths.spotifast_bin).await
+}
+
+#[tauri::command]
+async fn set_cursor_mode(state: State<'_, AppState>, enabled: bool) -> Result<bool, String> {
+    state.cursor.set_enabled(enabled);
+    Ok(state.cursor.is_enabled())
+}
+
+#[tauri::command]
+async fn power_action(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    action: String,
+) -> Result<(), String> {
+    state.cursor.set_enabled(false);
+    state.inhibit.lock().await.stop();
+    if action == "quit" {
+        app.exit(0);
+        return Ok(());
+    }
+    modes::power_action(&action).await
 }
 
 fn main() {
+    let cfg = config::load_config();
+    let default_mode = cfg.default_mode;
+    let default_profile = cfg.default_profile;
+    let spotifast_bin = cfg.paths.spotifast_bin.clone();
+
+    let cursor = Arc::new(CursorController::new());
+    cursor.spawn_loop();
+
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![ping])
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let action_handle = handle.clone();
+            let input_handle = handle.clone();
+            let ctrl_handle = handle.clone();
+
+            let controllers = GamepadService::start(
+                Arc::clone(&cursor),
+                move |player, action, layout| {
+                    let _ = action_handle.emit(
+                        "gamepad-action",
+                        GamepadActionPayload {
+                            player,
+                            action,
+                            layout,
+                        },
+                    );
+                },
+                move |_mode, layout| {
+                    let _ = input_handle.emit(
+                        "input-device",
+                        InputDevicePayload {
+                            mode: "gamepad",
+                            layout,
+                        },
+                    );
+                },
+                move |list| {
+                    let _ = ctrl_handle.emit("controllers-changed", list);
+                },
+            );
+
+            app.manage(AppState {
+                cfg,
+                mode: Mutex::new(default_mode),
+                profile: Mutex::new(default_profile),
+                inhibit: Mutex::new(InhibitGuard::new()),
+                sessions: SessionManager::new(),
+                cursor,
+                controllers,
+            });
+
+            // Actualización periódica ligera de Spotifast por MPRIS/CLI
+            let sf_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut ticker = tokio::time::interval(Duration::from_millis(2500));
+                loop {
+                    ticker.tick().await;
+                    let np = spotifast::get_status(&spotifast_bin).await;
+                    let _ = sf_handle.emit("spotifast-changed", np);
+                }
+            });
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            get_config,
+            get_niri_outputs,
+            switch_mode,
+            set_gaming_profile,
+            list_games,
+            list_media_apps,
+            launch_game,
+            launch_media,
+            launch_pepomote,
+            close_active_session,
+            focus_console,
+            spotifast_status,
+            spotifast_cmd,
+            spotifast_play_search,
+            spotifast_devices,
+            set_cursor_mode,
+            power_action,
+        ])
         .run(tauri::generate_context!())
         .expect("error running sane-console");
 }

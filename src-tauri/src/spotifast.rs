@@ -1,0 +1,472 @@
+use crate::types::NowPlaying;
+use std::collections::HashMap;
+use std::time::Duration;
+use tokio::process::Command;
+use zbus::zvariant::OwnedValue;
+
+const MPRIS_SERVICE: &str = "org.mpris.MediaPlayer2.spotifast";
+const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
+const MPRIS_INTERFACE: &str = "org.mpris.MediaPlayer2.Player";
+
+/// Lista blanca estricta de acciones que se pueden enviar al CLI de Spotifast.
+const ALLOWED_ACTIONS: &[&str] = &[
+    "play-pause",
+    "play",
+    "pause",
+    "next",
+    "previous",
+    "volume-up",
+    "volume-down",
+    "volume",
+    "seek",
+    "shuffle",
+    "repeat",
+    "like",
+    "show",
+    "transfer",
+];
+
+const SEARCH_KINDS: &[&str] = &["track", "artist", "album", "playlist", "show"];
+
+const MPRIS_TIMEOUT: Duration = Duration::from_millis(1500);
+const CLI_TIMEOUT: Duration = Duration::from_secs(8);
+
+fn owned_string(value: &OwnedValue) -> Option<String> {
+    String::try_from(value.try_clone().ok()?).ok()
+}
+
+fn owned_bool(value: &OwnedValue) -> Option<bool> {
+    bool::try_from(value.try_clone().ok()?).ok()
+}
+
+fn owned_i64(value: &OwnedValue) -> Option<i64> {
+    let clone = value.try_clone().ok()?;
+    if let Ok(number) = i64::try_from(clone.try_clone().ok()?) {
+        return Some(number);
+    }
+    if let Ok(number) = u64::try_from(clone.try_clone().ok()?) {
+        return Some(number as i64);
+    }
+    f64::try_from(clone).ok().map(|number| number as i64)
+}
+
+fn owned_f64(value: &OwnedValue) -> Option<f64> {
+    let clone = value.try_clone().ok()?;
+    if let Ok(number) = f64::try_from(clone.try_clone().ok()?) {
+        return Some(number);
+    }
+    if let Ok(number) = i64::try_from(clone.try_clone().ok()?) {
+        return Some(number as f64);
+    }
+    u64::try_from(clone).ok().map(|number| number as f64)
+}
+
+fn prop_string(props: &HashMap<String, OwnedValue>, key: &str) -> Option<String> {
+    props.get(key).and_then(owned_string)
+}
+
+fn prop_bool(props: &HashMap<String, OwnedValue>, key: &str) -> Option<bool> {
+    props.get(key).and_then(owned_bool)
+}
+
+fn prop_i64(props: &HashMap<String, OwnedValue>, key: &str) -> Option<i64> {
+    props.get(key).and_then(owned_i64)
+}
+
+fn prop_f64(props: &HashMap<String, OwnedValue>, key: &str) -> Option<f64> {
+    props.get(key).and_then(owned_f64)
+}
+
+fn normalize_repeat(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "none" | "off" => "off".to_string(),
+        "track" => "track".to_string(),
+        "playlist" | "context" => "context".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn metadata_map(value: &OwnedValue) -> Option<HashMap<String, OwnedValue>> {
+    HashMap::<String, OwnedValue>::try_from(value.try_clone().ok()?).ok()
+}
+
+fn metadata_string(metadata: &HashMap<String, OwnedValue>, key: &str) -> Option<String> {
+    metadata.get(key).and_then(owned_string)
+}
+
+fn metadata_artists(metadata: &HashMap<String, OwnedValue>, key: &str) -> Option<String> {
+    let value = metadata.get(key)?;
+    if let Ok(artists) = Vec::<String>::try_from(value.try_clone().ok()?) {
+        if !artists.is_empty() {
+            return Some(artists.join(", "));
+        }
+    }
+    owned_string(value)
+}
+
+fn status_from_mpris(props: &HashMap<String, OwnedValue>) -> Result<NowPlaying, String> {
+    let playback_status = prop_string(props, "PlaybackStatus")
+        .ok_or_else(|| "MPRIS sin PlaybackStatus".to_string())?;
+    let metadata = props
+        .get("Metadata")
+        .and_then(metadata_map)
+        .unwrap_or_default();
+
+    let position_us = prop_i64(props, "Position").unwrap_or(0).max(0) as f64;
+    let duration_us = metadata
+        .get("mpris:length")
+        .and_then(owned_i64)
+        .unwrap_or(0)
+        .max(0) as f64;
+
+    Ok(NowPlaying {
+        available: true,
+        playing: playback_status.eq_ignore_ascii_case("Playing"),
+        title: metadata_string(&metadata, "xesam:title").unwrap_or_default(),
+        artist: metadata_artists(&metadata, "xesam:artist").unwrap_or_default(),
+        album: metadata_string(&metadata, "xesam:album").unwrap_or_default(),
+        art_url: metadata_string(&metadata, "mpris:artUrl").filter(|url| !url.trim().is_empty()),
+        position_sec: position_us / 1_000_000.0,
+        duration_sec: duration_us / 1_000_000.0,
+        volume: prop_f64(props, "Volume").unwrap_or(0.0).max(0.0),
+        shuffle: prop_bool(props, "Shuffle").unwrap_or(false),
+        repeat: normalize_repeat(&prop_string(props, "LoopStatus").unwrap_or_default()),
+    })
+}
+
+/// Consulta el reproductor por MPRIS (D-Bus de sesión).
+async fn mpris_status() -> Result<NowPlaying, String> {
+    let connection = tokio::time::timeout(MPRIS_TIMEOUT, zbus::Connection::session())
+        .await
+        .map_err(|_| "tiempo de espera agotado conectando a D-Bus".to_string())?
+        .map_err(|err| format!("sin bus de sesión: {}", err))?;
+
+    let proxy = zbus::fdo::PropertiesProxy::builder(&connection)
+        .destination(MPRIS_SERVICE)
+        .map_err(|err| err.to_string())?
+        .path(MPRIS_PATH)
+        .map_err(|err| err.to_string())?
+        .build()
+        .await
+        .map_err(|err| format!("MPRIS no disponible: {}", err))?;
+
+    let interface =
+        zbus::names::InterfaceName::try_from(MPRIS_INTERFACE).map_err(|err| err.to_string())?;
+    let props = tokio::time::timeout(MPRIS_TIMEOUT, proxy.get_all(interface))
+        .await
+        .map_err(|_| "tiempo de espera agotado consultando MPRIS".to_string())?
+        .map_err(|err| format!("error MPRIS: {}", err))?;
+
+    status_from_mpris(&props)
+}
+
+async fn run_cli(bin: &str, args: &[String]) -> Result<String, String> {
+    let output = tokio::time::timeout(CLI_TIMEOUT, Command::new(bin).args(args).output())
+        .await
+        .map_err(|_| format!("tiempo de espera agotado ejecutando {}", bin))?
+        .map_err(|err| format!("no se pudo ejecutar {}: {}", bin, err))?;
+
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Err(if !stderr.is_empty() {
+            stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else {
+            format!("{} terminó con error ({})", bin, output.status)
+        })
+    }
+}
+
+/// Parsea la salida de `spotifast now-playing --raw` (campos separados por tabuladores).
+fn parse_cli_raw(raw: &str) -> Option<NowPlaying> {
+    let line = raw.lines().next()?.trim_end_matches('\r');
+    if line.trim().is_empty() {
+        return None;
+    }
+    let fields: Vec<&str> = line.split('\t').collect();
+    if fields.len() < 9 {
+        return None;
+    }
+    let state = fields[0].trim().to_ascii_lowercase();
+    if !matches!(state.as_str(), "playing" | "paused" | "stopped") {
+        return None;
+    }
+
+    let parse_number = |value: &str| value.trim().parse::<f64>().unwrap_or(0.0).max(0.0);
+    let position_ms = parse_number(fields[4]);
+    let duration_ms = parse_number(fields[5]);
+    let volume_pct = parse_number(fields[6]);
+    let shuffle = matches!(
+        fields[7].trim().to_ascii_lowercase().as_str(),
+        "on" | "true" | "1" | "yes"
+    );
+    let repeat = normalize_repeat(fields[8]);
+    let art_url = fields
+        .get(9)
+        .map(|value| value.trim())
+        .filter(|value| {
+            !value.is_empty()
+                && !matches!(value.to_ascii_lowercase().as_str(), "none" | "null" | "-")
+        })
+        .map(str::to_string);
+
+    Some(NowPlaying {
+        available: true,
+        playing: state == "playing",
+        title: fields[1].trim().to_string(),
+        artist: fields[2].trim().to_string(),
+        album: fields[3].trim().to_string(),
+        art_url,
+        position_sec: position_ms / 1000.0,
+        duration_sec: duration_ms / 1000.0,
+        volume: (volume_pct / 100.0).clamp(0.0, 1.0),
+        shuffle,
+        repeat,
+    })
+}
+
+fn parse_clock(value: &str) -> Option<f64> {
+    let mut seconds = 0.0;
+    let mut parts = 0;
+    for part in value.trim().split(':') {
+        let number: f64 = part.trim().parse().ok()?;
+        seconds = seconds * 60.0 + number;
+        parts += 1;
+    }
+    if parts == 0 {
+        None
+    } else {
+        Some(seconds)
+    }
+}
+
+/// Parsea la salida de texto: `⏸ Título — Artista  [0:28 / 1:50]`.
+fn parse_cli_text(text: &str) -> Option<NowPlaying> {
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let (body, times) = match line.rsplit_once('[') {
+        Some((body, rest)) => (body.trim(), Some(rest.trim_end_matches(']').trim())),
+        None => (line, None),
+    };
+    let symbol = body.chars().next()?;
+    let playing = matches!(symbol, '▶' | '►' | '▸' | '⏵');
+    let body = body.trim_start_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '▶' | '►' | '▸' | '⏵' | '⏸' | '⏹' | '⏯' | '■' | '□')
+    });
+    let (title, artist) = body
+        .split_once(" — ")
+        .or_else(|| body.split_once(" – "))
+        .or_else(|| body.split_once(" - "))
+        .map(|(title, artist)| (title.trim(), artist.trim()))
+        .unwrap_or((body.trim(), ""));
+    if title.is_empty() {
+        return None;
+    }
+
+    let (mut position_sec, mut duration_sec) = (0.0, 0.0);
+    if let Some((position, duration)) = times.and_then(|t| t.split_once('/')) {
+        position_sec = parse_clock(position).unwrap_or(0.0);
+        duration_sec = parse_clock(duration).unwrap_or(0.0);
+    }
+
+    Some(NowPlaying {
+        available: true,
+        playing,
+        title: title.to_string(),
+        artist: artist.to_string(),
+        album: String::new(),
+        art_url: None,
+        position_sec,
+        duration_sec,
+        volume: 0.0,
+        shuffle: false,
+        repeat: "off".to_string(),
+    })
+}
+
+async fn cli_status(bin: &str) -> NowPlaying {
+    if let Ok(raw) = run_cli(bin, &["now-playing".to_string(), "--raw".to_string()]).await {
+        if let Some(status) = parse_cli_raw(&raw) {
+            return status;
+        }
+    }
+    if let Ok(text) = run_cli(bin, &["now-playing".to_string()]).await {
+        if let Some(status) = parse_cli_text(&text) {
+            return status;
+        }
+    }
+    NowPlaying::default()
+}
+
+/// Estado actual: primero MPRIS y, si no está disponible, CLI `now-playing`.
+pub async fn get_status(bin: &str) -> NowPlaying {
+    if let Ok(status) = mpris_status().await {
+        return status;
+    }
+    cli_status(bin).await
+}
+
+/// Ejecuta una acción de la lista blanca contra el CLI y devuelve el estado nuevo.
+pub async fn run_command(
+    bin: &str,
+    action: &str,
+    value: Option<&str>,
+) -> Result<NowPlaying, String> {
+    if !ALLOWED_ACTIONS.contains(&action) {
+        return Err(format!("acción no permitida: {}", action));
+    }
+
+    let mut args: Vec<String> = vec![action.to_string()];
+    if let Some(value) = value {
+        args.push(value.to_string());
+    }
+    run_cli(bin, &args).await?;
+    Ok(get_status(bin).await)
+}
+
+/// Busca en Spotify y reproduce el mejor resultado.
+pub async fn play_search(bin: &str, query: &str, kind: Option<&str>) -> Result<NowPlaying, String> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Err("la búsqueda está vacía".to_string());
+    }
+
+    let mut args: Vec<String> = vec!["play-search".to_string()];
+    if let Some(kind) = kind {
+        let kind = kind.trim();
+        if SEARCH_KINDS.contains(&kind) {
+            args.push("--kind".to_string());
+            args.push(kind.to_string());
+        }
+    }
+    args.push(query.to_string());
+
+    run_cli(bin, &args).await?;
+    Ok(get_status(bin).await)
+}
+
+/// Lista los dispositivos de Spotify Connect.
+pub async fn devices(bin: &str) -> Result<String, String> {
+    run_cli(bin, &["devices".to_string()]).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_cli_output_is_parsed() {
+        let raw = "paused\tPathos of Shirasagi\tHOYO-MiX\tGenshin Impact - The Shimmering Voyage, Vol. 2 (Original Game Soundtrack)\t28903\t110806\t38\toff\toff\thttps://i.scdn.co/image/abc\tno\tSpotifast Soloist (174e2857)";
+        let status = parse_cli_raw(raw).unwrap();
+        assert!(status.available);
+        assert!(!status.playing);
+        assert_eq!(status.title, "Pathos of Shirasagi");
+        assert_eq!(status.artist, "HOYO-MiX");
+        assert!((status.position_sec - 28.903).abs() < 1e-6);
+        assert!((status.duration_sec - 110.806).abs() < 1e-6);
+        assert!((status.volume - 0.38).abs() < 1e-6);
+        assert!(!status.shuffle);
+        assert_eq!(status.repeat, "off");
+        assert_eq!(
+            status.art_url.as_deref(),
+            Some("https://i.scdn.co/image/abc")
+        );
+    }
+
+    #[test]
+    fn raw_cli_output_with_missing_art_and_playing_state() {
+        let raw = "playing\tTema\tArtista\tAlbum\t1000\t2000\t100\ton\ttrack\t\tno\tEquipo";
+        let status = parse_cli_raw(raw).unwrap();
+        assert!(status.playing);
+        assert!(status.shuffle);
+        assert_eq!(status.repeat, "track");
+        assert_eq!(status.art_url, None);
+        assert_eq!(status.volume, 1.0);
+    }
+
+    #[test]
+    fn invalid_raw_output_is_rejected_unless_plain_text_parses() {
+        assert!(parse_cli_raw("").is_none());
+        assert!(parse_cli_raw("basura sin campos").is_none());
+        assert!(parse_cli_raw("error\tno\tes\tvalido").is_none());
+
+        let text = "⏸ Pathos of Shirasagi — HOYO-MiX  [0:28 / 1:50]";
+        let status = parse_cli_text(text).unwrap();
+        assert!(status.available);
+        assert!(!status.playing);
+        assert_eq!(status.title, "Pathos of Shirasagi");
+        assert_eq!(status.artist, "HOYO-MiX");
+        assert!((status.position_sec - 28.0).abs() < 1e-6);
+        assert!((status.duration_sec - 110.0).abs() < 1e-6);
+
+        let playing = parse_cli_text("▶ Otra canción — Otro artista  [1:02:03 / 2:00:00]").unwrap();
+        assert!(playing.playing);
+        assert_eq!(playing.title, "Otra canción");
+        assert!((playing.position_sec - 3723.0).abs() < 1e-6);
+
+        assert!(parse_cli_text("   ").is_none());
+    }
+
+    #[test]
+    fn repeat_status_is_normalized() {
+        assert_eq!(normalize_repeat("None"), "off");
+        assert_eq!(normalize_repeat("Playlist"), "context");
+        assert_eq!(normalize_repeat("Track"), "track");
+        assert_eq!(normalize_repeat("off"), "off");
+        assert_eq!(normalize_repeat("context"), "context");
+    }
+
+    #[test]
+    fn mpris_properties_are_parsed() {
+        use std::collections::HashMap as Map;
+        use zbus::zvariant::{Array, Str, Value};
+
+        let mut metadata: Map<String, Value<'static>> = Map::new();
+        metadata.insert("xesam:title".to_string(), Value::from("Tema"));
+        metadata.insert(
+            "xesam:artist".to_string(),
+            Value::from(Array::from(vec![Str::from("Uno"), Str::from("Dos")])),
+        );
+        metadata.insert("xesam:album".to_string(), Value::from("Álbum"));
+        metadata.insert("mpris:length".to_string(), Value::from(110_806_000i64));
+        metadata.insert(
+            "mpris:artUrl".to_string(),
+            Value::from("file:///tmp/art.jpg"),
+        );
+
+        let ov = |value: Value<'static>| OwnedValue::try_from(value).unwrap();
+        let mut props: Map<String, OwnedValue> = Map::new();
+        props.insert("PlaybackStatus".to_string(), ov(Value::from("Playing")));
+        props.insert("Volume".to_string(), ov(Value::from(0.38f64)));
+        props.insert("Position".to_string(), ov(Value::from(28_903_000i64)));
+        props.insert("Shuffle".to_string(), ov(Value::from(true)));
+        props.insert("LoopStatus".to_string(), ov(Value::from("Playlist")));
+        props.insert("Metadata".to_string(), ov(Value::from(metadata)));
+
+        let status = status_from_mpris(&props).unwrap();
+        assert!(status.available);
+        assert!(status.playing);
+        assert_eq!(status.title, "Tema");
+        assert_eq!(status.artist, "Uno, Dos");
+        assert_eq!(status.album, "Álbum");
+        assert_eq!(status.art_url.as_deref(), Some("file:///tmp/art.jpg"));
+        assert!((status.position_sec - 28.903).abs() < 1e-6);
+        assert!((status.duration_sec - 110.806).abs() < 1e-6);
+        assert!((status.volume - 0.38).abs() < 1e-6);
+        assert!(status.shuffle);
+        assert_eq!(status.repeat, "context");
+    }
+
+    #[tokio::test]
+    async fn whitelist_and_empty_search_are_rejected() {
+        assert!(run_command("/bin/false", "rm -rf", None).await.is_err());
+        assert!(run_command("/bin/false", "play-pause; id", None)
+            .await
+            .is_err());
+        assert!(run_command("/bin/false", "", None).await.is_err());
+        assert!(play_search("/bin/false", "   ", None).await.is_err());
+    }
+}

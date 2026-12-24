@@ -1,0 +1,445 @@
+use crate::cursor::CursorController;
+use crate::library::expand_tilde;
+use crate::types::*;
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::process::{Child, Command};
+
+const SCOPE_UNIT: &str = "sane-mode-game";
+const SCOPE_UNIT_FULL: &str = "sane-mode-game.scope";
+const EXIT_POLL_INTERVAL: Duration = Duration::from_millis(150);
+const KILL_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Gestiona la sesión activa (juego o app de medios) y su proceso hijo.
+pub struct SessionManager {
+    active: Arc<Mutex<Option<ActiveSession>>>,
+    child: Arc<Mutex<Option<Child>>>,
+    /// Se incrementa al reemplazar/cerrar una sesión para invalidar monitores viejos.
+    generation: Arc<AtomicU64>,
+    /// Serializa lanzamientos y cierres concurrentes.
+    launch_lock: tokio::sync::Mutex<()>,
+}
+
+impl SessionManager {
+    pub fn new() -> Self {
+        Self {
+            active: Arc::new(Mutex::new(None)),
+            child: Arc::new(Mutex::new(None)),
+            generation: Arc::new(AtomicU64::new(0)),
+            launch_lock: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    pub async fn current(&self) -> Option<ActiveSession> {
+        self.active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Lanza un juego (con gamescope opcional) dentro de `systemd-run --user --scope`.
+    pub async fn launch_game<F>(
+        &self,
+        game: &GameEntry,
+        cfg: &AppConfig,
+        force_gamescope: Option<bool>,
+        on_exit: F,
+    ) -> Result<ActiveSession, String>
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        let _guard = self.launch_lock.lock().await;
+        self.abort_current().await;
+
+        if game.exec.trim().is_empty() {
+            return Err("el juego no tiene ejecutable".to_string());
+        }
+        let use_gamescope = force_gamescope.unwrap_or(game.use_gamescope);
+        let (exec, args) = game_command(game, cfg, use_gamescope);
+        let child = spawn_process(&exec, &args, true).await?;
+
+        let session = ActiveSession {
+            id: game.id.clone(),
+            title: game.title.clone(),
+            kind: "game".to_string(),
+            pid: child.id(),
+            cursor_active: false,
+        };
+        let generation = self.generation.load(Ordering::SeqCst);
+        *self
+            .child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(child);
+        *self
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(session.clone());
+
+        self.spawn_exit_monitor(generation, on_exit);
+        Ok(session)
+    }
+
+    /// Lanza una app de medios; si es web activa el cursor y lo desactiva al salir.
+    pub async fn launch_media<F>(
+        &self,
+        app: &MediaApp,
+        cursor: Arc<CursorController>,
+        on_exit: F,
+    ) -> Result<ActiveSession, String>
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        let _guard = self.launch_lock.lock().await;
+        self.abort_current().await;
+
+        let exec = expand_tilde(&app.exec);
+        if exec.trim().is_empty() {
+            return Err("la app de medios no tiene ejecutable".to_string());
+        }
+        let is_web = app.kind == "web";
+        cursor.set_enabled(is_web);
+
+        let child = match spawn_silent(&exec, &app.args) {
+            Ok(child) => child,
+            Err(err) => {
+                cursor.set_enabled(false);
+                return Err(format!("no se pudo lanzar {}: {}", app.title, err));
+            }
+        };
+
+        let session = ActiveSession {
+            id: app.id.clone(),
+            title: app.title.clone(),
+            kind: if is_web { "web" } else { "media" }.to_string(),
+            pid: child.id(),
+            cursor_active: is_web,
+        };
+        let generation = self.generation.load(Ordering::SeqCst);
+        *self
+            .child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(child);
+        *self
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(session.clone());
+
+        let cursor_on_exit = cursor.clone();
+        self.spawn_exit_monitor(generation, move || {
+            cursor_on_exit.set_enabled(false);
+            on_exit();
+        });
+        Ok(session)
+    }
+
+    /// Lanza PepoMote en segundo plano, desacoplado de la sesión activa.
+    pub async fn launch_pepomote(&self, bin: &str) -> Result<(), String> {
+        let path = expand_tilde(bin);
+        if path.trim().is_empty() || (!Path::new(&path).is_file() && !in_path(&path)) {
+            return Err(format!("PepoMote no encontrado: {}", bin));
+        }
+        let mut child = spawn_silent(&path, &[])
+            .map_err(|err| format!("no se pudo lanzar PepoMote: {}", err))?;
+        tokio::spawn(async move {
+            let _ = child.wait().await;
+        });
+        Ok(())
+    }
+
+    /// Cierra la sesión activa: desactiva cursor, mata el hijo y limpia el scope.
+    pub async fn close_active(&self, cursor: Arc<CursorController>) -> Result<(), String> {
+        let _guard = self.launch_lock.lock().await;
+        cursor.set_enabled(false);
+        let old_session = self.bump_and_take_active();
+        let old_child = self
+            .child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+
+        if let Some(mut child) = old_child {
+            let _ = child.start_kill();
+            let _ = tokio::time::timeout(KILL_TIMEOUT, child.wait()).await;
+        }
+        if old_session.map(|s| s.kind == "game").unwrap_or(false) {
+            stop_scope().await;
+        }
+        Ok(())
+    }
+
+    /// Muestra la sesión actual y suelta su hijo (si queda alguno) sin tocar el cursor.
+    async fn abort_current(&self) {
+        let old_session = self.bump_and_take_active();
+        let old_child = self
+            .child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+
+        if let Some(mut child) = old_child {
+            let _ = child.start_kill();
+            let _ = tokio::time::timeout(KILL_TIMEOUT, child.wait()).await;
+        }
+        if old_session.map(|s| s.kind == "game").unwrap_or(false) {
+            stop_scope().await;
+        }
+    }
+
+    /// Incrementa la generación y toma la sesión activa bajo el mismo lock.
+    fn bump_and_take_active(&self) -> Option<ActiveSession> {
+        let mut slot = self
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        slot.take()
+    }
+
+    /// Vigila al hijo en un `tokio::spawn`; al terminar limpia la sesión y llama `on_exit`.
+    fn spawn_exit_monitor<F>(&self, generation: u64, on_exit: F)
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        let active = self.active.clone();
+        let child = self.child.clone();
+        let generation_counter = self.generation.clone();
+
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(EXIT_POLL_INTERVAL).await;
+                if generation_counter.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+
+                let exited = {
+                    let mut guard = child
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    match guard.as_mut() {
+                        Some(proc) => match proc.try_wait() {
+                            Ok(Some(_status)) => {
+                                guard.take();
+                                true
+                            }
+                            Ok(None) => false,
+                            Err(_) => {
+                                guard.take();
+                                true
+                            }
+                        },
+                        // Cerrada o reemplazada por fuera: el monitor viejo ya no manda.
+                        None => return,
+                    }
+                };
+                if !exited {
+                    continue;
+                }
+
+                // El lock se mantiene durante `on_exit` para que un lanzamiento o cierre
+                // concurrente no se cruce con el aviso de fin de sesión.
+                let mut slot = active
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if generation_counter.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                *slot = None;
+                on_exit();
+                return;
+            }
+        });
+    }
+}
+
+impl Default for SessionManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn silent_command(program: &str, args: &[String]) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd
+}
+
+fn spawn_silent(program: &str, args: &[String]) -> Result<Child, std::io::Error> {
+    silent_command(program, args).spawn()
+}
+
+fn in_path(bin: &str) -> bool {
+    if bin.is_empty() {
+        return false;
+    }
+    if bin.contains('/') {
+        return Path::new(bin).is_file();
+    }
+    std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(bin).is_file()))
+        .unwrap_or(false)
+}
+
+/// Construye el comando final envolviendo con `gamescope` si se pidió.
+fn game_command(game: &GameEntry, cfg: &AppConfig, use_gamescope: bool) -> (String, Vec<String>) {
+    let exec = expand_tilde(&game.exec);
+    if !(use_gamescope && in_path("gamescope")) {
+        return (exec, game.args.clone());
+    }
+
+    let mut args: Vec<String> = vec![
+        "-W".to_string(),
+        cfg.gamescope.default_width.to_string(),
+        "-H".to_string(),
+        cfg.gamescope.default_height.to_string(),
+        "-r".to_string(),
+        cfg.gamescope.refresh_hz.to_string(),
+    ];
+    args.extend(cfg.gamescope.extra_args.iter().cloned());
+    args.push("--".to_string());
+    args.push(exec);
+    args.extend(game.args.iter().cloned());
+    ("gamescope".to_string(), args)
+}
+
+/// Lanza dentro de `systemd-run --user --scope --unit=sane-mode-game`.
+/// Si `systemd-run` no está o falla al arrancar, lanza el proceso directamente.
+async fn spawn_process(exec: &str, args: &[String], allow_scope: bool) -> Result<Child, String> {
+    if allow_scope && in_path("systemd-run") {
+        let mut scoped: Vec<String> = vec![
+            "--user".to_string(),
+            "--scope".to_string(),
+            format!("--unit={}", SCOPE_UNIT),
+            "--".to_string(),
+            exec.to_string(),
+        ];
+        scoped.extend(args.iter().cloned());
+        if let Ok(mut child) = spawn_silent("systemd-run", &scoped) {
+            // `systemd-run --scope` reemplaza su proceso por el comando; si falla al
+            // crear el scope (sin bus de usuario, unidad ocupada...) sale con error.
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            match child.try_wait() {
+                Ok(Some(status)) if !status.success() => {}
+                _ => return Ok(child),
+            }
+        }
+    }
+
+    spawn_silent(exec, args).map_err(|err| format!("no se pudo lanzar {}: {}", exec, err))
+}
+
+async fn stop_scope() {
+    if !in_path("systemctl") {
+        return;
+    }
+    let mut cmd = Command::new("systemctl");
+    cmd.args(["--user", "stop", SCOPE_UNIT_FULL])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let _ = tokio::time::timeout(Duration::from_millis(1500), cmd.status()).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game(exec: &str, args: &[&str], use_gamescope: bool) -> GameEntry {
+        GameEntry {
+            id: "test:game".to_string(),
+            title: "Test Game".to_string(),
+            source: GameSource::Custom,
+            exec: exec.to_string(),
+            args: args.iter().map(|s| s.to_string()).collect(),
+            cover: None,
+            hero: None,
+            installed: true,
+            use_gamescope,
+            app_id: None,
+            rom_path: None,
+        }
+    }
+
+    fn config() -> AppConfig {
+        AppConfig {
+            default_mode: Mode::Gaming,
+            default_profile: GamingProfile::Pc,
+            monitors: MonitorsConfig {
+                primary: String::new(),
+                secondary: String::new(),
+            },
+            paths: PathsConfig {
+                niri_active_mode: String::new(),
+                steam_libraries: Vec::new(),
+                dolphin_ini: String::new(),
+                epic_appimage: String::new(),
+                epic_games_dir: String::new(),
+                pepomote_bin: String::new(),
+                spotifast_bin: String::new(),
+                web_browser_bin: String::new(),
+                vacuumtube_cmd: Vec::new(),
+            },
+            gamescope: GamescopeConfig {
+                default_width: 1360,
+                default_height: 768,
+                refresh_hz: 60,
+                extra_args: vec!["-f".to_string(), "--force-grab-cursor".to_string()],
+            },
+            custom_games: Vec::new(),
+            app_overrides: Default::default(),
+        }
+    }
+
+    #[test]
+    fn game_command_wraps_with_gamescope_when_requested() {
+        let (exec, args) = game_command(&game("/bin/true", &["-a", "-b"], true), &config(), true);
+        assert_eq!(exec, "gamescope");
+        assert_eq!(
+            args,
+            vec![
+                "-W",
+                "1360",
+                "-H",
+                "768",
+                "-r",
+                "60",
+                "-f",
+                "--force-grab-cursor",
+                "--",
+                "/bin/true",
+                "-a",
+                "-b"
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>()
+        );
+
+        // Sin gamescope forzado se lanza el ejecutable tal cual.
+        let (exec, args) = game_command(&game("/bin/true", &["-a"], true), &config(), false);
+        assert_eq!(exec, "/bin/true");
+        assert_eq!(args, vec!["-a".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn new_manager_has_no_active_session() {
+        let manager = SessionManager::new();
+        assert!(manager.current().await.is_none());
+        manager
+            .close_active(Arc::new(CursorController::new()))
+            .await
+            .unwrap();
+        assert!(manager.current().await.is_none());
+    }
+
+    #[test]
+    fn pepomote_and_scope_helpers_do_not_panic() {
+        assert!(in_path("sh") || in_path("/bin/sh"));
+        assert!(!in_path("binario-que-no-existe-sane-console"));
+    }
+}

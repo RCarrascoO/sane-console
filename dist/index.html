@@ -1,47 +1,409 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" data-profile="pc">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>sane-console</title>
-    <style>
-      html, body {
-        margin: 0;
-        height: 100%;
-        background: radial-gradient(circle at 20% 20%, #1a2c5b, #090c14 60%);
-        color: #eef3ff;
-        font-family: system-ui, sans-serif;
-        display: grid;
-        place-items: center;
-      }
-      .card {
-        padding: 2rem 3rem;
-        border-radius: 20px;
-        background: rgba(255, 255, 255, 0.06);
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        text-align: center;
-      }
-      .ok { color: #5ef2a8; font-weight: 700; }
-    </style>
+    <title>Sane Console</title>
+    <link rel="stylesheet" href="./styles.css" />
   </head>
-  <body>
-    <div class="card">
-      <h1>sane-console</h1>
-      <p id="status">Comprobando Tauri...</p>
+  <body data-profile="pc" data-input="pc">
+    <!-- Dynamic Background Hero -->
+    <div id="console-bg" class="console-bg"></div>
+    <div class="console-vignette"></div>
+
+    <!-- Main Container -->
+    <div id="app-root" class="app-root">
+      
+      <!-- Top / Header Bar (Gaming Shell) -->
+      <header id="console-header" class="console-header">
+        <div class="header-left">
+          <div class="brand-logo" tabindex="0" data-nav="header" aria-label="Sane Console Logo">
+            <span class="logo-icon">⚡</span>
+            <span class="logo-text">SANE<span class="accent">CONSOLE</span></span>
+          </div>
+          <nav class="header-tabs" role="tablist">
+            <button class="tab-btn active" role="tab" aria-selected="true" data-tab="games" tabindex="0" data-nav="header">
+              <span class="tab-icon">🎮</span> Juegos
+            </button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-tab="media" tabindex="0" data-nav="header">
+              <span class="tab-icon">📺</span> Media
+            </button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-tab="spotifast" tabindex="0" data-nav="header">
+              <span class="tab-icon">🎵</span> Spotifast
+            </button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-tab="modes" tabindex="0" data-nav="header">
+              <span class="tab-icon">⚙️</span> Modos
+            </button>
+          </nav>
+        </div>
+
+        <div class="header-right">
+          <!-- Profile Badge (clickable to cycle PC/TV/Mobile) -->
+          <button id="badge-profile" class="header-badge" tabindex="0" data-nav="header" title="Cambiar perfil visual (PC / TV / Móvil)">
+            <span class="badge-icon">🖥️</span>
+            <span id="txt-profile" class="badge-label">PC</span>
+          </button>
+
+          <!-- Pepomote Badge -->
+          <button id="badge-pepomote" class="header-badge pepomote-badge" tabindex="0" data-nav="header" title="Lanzar PepoMote">
+            <span class="badge-icon">📱</span>
+            <span class="badge-label">PepoMote</span>
+          </button>
+
+          <!-- Controllers Indicator -->
+          <div id="controllers-indicator" class="controllers-indicator" title="Mandos conectados">
+            <span class="badge-icon">🕹️</span>
+            <span id="controllers-count" class="badge-label">0</span>
+            <div id="controllers-slots" class="controllers-slots"></div>
+          </div>
+
+          <!-- Live Clock -->
+          <div id="live-clock" class="live-clock tabular-nums">00:00</div>
+        </div>
+      </header>
+
+      <!-- Views Container -->
+      <main class="console-main">
+
+        <!-- VIEW 1: SELECTOR / MODOS (Trabajo, Gaming, ALL, Power, Submodo) -->
+        <section id="view-selector" class="console-view" data-view="selector" style="display: none;">
+          <div class="selector-container">
+            <div class="selector-header">
+              <h2>Selector de Modo de Consola</h2>
+              <p>Elige tu entorno de trabajo o entretenimiento preferido</p>
+            </div>
+
+            <div class="mode-cards-grid">
+              <!-- Modo Trabajo -->
+              <div class="mode-card" tabindex="0" data-nav="selector" data-mode-action="trabajo">
+                <div class="mode-card-icon">💼</div>
+                <h3>Trabajo</h3>
+                <p>Entorno enfocado a productividad, desarrollo y multitarea.</p>
+                <div class="mode-card-action">Entrar a Trabajo</div>
+              </div>
+
+              <!-- Modo Gaming -->
+              <div class="mode-card active-mode" tabindex="0" data-nav="selector" data-mode-action="gaming">
+                <div class="mode-card-icon">🎮</div>
+                <h3>Gaming</h3>
+                <p>Centro de entretenimiento, juegos, emuladores y multimedia.</p>
+                <div class="mode-card-action">Entrar a Gaming</div>
+              </div>
+
+              <!-- Modo ALL -->
+              <div class="mode-card" tabindex="0" data-nav="selector" data-mode-action="all">
+                <div class="mode-card-icon">⚡</div>
+                <h3>ALL (Híbrido)</h3>
+                <p>Acceso total a herramientas de trabajo y juegos sin restricciones.</p>
+                <div class="mode-card-action">Entrar a ALL</div>
+              </div>
+            </div>
+
+            <!-- Submodo Gaming Selector -->
+            <div class="submode-section">
+              <h4>Perfil Visual Gaming</h4>
+              <div class="submode-buttons">
+                <button class="submode-btn active" tabindex="0" data-nav="selector" data-profile="pc">🖥️ PC Desktop</button>
+                <button class="submode-btn" tabindex="0" data-nav="selector" data-profile="tv">📺 TV 10-foot</button>
+                <button class="submode-btn" tabindex="0" data-nav="selector" data-profile="mobile">📱 Móvil / Handheld</button>
+              </div>
+            </div>
+
+            <!-- Power Actions -->
+            <div class="power-actions-row">
+              <button class="power-btn" tabindex="0" data-nav="selector" data-power="reboot">🔄 Reiniciar</button>
+              <button class="power-btn" tabindex="0" data-nav="selector" data-power="poweroff">🔌 Apagar</button>
+              <button class="power-btn danger" tabindex="0" data-nav="selector" data-power="quit">🚪 Salir de Sane</button>
+            </div>
+          </div>
+        </section>
+
+
+        <!-- VIEW 2: GAMES (Tab Juegos) -->
+        <section id="view-games" class="console-view active-view" data-view="games">
+          <!-- Hero Banner -->
+          <div id="game-hero-banner" class="game-hero-banner">
+            <div class="hero-content">
+              <div id="hero-badges" class="hero-badges">
+                <span id="hero-source-badge" class="badge source-steam">Steam</span>
+                <span id="hero-installed-badge" class="badge installed-yes">Instalado</span>
+              </div>
+              <h1 id="hero-title" class="hero-title">Selecciona un juego</h1>
+              <p id="hero-desc" class="hero-desc">Explora tu biblioteca de juegos y emuladores listos para jugar.</p>
+              
+              <div class="hero-actions">
+                <button id="btn-play-game" class="btn-primary" tabindex="0" data-nav="games-hero" disabled>
+                  <span class="btn-icon">▶</span> Jugar
+                </button>
+                <button id="btn-toggle-gamescope" class="btn-secondary" tabindex="0" data-nav="games-hero" title="Alternar Gamescope (Tecla X / Cuadrado)">
+                  <span class="btn-icon">🖥️</span> Gamescope: <span id="txt-gamescope-status">OFF</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sources Filter Bar -->
+          <div class="games-filter-bar" role="toolbar" aria-label="Filtro de fuentes">
+            <button class="filter-chip active" tabindex="0" data-nav="games-filter" data-filter="all">Todos</button>
+            <button class="filter-chip" tabindex="0" data-nav="games-filter" data-filter="steam">Steam</button>
+            <button class="filter-chip" tabindex="0" data-nav="games-filter" data-filter="dolphin">Dolphin</button>
+            <button class="filter-chip" tabindex="0" data-nav="games-filter" data-filter="epic">Epic</button>
+            <button class="filter-chip" tabindex="0" data-nav="games-filter" data-filter="custom">Custom</button>
+          </div>
+
+          <!-- Games Carousel / Grid -->
+          <div id="games-grid" class="games-grid" tabindex="0" data-nav="games-grid" aria-label="Lista de juegos">
+            <!-- Dynamically populated -->
+          </div>
+        </section>
+
+
+        <!-- VIEW 3: MEDIA (Tab Media) -->
+        <section id="view-media" class="console-view" data-view="media" style="display: none;">
+          <div class="section-header">
+            <h2>Aplicaciones Multimedia</h2>
+            <p>Disfruta de streaming, videos y contenido multimedia optimizado para mando.</p>
+          </div>
+
+          <div class="media-cards-grid" id="media-grid">
+            <!-- YouTube / VacuumTube -->
+            <div class="media-card" tabindex="0" data-nav="media" data-media-id="vacuumtube">
+              <div class="media-card-banner vacuumtube-bg">
+                <span class="media-badge">Sin anuncios · Joystick</span>
+              </div>
+              <div class="media-card-body">
+                <h3>YouTube / VacuumTube</h3>
+                <p>Reproductor de YouTube optimizado para navegación con mando y sin publicidad.</p>
+                <button class="btn-primary" data-launch-media="vacuumtube">Lanzar Media</button>
+              </div>
+            </div>
+
+            <!-- Crunchyroll -->
+            <div class="media-card" tabindex="0" data-nav="media" data-media-id="crunchyroll">
+              <div class="media-card-banner crunchyroll-bg">
+                <span class="media-badge">Web Kiosk · Cursor Mando</span>
+              </div>
+              <div class="media-card-body">
+                <h3>Crunchyroll</h3>
+                <p>Anime streaming en alta definición con soporte para cursor de mando y FS.</p>
+                <button class="btn-primary" data-launch-media="crunchyroll">Lanzar Media</button>
+              </div>
+            </div>
+
+            <!-- Netflix -->
+            <div class="media-card" tabindex="0" data-nav="media" data-media-id="netflix">
+              <div class="media-card-banner netflix-bg">
+                <span class="media-badge">Web Kiosk · Cursor Mando</span>
+              </div>
+              <div class="media-card-body">
+                <h3>Netflix</h3>
+                <p>Series y películas en streaming con control total por joystick y cursor virtual.</p>
+                <button class="btn-primary" data-launch-media="netflix">Lanzar Media</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+
+        <!-- VIEW 4: SPOTIFAST (Tab Spotifast) -->
+        <section id="view-spotifast" class="console-view" data-view="spotifast" style="display: none;">
+          <div class="spotifast-container">
+            <!-- Now Playing Large Card -->
+            <div class="spotifast-hero-card">
+              <div class="spotifast-art-container">
+                <img id="sf-art" src="" alt="Album Art" class="spotifast-art-img" onerror="this.src='data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'200\' height=\'200\'><rect width=\'100%\' height=\'100%\' fill=\'%23182232\'/><text x=\'50%\' y=\'50%\' fill=\'%238a9ab0\' font-size=\'40\' dominant-baseline=\'middle\' text-anchor=\'middle\'>🎵</text></svg>'" />
+              </div>
+              <div class="spotifast-info">
+                <div class="spotifast-status-badge"><span class="pulse-dot"></span> <span id="sf-status-text">Spotifast Conectado</span></div>
+                <h2 id="sf-title" class="spotifast-title">Sin reproducción</h2>
+                <h3 id="sf-artist" class="spotifast-artist">Selecciona o busca una canción</h3>
+                <p id="sf-album" class="spotifast-album">-</p>
+
+                <!-- Progress Bar -->
+                <div class="spotifast-progress-wrapper">
+                  <span id="sf-time-current" class="tabular-nums">0:00</span>
+                  <div class="spotifast-progress-bar"><div id="sf-progress-fill" class="progress-fill" style="width: 0%;"></div></div>
+                  <span id="sf-time-total" class="tabular-nums">0:00</span>
+                </div>
+
+                <!-- Controls -->
+                <div class="spotifast-controls-row">
+                  <button id="sf-btn-shuffle" class="sf-ctl-btn" tabindex="0" data-nav="spotifast" data-cmd="shuffle" title="Aleatorio">🔀</button>
+                  <button id="sf-btn-prev" class="sf-ctl-btn" tabindex="0" data-nav="spotifast" data-cmd="previous" title="Anterior">⏮</button>
+                  <button id="sf-btn-play" class="sf-ctl-btn play-main" tabindex="0" data-nav="spotifast" data-cmd="play-pause" title="Reproducir / Pausa">▶</button>
+                  <button id="sf-btn-next" class="sf-ctl-btn" tabindex="0" data-nav="spotifast" data-cmd="next" title="Siguiente">⏭</button>
+                  <button id="sf-btn-repeat" class="sf-ctl-btn" tabindex="0" data-nav="spotifast" data-cmd="repeat" title="Repetir">🔁</button>
+                  <button id="sf-btn-like" class="sf-ctl-btn" tabindex="0" data-nav="spotifast" data-cmd="like" title="Favorito">🤍</button>
+                  <button id="sf-btn-open" class="sf-ctl-btn secondary" tabindex="0" data-nav="spotifast" data-cmd="show" title="Abrir App Spotifast">🖥️ Abrir App</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Search Section -->
+            <div class="spotifast-search-section">
+              <h3>Buscar en Spotifast</h3>
+              <div class="spotifast-search-input-wrapper">
+                <input id="sf-search-input" type="text" class="console-input" placeholder="Buscar artista, álbum, canción..." tabindex="0" data-nav="spotifast" />
+                <button id="sf-btn-search" class="btn-primary" tabindex="0" data-nav="spotifast">🔍 Buscar</button>
+                <button id="sf-btn-osk" class="btn-secondary osk-trigger-btn" tabindex="0" data-nav="spotifast" title="Abrir Teclado en Pantalla">⌨️ OSK</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+
+        <!-- VIEW 5: MODES (Tab Modos) -->
+        <section id="view-modes" class="console-view" data-view="modes" style="display: none;">
+          <div class="modes-tab-container">
+            <div class="section-header">
+              <h2>Gestión de Modos y Sistema</h2>
+              <p>Configura el comportamiento global de la consola y energía.</p>
+            </div>
+
+            <div class="modes-options-grid">
+              <div class="mode-opt-card" tabindex="0" data-nav="modes" data-mode="trabajo">
+                <div class="opt-icon">💼</div>
+                <div>
+                  <h3>Modo Trabajo</h3>
+                  <p>Cambiar al espacio de trabajo de productividad.</p>
+                </div>
+              </div>
+              <div class="mode-opt-card" tabindex="0" data-nav="modes" data-mode="gaming">
+                <div class="opt-icon">🎮</div>
+                <div>
+                  <h3>Modo Gaming</h3>
+                  <p>Activar el entorno de entretenimiento y juegos.</p>
+                </div>
+              </div>
+              <div class="mode-opt-card" tabindex="0" data-nav="modes" data-mode="all">
+                <div class="opt-icon">⚡</div>
+                <div>
+                  <h3>Modo ALL (Híbrido)</h3>
+                  <p>Combinar herramientas de trabajo y gaming.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="section-header" style="margin-top: 2rem;">
+              <h2>Perfiles Visuales</h2>
+              <p>Ajusta la densidad de interfaz según tu pantalla.</p>
+            </div>
+            <div class="modes-options-grid">
+              <div class="mode-opt-card" tabindex="0" data-nav="modes" data-profile="pc">
+                <div class="opt-icon">🖥️</div>
+                <div>
+                  <h3>Perfil PC Desktop</h3>
+                  <p>Densidad equilibrada para monitor y ratón/teclado/mando.</p>
+                </div>
+              </div>
+              <div class="mode-opt-card" tabindex="0" data-nav="modes" data-profile="tv">
+                <div class="opt-icon">📺</div>
+                <div>
+                  <h3>Perfil TV 10-foot</h3>
+                  <p>Elementos gigantes optimizados para salón y distancia.</p>
+                </div>
+              </div>
+              <div class="mode-opt-card" tabindex="0" data-nav="modes" data-profile="mobile">
+                <div class="opt-icon">📱</div>
+                <div>
+                  <h3>Perfil Móvil / Handheld</h3>
+                  <p>Optimizado para pantallas táctiles y consolas portátiles.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+      </main>
+
+      <!-- Mini-widget Spotifast (Footer inferior en Juegos/Media) -->
+      <footer id="mini-spotifast" class="mini-spotifast">
+        <div class="mini-sf-left">
+          <img id="mini-sf-art" src="" alt="Art" class="mini-sf-art" onerror="this.style.display='none'" />
+          <div class="mini-sf-meta">
+            <span id="mini-sf-title" class="mini-sf-title">Sin música reproduciéndose</span>
+            <span id="mini-sf-artist" class="mini-sf-artist">Spotifast</span>
+          </div>
+        </div>
+        <div class="mini-sf-right">
+          <button id="mini-sf-prev" class="mini-sf-btn" tabindex="0" data-nav="mini-sf" title="Anterior">⏮</button>
+          <button id="mini-sf-play" class="mini-sf-btn play" tabindex="0" data-nav="mini-sf" title="Play/Pause">▶</button>
+          <button id="mini-sf-next" class="mini-sf-btn" tabindex="0" data-nav="mini-sf" title="Siguiente">⏭</button>
+        </div>
+      </footer>
+
+      <!-- Bottom Helper Glyphs Bar -->
+      <footer class="console-footer-glyphs">
+        <div class="glyph-item"><span class="glyph-key" data-glyph="confirm">A / Enter</span> <span class="glyph-label">Seleccionar</span></div>
+        <div class="glyph-item"><span class="glyph-key" data-glyph="back">B / Esc</span> <span class="glyph-label">Volver</span></div>
+        <div class="glyph-item"><span class="glyph-key" data-glyph="tab">LB / RB / Tab</span> <span class="glyph-label">Pestañas</span></div>
+        <div class="glyph-item"><span class="glyph-key" data-glyph="x">X / Cuadrado</span> <span class="glyph-label">Gamescope</span></div>
+        <div class="glyph-item"><span class="glyph-key" data-glyph="overlay">Select + Start / F10</span> <span class="glyph-label">Overlay</span></div>
+      </footer>
     </div>
-    <script>
-      const invoke = window.__TAURI__?.core?.invoke;
-      const el = document.getElementById("status");
-      if (invoke) {
-        invoke("ping").then((r) => {
-          el.textContent = "Tauri v2 OK: " + r;
-          el.className = "ok";
-        }).catch((e) => {
-          el.textContent = "Error invoke: " + e;
-        });
-      } else {
-        el.textContent = "Sin __TAURI__";
-      }
-    </script>
+
+
+    <!-- Quick Overlay Modal -->
+    <div id="quick-overlay" class="quick-overlay" style="display: none;" role="dialog" aria-modal="true" aria-label="Quick Overlay">
+      <div class="overlay-backdrop"></div>
+      <div class="overlay-content" tabindex="0" data-nav="overlay">
+        <div class="overlay-header">
+          <h2>⚡ Quick Overlay (Menú Rápido)</h2>
+          <p>Control rápido de sistema, sesión y multimedia</p>
+        </div>
+
+        <div class="overlay-menu-list">
+          <button class="overlay-item active" tabindex="0" data-nav="overlay-item" data-action="resume">
+            <span class="opt-icon">↩️</span> Volver al juego / consola
+          </button>
+          <button class="overlay-item" tabindex="0" data-nav="overlay-item" data-action="spotifast-toggle">
+            <span class="opt-icon">🎵</span> Spotifast: <span id="overlay-sf-status">Play / Pause</span>
+          </button>
+          <button class="overlay-item" tabindex="0" data-nav="overlay-item" data-action="submode-cycle">
+            <span class="opt-icon">🖥️</span> Cambiar Submodo (<span id="overlay-txt-profile">PC</span>)
+          </button>
+          <button class="overlay-item" tabindex="0" data-nav="overlay-item" data-action="cursor-toggle">
+            <span class="opt-icon">🖱️</span> Toggle Cursor Joystick (<span id="overlay-txt-cursor">OFF</span>)
+          </button>
+          <button class="overlay-item" tabindex="0" data-nav="overlay-item" data-action="pepomote">
+            <span class="opt-icon">📱</span> Lanzar PepoMote
+          </button>
+          <button id="overlay-btn-close-session" class="overlay-item danger" tabindex="0" data-nav="overlay-item" data-action="close-session">
+            <span class="opt-icon">⏹️</span> Cerrar sesión / juego activo
+          </button>
+          <button class="overlay-item" tabindex="0" data-nav="overlay-item" data-action="selector-mode">
+            <span class="opt-icon">⚙️</span> Ir al Selector de Modos
+          </button>
+          <button class="overlay-item danger" tabindex="0" data-nav="overlay-item" data-action="poweroff">
+            <span class="opt-icon">🔌</span> Apagar / Reiniciar
+          </button>
+        </div>
+      </div>
+    </div>
+
+
+    <!-- OSK (On-Screen Keyboard) -->
+    <div id="osk-root" class="osk-root" style="display: none;" role="dialog" aria-modal="true" aria-label="Teclado en Pantalla">
+      <div class="osk-backdrop"></div>
+      <div class="osk-container" tabindex="0" data-nav="osk">
+        <div class="osk-header">
+          <span class="osk-title">⌨️ Teclado Virtual Sane</span>
+          <div class="osk-output-preview" id="osk-preview"></div>
+          <button class="osk-close-btn" id="osk-btn-close" tabindex="0" data-nav="osk">✕</button>
+        </div>
+        <div class="osk-keys-grid" id="osk-grid">
+          <!-- Populated by osk.js -->
+        </div>
+        <div class="osk-actions-row">
+          <button class="osk-action-btn" data-osk-action="clear" tabindex="0" data-nav="osk">Limpiar</button>
+          <button class="osk-action-btn" data-osk-action="space" tabindex="0" data-nav="osk" style="flex: 2;">Espacio</button>
+          <button class="osk-action-btn primary" data-osk-action="submit" tabindex="0" data-nav="osk">Ir / Buscar</button>
+        </div>
+      </div>
+    </div>
+
+
+    <!-- ES Modules App entry -->
+    <script type="module" src="./app.js"></script>
   </body>
 </html>

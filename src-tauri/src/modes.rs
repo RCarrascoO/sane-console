@@ -1,0 +1,763 @@
+use crate::config::expand_tilde;
+use crate::types::{AppConfig, GamingProfile, Mode, OutputInfo};
+use serde_json::Value;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use tokio::process::{Child, Command};
+
+const QUICKSHELL_PATTERN: &str = "quickshell -c sane-shell";
+
+// ── Inhibición de idle/sleep durante Gaming ──────────────────────────────────
+
+#[derive(Default)]
+pub struct InhibitGuard {
+    pub child: Option<Child>,
+}
+
+impl InhibitGuard {
+    pub fn new() -> Self {
+        Self { child: None }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.child.is_some()
+    }
+
+    /// Lanza `systemd-inhibit ... sleep infinity` si no está ya activo.
+    pub async fn start(&mut self) -> Result<(), String> {
+        if self.child.is_some() {
+            return Ok(());
+        }
+        let child = Command::new("systemd-inhibit")
+            .args([
+                "--what=idle:sleep",
+                "--who=sane-console",
+                "--why=Gaming mode",
+                "sleep",
+                "infinity",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("no se pudo activar systemd-inhibit: {e}"))?;
+        self.child = Some(child);
+        Ok(())
+    }
+
+    pub fn stop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.start_kill();
+            let _ = child.try_wait();
+        }
+    }
+}
+
+impl Drop for InhibitGuard {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+// ── Generación de active-mode.kdl ────────────────────────────────────────────
+
+fn profile_label(profile: GamingProfile) -> &'static str {
+    match profile {
+        GamingProfile::Pc => "PC",
+        GamingProfile::Tv => "TV",
+        GamingProfile::Mobile => "Mobile",
+    }
+}
+
+fn push_rule(
+    out: &mut String,
+    comment: &str,
+    matches: &[(&str, &str)],
+    props: &[&str],
+) {
+    writeln!(out, "// {comment}").unwrap();
+    out.push_str("window-rule {\n");
+    for (field, regex) in matches {
+        writeln!(out, "    match {field}=r#\"{regex}\"#").unwrap();
+    }
+    for prop in props {
+        writeln!(out, "    {prop}").unwrap();
+    }
+    out.push_str("}\n\n");
+}
+
+pub fn render_active_mode_kdl(mode: Mode, profile: GamingProfile, cfg: &AppConfig) -> String {
+    let primary = cfg.monitors.primary.as_str();
+    let secondary = cfg.monitors.secondary.as_str();
+    let primary_out = format!("open-on-output \"{primary}\"");
+    let secondary_out = format!("open-on-output \"{secondary}\"");
+    let mut out = String::new();
+
+    match mode {
+        Mode::All => {
+            out.push_str("// sane-console mode: all\n");
+            out.push_str("// Sin restricciones forzadas de ventanas, salidas ni perfiles.\n");
+        }
+        Mode::Trabajo => {
+            writeln!(out, "// sane-console mode: trabajo").unwrap();
+            writeln!(
+                out,
+                "// Zen Browser en primary ({primary}); T3 Code en secondary ({secondary})."
+            )
+            .unwrap();
+            out.push_str("// Sin forzar esquinas redondeadas en trabajo.\n\n");
+
+            push_rule(
+                &mut out,
+                "Zen Browser -> primary",
+                &[("app-id", "^(zen|zen-browser)$")],
+                &[primary_out.as_str()],
+            );
+            push_rule(
+                &mut out,
+                "T3 Code -> secondary",
+                &[("app-id", "(?i)t3code")],
+                &[secondary_out.as_str()],
+            );
+        }
+        Mode::Gaming => {
+            writeln!(out, "// sane-console mode: gaming").unwrap();
+            writeln!(out, "// Perfil visual: {}\n", profile_label(profile)).unwrap();
+
+            push_rule(
+                &mut out,
+                "sane-console: shell fullscreen en primary, sin esquinas redondeadas",
+                &[
+                    ("app-id", r"(^|\.)sane[.-]?console$"),
+                    ("title", r"(?i)^sane[ -]?console$"),
+                ],
+                &[
+                    primary_out.as_str(),
+                    "open-fullscreen true",
+                    "geometry-corner-radius 0",
+                ],
+            );
+
+            let gaming_props = [
+                primary_out.as_str(),
+                "open-fullscreen true",
+                "geometry-corner-radius 0",
+                "opacity 1.0",
+            ];
+            push_rule(
+                &mut out,
+                "Steam y juegos de Steam -> primary fullscreen",
+                &[("app-id", r"^steam(_app_|$)")],
+                &gaming_props,
+            );
+            push_rule(
+                &mut out,
+                "Gamescope -> primary fullscreen",
+                &[("app-id", r"^gamescope$")],
+                &gaming_props,
+            );
+            push_rule(
+                &mut out,
+                "Dolphin Emulator -> primary fullscreen",
+                &[("app-id", r"^dolphin-emu")],
+                &gaming_props,
+            );
+            push_rule(
+                &mut out,
+                "ProjectDream -> primary fullscreen",
+                &[
+                    ("app-id", r"(?i)project.?dream"),
+                    ("title", r"(?i)project.?dream"),
+                ],
+                &gaming_props,
+            );
+            push_rule(
+                &mut out,
+                "Fortnite -> primary fullscreen",
+                &[
+                    ("app-id", r"(?i)fortnite"),
+                    ("title", r"(?i)fortnite"),
+                ],
+                &gaming_props,
+            );
+            push_rule(
+                &mut out,
+                "VacuumTube -> primary fullscreen",
+                &[
+                    ("app-id", r"(?i)vacuumtube"),
+                    ("title", r"(?i)vacuumtube"),
+                ],
+                &gaming_props,
+            );
+
+            if profile == GamingProfile::Pc {
+                push_rule(
+                    &mut out,
+                    "Vesktop (Discord) -> secondary en perfil PC",
+                    &[
+                        ("app-id", r"^vesktop$"),
+                        ("app-id", r"^discord$"),
+                    ],
+                    &[secondary_out.as_str()],
+                );
+            } else {
+                writeln!(
+                    out,
+                    "// Perfil {}: secondary ({secondary}) OFF; sin regla para vesktop.",
+                    profile_label(profile)
+                )
+                .unwrap();
+            }
+        }
+    }
+
+    out
+}
+
+pub async fn write_active_mode_kdl(path: &Path, content: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("no se pudo crear {}: {e}", parent.display()))?;
+    }
+    let mut tmp_name = path.as_os_str().to_os_string();
+    tmp_name.push(".tmp");
+    let tmp = PathBuf::from(tmp_name);
+
+    tokio::fs::write(&tmp, content)
+        .await
+        .map_err(|e| format!("no se pudo escribir {}: {e}", tmp.display()))?;
+    if let Err(e) = tokio::fs::rename(&tmp, path).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(format!(
+            "no se pudo reemplazar {}: {e}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+// ── Consultas y acciones sobre niri ──────────────────────────────────────────
+
+fn transform_to_string(value: &Value) -> Option<String> {
+    if let Some(s) = value.as_str() {
+        return Some(s.to_string());
+    }
+    value
+        .as_object()
+        .and_then(|obj| obj.keys().next())
+        .cloned()
+}
+
+fn parse_outputs(raw: &str) -> Vec<OutputInfo> {
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw) else {
+        return vec![];
+    };
+    let mut outputs: Vec<OutputInfo> = map
+        .iter()
+        .map(|(key, output)| {
+            let logical = output.get("logical").filter(|v| !v.is_null());
+            let int_field = |field: &str| -> i32 {
+                logical
+                    .and_then(|l| l.get(field))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0) as i32
+            };
+            let enabled = output
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(logical.is_some());
+            let transform = logical
+                .and_then(|l| l.get("transform"))
+                .and_then(transform_to_string)
+                .unwrap_or_else(|| "Normal".to_string());
+            OutputInfo {
+                name: output
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or(key)
+                    .to_string(),
+                width: int_field("width"),
+                height: int_field("height"),
+                x: int_field("x"),
+                y: int_field("y"),
+                transform,
+                enabled,
+            }
+        })
+        .collect();
+    outputs.sort_by(|a, b| a.name.cmp(&b.name));
+    outputs
+}
+
+pub async fn get_niri_outputs() -> Vec<OutputInfo> {
+    match run("niri", &["msg", "-j", "outputs"]).await {
+        Ok(raw) => parse_outputs(&raw),
+        Err(e) => {
+            eprintln!("sane-console: no se pudieron obtener salidas de niri: {e}");
+            vec![]
+        }
+    }
+}
+
+pub async fn set_output_enabled(output: &str, enabled: bool) -> Result<(), String> {
+    let action = if enabled { "on" } else { "off" };
+    run("niri", &["msg", "output", output, action])
+        .await
+        .map(|_| ())
+}
+
+fn find_console_window(raw: &str) -> Option<i64> {
+    let windows: Vec<Value> = serde_json::from_str(raw).ok()?;
+    windows
+        .iter()
+        .find(|w| {
+            let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
+            let title = w.get("title").and_then(Value::as_str).unwrap_or("");
+            app_id == "sane-console" || title == "sane-console" || app_id == "dev.sane.console"
+        })
+        .and_then(|w| w.get("id"))
+        .and_then(Value::as_i64)
+}
+
+pub async fn focus_console() -> Result<(), String> {
+    let raw = run("niri", &["msg", "-j", "windows"]).await?;
+    let id = find_console_window(&raw)
+        .ok_or_else(|| "ventana de sane-console no encontrada".to_string())?;
+    let id = id.to_string();
+    run("niri", &["msg", "action", "focus-window", "--id", &id])
+        .await
+        .map(|_| ())
+}
+
+// ── Scopes systemd de modo (sane-mode-*) ─────────────────────────────────────
+
+pub async fn stop_mode_scopes() -> Result<(), String> {
+    let listing = run(
+        "systemctl",
+        &[
+            "--user",
+            "list-units",
+            "--type=scope",
+            "--state=active",
+            "--no-legend",
+            "--plain",
+        ],
+    )
+    .await?;
+    let mut first_error = None;
+    for line in listing.lines() {
+        let Some(unit) = line.split_whitespace().next() else {
+            continue;
+        };
+        if !unit.starts_with("sane-mode-") {
+            continue;
+        }
+        if let Err(e) = run("systemctl", &["--user", "stop", unit]).await {
+            eprintln!("sane-console: {e}");
+            first_error.get_or_insert(e);
+        }
+    }
+    match first_error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+fn valid_unit_name(unit: &str) -> bool {
+    !unit.is_empty()
+        && unit.len() <= 200
+        && unit
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Lanza un comando desacoplado dentro de un scope `systemd-run --user --scope`.
+pub async fn spawn_in_scope(unit: &str, cmd: &str, args: &[&str]) -> Result<(), String> {
+    if !valid_unit_name(unit) {
+        return Err(format!("nombre de unit inválido: {unit}"));
+    }
+    if cmd.is_empty() {
+        return Err("comando vacío".to_string());
+    }
+    let unit_arg = format!("--unit={unit}");
+    let mut child = Command::new("setsid")
+        .args([
+            "systemd-run",
+            "--user",
+            "--scope",
+            "--quiet",
+            "--collect",
+            &unit_arg,
+            cmd,
+        ])
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("no se pudo lanzar {cmd} en {unit}: {e}"))?;
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
+    Ok(())
+}
+
+// ── Aplicación de modos ──────────────────────────────────────────────────────
+
+async fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
+    let output = Command::new(cmd)
+        .args(args)
+        .output()
+        .await
+        .map_err(|e| format!("no se pudo ejecutar {cmd}: {e}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        Err(format!(
+            "{cmd} {} falló ({}): {}",
+            args.join(" "),
+            output.status,
+            stderr.trim()
+        ))
+    }
+}
+
+async fn pgrep(args: &[&str]) -> bool {
+    Command::new("pgrep")
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+/// `pkill -f "quickshell -c sane-shell"`; exit 1 (sin coincidencias) se tolera.
+async fn stop_quickshell() -> Result<(), String> {
+    let status = Command::new("pkill")
+        .args(["-f", QUICKSHELL_PATTERN])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .map_err(|e| format!("no se pudo ejecutar pkill: {e}"))?;
+    match status.code() {
+        Some(0) | Some(1) => Ok(()),
+        _ => Err(format!("pkill quickshell falló con {status}")),
+    }
+}
+
+pub async fn apply_mode(
+    mode: Mode,
+    profile: GamingProfile,
+    cfg: &AppConfig,
+    inhibit: &mut InhibitGuard,
+) -> Result<Vec<OutputInfo>, String> {
+    let content = render_active_mode_kdl(mode, profile, cfg);
+    let path = expand_tilde(&cfg.paths.niri_active_mode);
+    write_active_mode_kdl(&path, &content).await?;
+
+    if let Err(e) = run("niri", &["msg", "action", "load-config-file"]).await {
+        eprintln!("sane-console: no se pudo recargar la config de niri: {e}");
+    }
+    stop_mode_scopes().await?;
+
+    let secondary = cfg.monitors.secondary.as_str();
+    match mode {
+        Mode::All => {
+            set_output_enabled(secondary, true).await?;
+            run("systemctl", &["--user", "start", "niri-deck.service"]).await?;
+            if !pgrep(&["-f", QUICKSHELL_PATTERN]).await {
+                spawn_in_scope(
+                    "sane-mode-all-shell",
+                    "quickshell",
+                    &["-c", "sane-shell"],
+                )
+                .await?;
+            }
+            inhibit.stop();
+        }
+        Mode::Trabajo => {
+            set_output_enabled(secondary, true).await?;
+            stop_quickshell().await?;
+            run("systemctl", &["--user", "start", "niri-deck.service"]).await?;
+            let browser_running = pgrep(&["-f", &cfg.paths.web_browser_bin]).await
+                || pgrep(&["-x", "zen-bin"]).await
+                || pgrep(&["-x", "zen-browser"]).await;
+            if !browser_running {
+                spawn_in_scope(
+                    "sane-mode-trabajo-zen",
+                    &cfg.paths.web_browser_bin,
+                    &[],
+                )
+                .await?;
+            }
+            if !pgrep(&["-x", "t3code"]).await {
+                spawn_in_scope("sane-mode-trabajo-t3code", "t3code", &[]).await?;
+            }
+            inhibit.stop();
+        }
+        Mode::Gaming => {
+            run("systemctl", &["--user", "stop", "niri-deck.service"]).await?;
+            stop_quickshell().await?;
+            set_output_enabled(secondary, profile == GamingProfile::Pc).await?;
+            if !pgrep(&["-x", "spotifast"]).await {
+                spawn_in_scope(
+                    "sane-mode-gaming-spotifast",
+                    &cfg.paths.spotifast_bin,
+                    &["--start-hidden"],
+                )
+                .await?;
+            }
+            inhibit.start().await?;
+            if let Err(e) = focus_console().await {
+                eprintln!("sane-console: no se pudo enfocar la consola: {e}");
+            }
+        }
+    }
+
+    Ok(get_niri_outputs().await)
+}
+
+pub async fn power_action(action: &str) -> Result<(), String> {
+    match action {
+        "reboot" => run("systemctl", &["reboot"]).await.map(|_| ()),
+        "poweroff" => run("systemctl", &["poweroff"]).await.map(|_| ()),
+        "quit" => Ok(()),
+        other => Err(format!("acción de energía desconocida: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::default_config;
+
+    fn find<'a>(outputs: &'a [OutputInfo], name: &str) -> &'a OutputInfo {
+        outputs
+            .iter()
+            .find(|o| o.name == name)
+            .unwrap_or_else(|| panic!("salida {name} no encontrada"))
+    }
+
+    #[test]
+    fn gaming_pc_renders_rules_for_primary_and_secondary() {
+        let cfg = default_config();
+        let kdl = render_active_mode_kdl(Mode::Gaming, GamingProfile::Pc, &cfg);
+
+        assert!(kdl.contains("// sane-console mode: gaming"));
+        assert!(kdl.contains("match app-id=r#\"(^|\\.)sane[.-]?console$\"#"));
+        assert!(kdl.contains("match title=r#\"(?i)^sane[ -]?console$\"#"));
+        assert!(kdl.contains("open-on-output \"DVI-D-1\""));
+        assert!(kdl.contains("open-on-output \"HDMI-A-1\""));
+        assert!(kdl.contains("open-fullscreen true"));
+        assert!(kdl.contains("geometry-corner-radius 0"));
+        for app in [
+            "steam",
+            "gamescope",
+            "dolphin-emu",
+            "project.?dream",
+            "fortnite",
+            "vacuumtube",
+            "vesktop",
+        ] {
+            assert!(kdl.contains(app), "falta regla para {app}:\n{kdl}");
+        }
+        assert!(kdl.contains("match app-id=r#\"^vesktop$\"#"));
+        assert!(kdl.contains("match app-id=r#\"^discord$\"#"));
+    }
+
+    #[test]
+    fn gaming_tv_and_mobile_turn_secondary_off_in_comment() {
+        let cfg = default_config();
+        for profile in [GamingProfile::Tv, GamingProfile::Mobile] {
+            let kdl = render_active_mode_kdl(Mode::Gaming, profile, &cfg);
+            assert!(kdl.contains("OFF"), "perfil {profile:?} debe indicar OFF:\n{kdl}");
+            assert!(kdl.contains("HDMI-A-1"));
+            assert!(
+                !kdl.contains("match app-id=r#\"^vesktop$\"#"),
+                "sin regla de vesktop en {profile:?}:\n{kdl}"
+            );
+        }
+        let tv = render_active_mode_kdl(Mode::Gaming, GamingProfile::Tv, &cfg);
+        assert!(tv.contains("Perfil TV"));
+        let mobile = render_active_mode_kdl(Mode::Gaming, GamingProfile::Mobile, &cfg);
+        assert!(mobile.contains("Perfil Mobile"));
+    }
+
+    #[test]
+    fn trabajo_renders_browser_primary_and_t3code_secondary() {
+        let cfg = default_config();
+        let kdl = render_active_mode_kdl(Mode::Trabajo, GamingProfile::Pc, &cfg);
+
+        assert!(kdl.contains("// sane-console mode: trabajo"));
+        assert!(kdl.contains("zen-browser"));
+        assert!(kdl.contains("t3code"));
+        assert!(kdl.contains("open-on-output \"DVI-D-1\""));
+        assert!(kdl.contains("open-on-output \"HDMI-A-1\""));
+        assert!(!kdl.contains("geometry-corner-radius 0"));
+        assert!(!kdl.contains("open-fullscreen true"));
+    }
+
+    #[test]
+    fn all_renders_only_clean_comment() {
+        let cfg = default_config();
+        let kdl = render_active_mode_kdl(Mode::All, GamingProfile::Pc, &cfg);
+        assert!(kdl.contains("// sane-console mode: all"));
+        assert!(!kdl.contains("window-rule"));
+        assert!(!kdl.contains("open-on-output"));
+    }
+
+    #[test]
+    fn render_uses_configured_monitor_names() {
+        let mut cfg = default_config();
+        cfg.monitors.primary = "DP-3".to_string();
+        cfg.monitors.secondary = "HDMI-A-2".to_string();
+
+        let gaming = render_active_mode_kdl(Mode::Gaming, GamingProfile::Pc, &cfg);
+        assert!(gaming.contains("open-on-output \"DP-3\""));
+        assert!(gaming.contains("open-on-output \"HDMI-A-2\""));
+        assert!(!gaming.contains("DVI-D-1"));
+
+        let trabajo = render_active_mode_kdl(Mode::Trabajo, GamingProfile::Pc, &cfg);
+        assert!(trabajo.contains("open-on-output \"DP-3\""));
+        assert!(trabajo.contains("open-on-output \"HDMI-A-2\""));
+        assert!(!trabajo.contains("DVI-D-1"));
+    }
+
+    #[test]
+    fn renders_balanced_braces() {
+        let cfg = default_config();
+        for mode in [Mode::Gaming, Mode::Trabajo, Mode::All] {
+            for profile in [GamingProfile::Pc, GamingProfile::Tv, GamingProfile::Mobile] {
+                let kdl = render_active_mode_kdl(mode, profile, &cfg);
+                let opens = kdl.matches('{').count();
+                let closes = kdl.matches('}').count();
+                assert_eq!(opens, closes, "llaves desbalanceadas en {mode:?}/{profile:?}");
+                assert!(kdl.ends_with('\n'));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn write_active_mode_kdl_writes_atomically_in_temp_dir() {
+        let dir = std::env::temp_dir()
+            .join(format!("sane-console-modes-test-{}", std::process::id()));
+        let path = dir.join("niri").join("active-mode.kdl");
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+
+        write_active_mode_kdl(&path, "// primera versión\n")
+            .await
+            .expect("debe crear directorios y escribir");
+        let content = tokio::fs::read_to_string(&path).await.expect("leer kdl");
+        assert_eq!(content, "// primera versión\n");
+
+        let tmp = dir.join("niri").join("active-mode.kdl.tmp");
+        assert!(!tmp.exists(), "el .tmp debe desaparecer tras el rename");
+
+        write_active_mode_kdl(&path, "// segunda versión\n")
+            .await
+            .expect("debe sobrescribir");
+        let content = tokio::fs::read_to_string(&path).await.expect("leer kdl");
+        assert_eq!(content, "// segunda versión\n");
+        assert!(!tmp.exists());
+
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
+
+    #[test]
+    fn parses_niri_outputs_json() {
+        let raw = r#"{
+            "HDMI-A-1": {
+                "name": "HDMI-A-1",
+                "modes": [{"width": 1920, "height": 1080}],
+                "logical": {"x": 1360, "y": 0, "width": 768, "height": 1366, "scale": 1.0, "transform": "90"}
+            },
+            "DVI-D-1": {
+                "name": "DVI-D-1",
+                "logical": {"x": 0, "y": 0, "width": 1360, "height": 768, "scale": 1.0, "transform": "Normal"}
+            },
+            "DP-1": {
+                "name": "DP-1",
+                "logical": null
+            }
+        }"#;
+        let outputs = parse_outputs(raw);
+        assert_eq!(outputs.len(), 3);
+
+        let dvi = find(&outputs, "DVI-D-1");
+        assert_eq!((dvi.width, dvi.height, dvi.x, dvi.y), (1360, 768, 0, 0));
+        assert_eq!(dvi.transform, "Normal");
+        assert!(dvi.enabled);
+
+        let hdmi = find(&outputs, "HDMI-A-1");
+        assert_eq!((hdmi.width, hdmi.height, hdmi.x, hdmi.y), (768, 1366, 1360, 0));
+        assert_eq!(hdmi.transform, "90");
+        assert!(hdmi.enabled);
+
+        let dp = find(&outputs, "DP-1");
+        assert!(!dp.enabled);
+        assert_eq!(dp.width, 0);
+        assert_eq!(dp.height, 0);
+    }
+
+    #[test]
+    fn invalid_output_json_returns_empty() {
+        assert!(parse_outputs("no es json").is_empty());
+        assert!(parse_outputs("[]").is_empty());
+        assert!(parse_outputs("{}").is_empty());
+    }
+
+    #[test]
+    fn finds_console_window_by_app_id_or_title() {
+        let by_app = r#"[
+            {"id": 2, "title": "Otra", "app_id": "com.t3tools.T3Code"},
+            {"id": 7, "title": "cualquier cosa", "app_id": "sane-console"}
+        ]"#;
+        assert_eq!(find_console_window(by_app), Some(7));
+
+        let by_title = r#"[
+            {"id": 3, "title": "zen", "app_id": "zen"},
+            {"id": 9, "title": "sane-console", "app_id": "algo"}
+        ]"#;
+        assert_eq!(find_console_window(by_title), Some(9));
+
+        let by_tauri_id = r#"[
+            {"id": 4, "title": "sane-console", "app_id": "dev.sane.console"}
+        ]"#;
+        assert_eq!(find_console_window(by_tauri_id), Some(4));
+
+        let none = r#"[{"id": 1, "title": "sane-console-otra", "app_id": "otra"}]"#;
+        assert_eq!(find_console_window(none), None);
+        assert_eq!(find_console_window("basura"), None);
+    }
+
+    #[test]
+    fn validates_scope_unit_names() {
+        assert!(valid_unit_name("sane-mode-all-shell"));
+        assert!(valid_unit_name("sane-mode-trabajo_t3code_1"));
+        assert!(!valid_unit_name(""));
+        assert!(!valid_unit_name("sane mode"));
+        assert!(!valid_unit_name("sane-mode;rm -rf /"));
+        assert!(!valid_unit_name("sane-mode.scope"));
+        assert!(!valid_unit_name("sane-mode/otro"));
+    }
+
+    #[tokio::test]
+    async fn spawn_in_scope_rejects_invalid_unit_without_spawning() {
+        let err = spawn_in_scope("sane-mode;mal", "true", &[]).await.unwrap_err();
+        assert!(err.contains("inválido"));
+        let err = spawn_in_scope("sane-mode-ok", "", &[]).await.unwrap_err();
+        assert!(err.contains("vacío"));
+    }
+
+    #[tokio::test]
+    async fn quit_power_action_is_ok_and_unknown_is_error() {
+        assert!(power_action("quit").await.is_ok());
+        assert!(power_action("apagar-todo").await.is_err());
+    }
+}
