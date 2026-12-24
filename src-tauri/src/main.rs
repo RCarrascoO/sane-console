@@ -175,6 +175,7 @@ async fn launch_game(
         .find(|g| g.id == id)
         .ok_or_else(|| format!("Juego no encontrado: {id}"))?;
 
+    let existing_ids = modes::list_window_ids().await;
     let app_exit = app.clone();
     let session = state
         .sessions
@@ -186,6 +187,7 @@ async fn launch_game(
         })
         .await?;
 
+    tauri::async_runtime::spawn(modes::fullscreen_new_window(existing_ids));
     let _ = app.emit("session-changed", Some(&session));
     Ok(session)
 }
@@ -201,6 +203,7 @@ async fn launch_media(
         .find(|m| m.id == id)
         .ok_or_else(|| format!("App media no encontrada: {id}"))?;
 
+    let existing_ids = modes::list_window_ids().await;
     let app_exit = app.clone();
     let session = state
         .sessions
@@ -212,6 +215,7 @@ async fn launch_media(
         })
         .await?;
 
+    tauri::async_runtime::spawn(modes::fullscreen_new_window(existing_ids));
     let _ = app.emit("session-changed", Some(&session));
     Ok(session)
 }
@@ -293,7 +297,6 @@ fn main() {
     let cfg = config::load_config();
     let default_mode = cfg.default_mode;
     let default_profile = cfg.default_profile;
-    let spotifast_bin = cfg.paths.spotifast_bin.clone();
 
     let cursor = Arc::new(CursorController::new());
     cursor.spawn_loop();
@@ -341,13 +344,13 @@ fn main() {
                 controllers,
             });
 
-            // Actualización periódica ligera de Spotifast por MPRIS/CLI
+            // Polling ligero de Spotifast SOLO vía MPRIS (nunca lanza el CLI en bucle)
             let sf_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
                 let mut ticker = tokio::time::interval(Duration::from_millis(2500));
                 loop {
                     ticker.tick().await;
-                    let np = spotifast::get_status(&spotifast_bin).await;
+                    let np = spotifast::get_status_mpris_only().await;
                     let _ = sf_handle.emit("spotifast-changed", np);
                 }
             });

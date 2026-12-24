@@ -331,6 +331,50 @@ pub async fn focus_console() -> Result<(), String> {
         .map(|_| ())
 }
 
+/// IDs de ventanas abiertas en niri (para detectar una ventana recién lanzada).
+pub async fn list_window_ids() -> Vec<u64> {
+    let Ok(raw) = run("niri", &["msg", "-j", "windows"]).await else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Value>(&raw)
+        .ok()
+        .and_then(|v| {
+            v.as_array().map(|arr| {
+                arr.iter()
+                    .filter_map(|w| w.get("id").and_then(Value::as_u64))
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
+}
+
+/// Espera hasta ~6s a una ventana nueva y la enfoca en fullscreen absoluto.
+pub async fn fullscreen_new_window(existing_ids: Vec<u64>) {
+    for _ in 0..24 {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        let Ok(raw) = run("niri", &["msg", "-j", "windows"]).await else {
+            continue;
+        };
+        let Ok(Value::Array(windows)) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        let found = windows.iter().find_map(|w| {
+            let id = w.get("id").and_then(Value::as_u64)?;
+            let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
+            if app_id == "sane-console" || existing_ids.contains(&id) {
+                return None;
+            }
+            Some(id)
+        });
+        if let Some(id) = found {
+            let id_str = id.to_string();
+            let _ = run("niri", &["msg", "action", "focus-window", "--id", &id_str]).await;
+            let _ = run("niri", &["msg", "action", "fullscreen-window"]).await;
+            return;
+        }
+    }
+}
+
 // ── Scopes systemd de modo (sane-mode-*) ─────────────────────────────────────
 
 pub async fn stop_mode_scopes() -> Result<(), String> {
@@ -505,14 +549,6 @@ pub async fn apply_mode(
             run("systemctl", &["--user", "stop", "niri-deck.service"]).await?;
             stop_quickshell().await?;
             set_output_enabled(secondary, profile == GamingProfile::Pc).await?;
-            if !pgrep(&["-x", "spotifast"]).await {
-                spawn_in_scope(
-                    "sane-mode-gaming-spotifast",
-                    &cfg.paths.spotifast_bin,
-                    &["--start-hidden"],
-                )
-                .await?;
-            }
             inhibit.start().await?;
             if let Err(e) = focus_console().await {
                 eprintln!("sane-console: no se pudo enfocar la consola: {e}");

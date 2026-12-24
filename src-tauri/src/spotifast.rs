@@ -1,4 +1,5 @@
 use crate::types::NowPlaying;
+use std::process::Stdio;
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::process::Command;
@@ -301,10 +302,26 @@ async fn cli_status(bin: &str) -> NowPlaying {
     NowPlaying::default()
 }
 
-/// Estado actual: primero MPRIS y, si no está disponible, CLI `now-playing`.
+/// Estado solo por MPRIS D-Bus (sin lanzar el binario CLI; seguro para polling).
+pub async fn get_status_mpris_only() -> NowPlaying {
+    mpris_status().await.unwrap_or_default()
+}
+
+/// Estado actual: MPRIS primero; solo usa CLI `now-playing` si spotifast ya corre.
 pub async fn get_status(bin: &str) -> NowPlaying {
     if let Ok(status) = mpris_status().await {
         return status;
+    }
+    let running = Command::new("pgrep")
+        .args(["-x", "spotifast"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !running {
+        return NowPlaying::default();
     }
     cli_status(bin).await
 }

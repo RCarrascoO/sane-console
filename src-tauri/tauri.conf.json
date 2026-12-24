@@ -13,10 +13,10 @@
         "title": "sane-console",
         "width": 1360,
         "height": 768,
-        "fullscreen": false,
+        "fullscreen": true,
         "decorations": false,
         "resizable": true,
-        "backgroundColor": "#090c14"
+        "backgroundColor": "#06080f"
       }
     ],
     "security": {
