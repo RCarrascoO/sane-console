@@ -1,6 +1,9 @@
 use crate::types::NowPlaying;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::process::Stdio;
-use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::process::Command;
 use zbus::zvariant::OwnedValue;
@@ -23,9 +26,32 @@ const ALLOWED_ACTIONS: &[&str] = &[
     "shuffle",
     "repeat",
     "like",
+    "mute",
     "show",
     "transfer",
 ];
+
+/// Resultado mostrable en la lista de selección antes de reproducir.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct TrackCandidate {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub art_url: Option<String>,
+    pub duration_sec: f64,
+    pub uri: Option<String>,
+    pub source: String,
+}
+
+const VALID_URI_PREFIXES: &[&str] = &[
+    "spotify:track:",
+    "spotify:album:",
+    "spotify:playlist:",
+    "spotify:artist:",
+    "spotify:show:",
+];
+
+static FALLBACK_WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
 
 const SEARCH_KINDS: &[&str] = &["track", "artist", "album", "playlist", "show"];
 
@@ -345,10 +371,73 @@ async fn has_tray_watcher() -> bool {
     proxy.name_has_owner(name).await.unwrap_or(false)
 }
 
-/// Arranca spotifast oculto en segundo plano/tray solo si hay un tray watcher
-/// (sin StatusNotifierWatcher, spotifast abre ventana y se cierra al cerrarla).
+struct FallbackTrayWatcher {
+    items: Vec<String>,
+}
+
+#[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
+impl FallbackTrayWatcher {
+    fn register_status_notifier_item(&mut self, service: &str) {
+        if !service.is_empty() && !self.items.iter().any(|x| x == service) {
+            self.items.push(service.to_string());
+        }
+    }
+
+    fn register_status_notifier_host(&self, _service: &str) {}
+
+    #[zbus(property)]
+    fn registered_status_notifier_items(&self) -> Vec<String> {
+        self.items.clone()
+    }
+
+    #[zbus(property)]
+    fn is_status_notifier_host_registered(&self) -> bool {
+        true
+    }
+
+    #[zbus(property)]
+    fn protocol_version(&self) -> i32 {
+        0
+    }
+}
+
+/// Si no hay StatusNotifierWatcher (p. ej. sane-shell detenido en Gaming),
+/// sane-console expone uno mínimo para que spotifast siga oculto en segundo plano.
+pub async fn ensure_fallback_watcher() -> bool {
+    if has_tray_watcher().await {
+        return true;
+    }
+    if FALLBACK_WATCHER_STARTED.load(Ordering::SeqCst) {
+        return has_tray_watcher().await;
+    }
+    let builder = match zbus::connection::Builder::session()
+        .and_then(|b| b.name("org.kde.StatusNotifierWatcher"))
+        .and_then(|b| {
+            b.serve_at(
+                "/StatusNotifierWatcher",
+                FallbackTrayWatcher { items: Vec::new() },
+            )
+        }) {
+        Ok(b) => b,
+        Err(_) => return has_tray_watcher().await,
+    };
+    let conn = match tokio::time::timeout(MPRIS_TIMEOUT, builder.build()).await {
+        Ok(Ok(conn)) => conn,
+        _ => return has_tray_watcher().await,
+    };
+    FALLBACK_WATCHER_STARTED.store(true, Ordering::SeqCst);
+    // Mantener la conexión viva mientras viva sane-console.
+    tokio::spawn(async move {
+        let _keep_alive = conn;
+        std::future::pending::<()>().await;
+    });
+    true
+}
+
+/// Arranca spotifast oculto en segundo plano/tray (creando tray watcher mínimo si falta).
 pub async fn ensure_background(bin: &str) {
-    if is_running().await || !has_tray_watcher().await {
+    let watcher_ok = ensure_fallback_watcher().await;
+    if is_running().await || !watcher_ok {
         return;
     }
     if let Err(err) = spawn_spotifast(bin, true) {
@@ -417,6 +506,223 @@ pub async fn play_search(bin: &str, query: &str, kind: Option<&str>) -> Result<N
 
     run_cli(bin, &args).await?;
     Ok(get_status(bin).await)
+}
+
+/// Reproduce una URI exacta de Spotify (`spotify:track:...`).
+pub async fn play_uri(bin: &str, uri: &str) -> Result<NowPlaying, String> {
+    let uri = uri.trim();
+    if uri.is_empty()
+        || uri.chars().any(char::is_whitespace)
+        || !VALID_URI_PREFIXES.iter().any(|p| uri.starts_with(p))
+    {
+        return Err(format!("URI de Spotify inválida: {uri}"));
+    }
+    run_cli(bin, &["play-uri".to_string(), uri.to_string()]).await?;
+    Ok(get_status(bin).await)
+}
+
+fn history_path() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(PathBuf::from(home).join(".local/state/spotifast/history.json"))
+}
+
+fn parse_history_tracks(raw: &str, query: &str, limit: usize) -> Vec<TrackCandidate> {
+    let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(raw) else {
+        return Vec::new();
+    };
+    let q = query.trim().to_lowercase();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for item in items {
+        let Some(track) = item.get("track") else {
+            continue;
+        };
+        let title = track
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let uri = track
+            .get("uri")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if title.is_empty() || uri.is_empty() {
+            continue;
+        }
+        let artist = track
+            .get("artists")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|a| a.get("name").and_then(|n| n.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        let album = track
+            .get("album")
+            .and_then(|a| a.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if !q.is_empty() {
+            let hay = format!("{title} {artist} {album}").to_lowercase();
+            if !hay.contains(&q) {
+                continue;
+            }
+        }
+        let dedup_key = format!("{}::{}", title.to_lowercase(), artist.to_lowercase());
+        if !seen.insert(dedup_key) {
+            continue;
+        }
+        let art_url = track
+            .get("album")
+            .and_then(|a| a.get("images"))
+            .and_then(|v| v.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|img| img.get("url"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let duration_sec = track
+            .get("duration_ms")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0)
+            / 1000.0;
+        out.push(TrackCandidate {
+            title: title.to_string(),
+            artist,
+            album,
+            art_url,
+            duration_sec,
+            uri: Some(uri.to_string()),
+            source: "historial".to_string(),
+        });
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out
+}
+
+#[derive(Deserialize)]
+struct DeezerResp {
+    #[serde(default)]
+    data: Vec<DeezerTrack>,
+}
+
+#[derive(Deserialize)]
+struct DeezerTrack {
+    title: String,
+    duration: Option<f64>,
+    artist: Option<DeezerName>,
+    album: Option<DeezerAlbum>,
+}
+
+#[derive(Deserialize)]
+struct DeezerName {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct DeezerAlbum {
+    title: Option<String>,
+    cover_medium: Option<String>,
+}
+
+fn parse_deezer_tracks(raw: &str, limit: usize) -> Vec<TrackCandidate> {
+    let Ok(resp) = serde_json::from_str::<DeezerResp>(raw) else {
+        return Vec::new();
+    };
+    resp.data
+        .into_iter()
+        .take(limit)
+        .filter(|t| !t.title.trim().is_empty())
+        .map(|t| TrackCandidate {
+            title: t.title.trim().to_string(),
+            artist: t.artist.map(|a| a.name.trim().to_string()).unwrap_or_default(),
+            album: t
+                .album
+                .as_ref()
+                .and_then(|a| a.title.clone())
+                .unwrap_or_default(),
+            art_url: t
+                .album
+                .and_then(|a| a.cover_medium)
+                .filter(|s| !s.is_empty()),
+            duration_sec: t.duration.unwrap_or(0.0).max(0.0),
+            uri: None,
+            source: "catálogo".to_string(),
+        })
+        .collect()
+}
+
+fn merge_candidates(
+    primary: Vec<TrackCandidate>,
+    secondary: Vec<TrackCandidate>,
+    limit: usize,
+) -> Vec<TrackCandidate> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for item in primary.into_iter().chain(secondary) {
+        let key = format!(
+            "{}::{}",
+            item.title.to_lowercase(),
+            item.artist.to_lowercase()
+        );
+        if seen.insert(key) {
+            out.push(item);
+            if out.len() >= limit {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Lista candidatos antes de reproducir: historial local (URIs exactos) + catálogo Deezer.
+pub async fn search_tracks(query: &str, limit: usize) -> Vec<TrackCandidate> {
+    let limit = limit.clamp(1, 12);
+    let q = query.trim();
+    let local = match history_path() {
+        Some(path) => match tokio::fs::read_to_string(path).await {
+            Ok(raw) => parse_history_tracks(&raw, q, limit),
+            Err(_) => Vec::new(),
+        },
+        None => Vec::new(),
+    };
+    if q.is_empty() || local.len() >= limit {
+        return local;
+    }
+
+    let q_arg = format!("q={q}");
+    let limit_arg = format!("limit={limit}");
+    let remote = match tokio::time::timeout(
+        Duration::from_secs(4),
+        Command::new("curl")
+            .args([
+                "-fsS",
+                "--max-time",
+                "4",
+                "--get",
+                "--data-urlencode",
+                &q_arg,
+                "--data-urlencode",
+                &limit_arg,
+                "https://api.deezer.com/search",
+            ])
+            .output(),
+    )
+    .await
+    {
+        Ok(Ok(out)) if out.status.success() => {
+            parse_deezer_tracks(&String::from_utf8_lossy(&out.stdout), limit)
+        }
+        _ => Vec::new(),
+    };
+
+    merge_candidates(local, remote, limit)
 }
 
 /// Lista los dispositivos de Spotify Connect.
@@ -539,5 +845,33 @@ mod tests {
             .is_err());
         assert!(run_command("/bin/false", "", None).await.is_err());
         assert!(play_search("/bin/false", "   ", None).await.is_err());
+        assert!(play_uri("/bin/false", "http://evil").await.is_err());
+        assert!(play_uri("/bin/false", "spotify:track:abc def").await.is_err());
+        assert!(ALLOWED_ACTIONS.contains(&"mute"));
+    }
+
+    #[test]
+    fn history_and_deezer_candidates_parse_and_deduplicate() {
+        let history = r#"[
+            {"track":{"name":"Amoeba","uri":"spotify:track:111","duration_ms":222000,"artists":[{"name":"Clairo"}],"album":{"name":"Sling","images":[{"url":"https://i.scdn.co/a"}]}}},
+            {"track":{"name":"Amoeba","uri":"spotify:track:111","duration_ms":222000,"artists":[{"name":"Clairo"}],"album":{"name":"Sling","images":[]}}},
+            {"track":{"name":"Sofia","uri":"spotify:track:222","duration_ms":188000,"artists":[{"name":"Clairo"}],"album":{"name":"Immunity","images":[]}}}
+        ]"#;
+        let local = parse_history_tracks(history, "clairo", 8);
+        assert_eq!(local.len(), 2);
+        assert_eq!(local[0].uri.as_deref(), Some("spotify:track:111"));
+        assert_eq!(local[0].source, "historial");
+
+        let deezer = r#"{"data":[
+            {"title":"Sofia","duration":188,"artist":{"name":"Clairo"},"album":{"title":"Immunity","cover_medium":"https://dz/sofia"}},
+            {"title":"Bags","duration":260,"artist":{"name":"Clairo"},"album":{"title":"Immunity","cover_medium":"https://dz/bags"}}
+        ]}"#;
+        let remote = parse_deezer_tracks(deezer, 8);
+        assert_eq!(remote.len(), 2);
+        let merged = merge_candidates(local, remote, 8);
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[1].uri.as_deref(), Some("spotify:track:222"));
+        assert_eq!(merged[2].title, "Bags");
+        assert_eq!(merged[2].source, "catálogo");
     }
 }

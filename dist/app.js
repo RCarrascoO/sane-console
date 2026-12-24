@@ -30,7 +30,10 @@ const state = {
   cursor: false,
   controllers: [],
   session: null,
-  sf: { available: false, playing: false, title: "", artist: "", art_url: "", position_sec: 0, duration_sec: 0 },
+  sf: { available: false, playing: false, title: "", artist: "", art_url: "", position_sec: 0, duration_sec: 0, volume: 1 },
+  sfResults: [],
+  sfResultsQuery: "",
+  sfResultsLoaded: false,
   overlayOpen: false,
   inputLayout: "pc",
 };
@@ -61,7 +64,7 @@ async function call(cmd, args = {}) {
 
 const osk = new OnScreenKeyboard({
   onEnter: (text) => {
-    if (text?.trim()) playSearch(text.trim());
+    searchTracks(text ? text.trim() : "", true);
   },
   onClose: () => {},
 });
@@ -76,6 +79,9 @@ function setTab(tab) {
   document.querySelectorAll(".view").forEach((v) => {
     v.classList.toggle("active", v.dataset.view === tab);
   });
+  if (tab === "music" && !state.sfResultsLoaded) {
+    searchTracks("", false);
+  }
   requestAnimationFrame(() => focusPrimaryForTab());
 }
 
@@ -331,6 +337,12 @@ function renderSpotifast() {
   $("sf-dur").textContent = fmtTime(dur);
   $("sf-fill").style.width = dur > 0 ? `${Math.min(100, (pos / dur) * 100)}%` : "0%";
 
+  const volPct = Math.round(Math.max(0, Math.min(1, Number(sf.volume ?? 0))) * 100);
+  const volFill = $("sf-vol-fill");
+  const volLabel = $("sf-vol-pct");
+  if (volFill) volFill.style.width = `${volPct}%`;
+  if (volLabel) volLabel.textContent = `${volPct}%`;
+
   const mini = $("mini-music");
   if (sf.available && sf.title) {
     mini.classList.remove("hidden");
@@ -398,18 +410,93 @@ function cycleProfile() {
   changeProfile(order[(order.indexOf(state.profile) + 1) % order.length]);
 }
 
-async function sfCmd(action) {
-  const np = await call("spotifast_cmd", { action });
+async function sfCmd(action, value) {
+  const args = value !== undefined ? { action, value: String(value) } : { action };
+  const np = await call("spotifast_cmd", args);
   if (np) {
     state.sf = np;
     renderSpotifast();
   }
+  if (action === "volume-up" || action === "volume-down" || action === "mute") {
+    setTimeout(async () => {
+      const fresh = await call("spotifast_status");
+      if (fresh) { state.sf = fresh; renderSpotifast(); }
+    }, 250);
+  }
 }
 
-async function playSearch(query) {
-  if (!query) return;
-  toast(`Buscando: ${query}`);
-  const np = await call("spotifast_play_search", { query });
+function renderResults() {
+  const grid = $("sf-results");
+  const label = $("sf-results-label");
+  if (!grid || !label) return;
+  const q = state.sfResultsQuery;
+  label.textContent = q ? `Resultados para «${q}»` : "Escuchado recientemente";
+  grid.innerHTML = "";
+  if (!state.sfResults.length) {
+    const empty = document.createElement("div");
+    empty.className = "results-empty";
+    empty.textContent = q
+      ? "Sin coincidencias. Prueba otro término o abre Spotifast."
+      : "No hay historial todavía. Usa el buscador para encontrar canciones.";
+    grid.appendChild(empty);
+    return;
+  }
+  for (const item of state.sfResults) {
+    const btn = document.createElement("button");
+    btn.className = "result-card";
+    btn.setAttribute("role", "listitem");
+    const artSrc = imgUrl(item.art_url);
+    const artEl = document.createElement(artSrc ? "img" : "div");
+    artEl.className = "result-art";
+    if (artSrc) {
+      artEl.src = artSrc;
+      artEl.alt = "";
+      artEl.loading = "lazy";
+    }
+    const sub = item.album ? `${item.artist} · ${item.album}` : item.artist;
+    const badge = item.source === "historial" ? "HISTORIAL" : "CATÁLOGO";
+    btn.appendChild(artEl);
+    const meta = document.createElement("div");
+    meta.className = "result-meta";
+    meta.innerHTML = "<strong></strong><span></span>";
+    meta.querySelector("strong").textContent = item.title;
+    meta.querySelector("span").textContent = sub || "Spotifast";
+    btn.appendChild(meta);
+    const side = document.createElement("div");
+    side.className = "result-side";
+    side.innerHTML = `<small class="tabular-nums">${fmtTime(item.duration_sec)}</small><span class="result-badge">${badge}</span>`;
+    btn.appendChild(side);
+    btn.addEventListener("click", () => playCandidate(item));
+    grid.appendChild(btn);
+  }
+}
+
+async function searchTracks(query, focusFirst = true) {
+  const q = (query || "").trim();
+  state.sfResultsQuery = q;
+  state.sfResultsLoaded = true;
+  const label = $("sf-results-label");
+  if (label && q) label.textContent = `Buscando «${q}»...`;
+  const results = await call("spotifast_search", { query: q, limit: 8 });
+  state.sfResults = Array.isArray(results) ? results : [];
+  renderResults();
+  if (focusFirst && state.tab === "music" && !state.overlayOpen) {
+    requestAnimationFrame(() => {
+      const first = document.querySelector("#sf-results .result-card");
+      if (first) focusEl(first);
+    });
+  }
+}
+
+async function playCandidate(item) {
+  if (!item) return;
+  toast(`Reproduciendo: ${item.title}`);
+  const np = item.uri
+    ? await call("spotifast_play_uri", { uri: item.uri })
+    : await call("spotifast_play_search", {
+        query: `${item.artist ? item.artist + " " : ""}${item.title}`.trim(),
+        kind: "track",
+      });
   if (np) {
     state.sf = np;
     renderSpotifast();
@@ -565,10 +652,16 @@ function bindEvents() {
     });
   });
 
-  document.querySelectorAll("[data-sf]").forEach((b) => b.addEventListener("click", () => sfCmd(b.dataset.sf)));
-  $("sf-search-btn").addEventListener("click", () => playSearch($("sf-query").value.trim()));
+  document.querySelectorAll("[data-sf]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const action = b.dataset.sf;
+      if (action === "volume-up" || action === "volume-down") sfCmd(action, "5");
+      else sfCmd(action);
+    })
+  );
+  $("sf-search-btn").addEventListener("click", () => searchTracks($("sf-query").value, true));
   $("sf-query").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") playSearch($("sf-query").value.trim());
+    if (e.key === "Enter") searchTracks($("sf-query").value, true);
   });
   $("sf-osk-btn").addEventListener("click", () => osk.show($("sf-query"), $("sf-query").value));
 
@@ -581,6 +674,8 @@ function bindEvents() {
     b.addEventListener("click", () => {
       const a = b.dataset.ov;
       if (a === "resume") { resumeFromOverlay(); return; }
+      if (a === "sf-vol-down") { sfCmd("volume-down", "5"); return; }
+      if (a === "sf-vol-up") { sfCmd("volume-up", "5"); return; }
       setOverlay(false);
       if (a === "sf-toggle") sfCmd("play-pause");
       else if (a === "sf-next") sfCmd("next");

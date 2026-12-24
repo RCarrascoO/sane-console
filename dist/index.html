@@ -141,13 +141,27 @@
                   </button>
                   <button class="cta-ghost" data-sf="show">Abrir Spotifast</button>
                 </div>
+                <div class="volume-row" aria-label="Volumen de Spotifast">
+                  <button class="vol-btn" data-sf="mute" title="Silenciar" aria-label="Silenciar">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                  </button>
+                  <button class="vol-btn" data-sf="volume-down" title="Bajar volumen" aria-label="Bajar volumen">−</button>
+                  <div class="vol-track"><div id="sf-vol-fill" class="vol-fill"></div></div>
+                  <span id="sf-vol-pct" class="vol-pct tabular-nums">100%</span>
+                  <button class="vol-btn" data-sf="volume-up" title="Subir volumen" aria-label="Subir volumen">+</button>
+                </div>
               </div>
             </div>
 
             <div class="search-bar">
-              <input id="sf-query" type="text" placeholder="Buscar canción, artista o playlist y reproducir..." aria-label="Buscar en Spotifast" />
-              <button id="sf-search-btn" class="cta-primary">Reproducir</button>
+              <input id="sf-query" type="text" placeholder="Buscar canción, artista o álbum..." aria-label="Buscar en Spotifast" />
+              <button id="sf-search-btn" class="cta-primary">Buscar</button>
               <button id="sf-osk-btn" class="cta-ghost" title="Teclado en pantalla">Teclado</button>
+            </div>
+
+            <div class="results-wrap">
+              <div id="sf-results-label" class="results-label">Escuchado recientemente</div>
+              <div id="sf-results" class="results-grid" role="list" aria-label="Resultados de canciones"></div>
             </div>
           </div>
         </section>
@@ -248,6 +262,10 @@
           <button class="ov-item" data-ov="resume">Volver a consola</button>
           <button class="ov-item" data-ov="sf-toggle">Spotifast: <span id="ov-sf">Play / Pausa</span></button>
           <button class="ov-item" data-ov="sf-next">Siguiente canción</button>
+          <div class="ov-vol-row">
+            <button class="ov-item" data-ov="sf-vol-down">Vol −5%</button>
+            <button class="ov-item" data-ov="sf-vol-up">Vol +5%</button>
+          </div>
           <button class="ov-item" data-ov="profile">Submodo: <span id="ov-profile">PC</span></button>
           <button class="ov-item" data-ov="cursor">Cursor mando: <span id="ov-cursor">OFF</span></button>
           <button class="ov-item" data-ov="pepomote">Abrir PepoMote</button>

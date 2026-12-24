@@ -733,6 +733,7 @@ pub async fn apply_mode(
         Mode::Gaming => {
             run("systemctl", &["--user", "stop", "niri-deck.service"]).await?;
             stop_quickshell().await?;
+            let _ = crate::spotifast::ensure_fallback_watcher().await;
             set_output_enabled(secondary, profile == GamingProfile::Pc).await?;
             inhibit.start().await?;
             if let Err(e) = focus_console().await {

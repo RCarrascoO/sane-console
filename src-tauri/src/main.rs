@@ -332,6 +332,25 @@ async fn spotifast_play_search(
 }
 
 #[tauri::command]
+async fn spotifast_search(
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<spotifast::TrackCandidate>, String> {
+    Ok(spotifast::search_tracks(&query, limit.unwrap_or(8)).await)
+}
+
+#[tauri::command]
+async fn spotifast_play_uri(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    uri: String,
+) -> Result<NowPlaying, String> {
+    let np = spotifast::play_uri(&state.cfg.paths.spotifast_bin, &uri).await?;
+    let _ = app.emit("spotifast-changed", &np);
+    Ok(np)
+}
+
+#[tauri::command]
 async fn spotifast_devices(state: State<'_, AppState>) -> Result<String, String> {
     spotifast::devices(&state.cfg.paths.spotifast_bin).await
 }
@@ -454,6 +473,8 @@ fn main() {
             spotifast_status,
             spotifast_cmd,
             spotifast_play_search,
+            spotifast_search,
+            spotifast_play_uri,
             spotifast_devices,
             set_cursor_mode,
             power_action,
