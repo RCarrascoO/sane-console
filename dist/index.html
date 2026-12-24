@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>sane-console</title>
+    <style>
+      html, body {
+        margin: 0;
+        height: 100%;
+        background: radial-gradient(circle at 20% 20%, #1a2c5b, #090c14 60%);
+        color: #eef3ff;
+        font-family: system-ui, sans-serif;
+        display: grid;
+        place-items: center;
+      }
+      .card {
+        padding: 2rem 3rem;
+        border-radius: 20px;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        text-align: center;
+      }
+      .ok { color: #5ef2a8; font-weight: 700; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>sane-console</h1>
+      <p id="status">Comprobando Tauri...</p>
+    </div>
+    <script>
+      const invoke = window.__TAURI__?.core?.invoke;
+      const el = document.getElementById("status");
+      if (invoke) {
+        invoke("ping").then((r) => {
+          el.textContent = "Tauri v2 OK: " + r;
+          el.className = "ok";
+        }).catch((e) => {
+          el.textContent = "Error invoke: " + e;
+        });
+      } else {
+        el.textContent = "Sin __TAURI__";
+      }
+    </script>
+  </body>
+</html>

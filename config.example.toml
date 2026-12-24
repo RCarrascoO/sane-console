@@ -1,0 +1,34 @@
+# Config de referencia (no se copia a ~/.config sin permiso del usuario)
+default_mode = "gaming"
+default_profile = "pc"
+
+[monitors]
+primary = "DVI-D-1"
+secondary = "HDMI-A-1"
+
+[paths]
+niri_active_mode = "~/.config/niri/active-mode.kdl"
+steam_libraries = [
+  "~/.local/share/Steam",
+  "/mnt/BigCabezon/SteamLibrary",
+]
+dolphin_ini = "~/.config/dolphin-emu/Dolphin.ini"
+epic_appimage = "~/Applications/EpicGamesLauncher-x86_64.AppImage"
+epic_games_dir = "~/Games"
+pepomote_bin = "~/.local/bin/PepoMote"
+spotifast_bin = "/usr/bin/spotifast"
+web_browser_bin = "/usr/bin/zen-browser"
+vacuumtube_cmd = ["flatpak", "run", "rocks.shy.VacuumTube"]
+
+[gamescope]
+default_width = 1360
+default_height = 768
+refresh_hz = 60
+extra_args = ["-f", "--force-grab-cursor"]
+
+[[custom_games]]
+id = "custom:sonic-dream-team"
+title = "Sonic Dream Team"
+exec = "/home/sane/.local/bin/sonic-dream-team"
+args = []
+use_gamescope = false
