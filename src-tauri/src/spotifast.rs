@@ -331,9 +331,24 @@ fn spawn_spotifast(bin: &str, hidden: bool) -> Result<(), String> {
         .map_err(|e| format!("no se pudo iniciar spotifast: {e}"))
 }
 
-/// Arranca spotifast oculto en segundo plano/tray si aún no está corriendo.
+async fn has_tray_watcher() -> bool {
+    let Ok(Ok(conn)) = tokio::time::timeout(MPRIS_TIMEOUT, zbus::Connection::session()).await
+    else {
+        return false;
+    };
+    let Ok(proxy) = zbus::fdo::DBusProxy::new(&conn).await else {
+        return false;
+    };
+    let Ok(name) = zbus::names::BusName::try_from("org.kde.StatusNotifierWatcher") else {
+        return false;
+    };
+    proxy.name_has_owner(name).await.unwrap_or(false)
+}
+
+/// Arranca spotifast oculto en segundo plano/tray solo si hay un tray watcher
+/// (sin StatusNotifierWatcher, spotifast abre ventana y se cierra al cerrarla).
 pub async fn ensure_background(bin: &str) {
-    if is_running().await {
+    if is_running().await || !has_tray_watcher().await {
         return;
     }
     if let Err(err) = spawn_spotifast(bin, true) {
