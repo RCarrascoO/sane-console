@@ -26,6 +26,9 @@ const state = {
   filter: "all",
   games: [],
   media: [],
+  protonTools: [{ id: "", label: "Auto" }],
+  protonByApp: {},
+  protonBusy: false,
   selectedId: null,
   gamescope: false,
   cursor: false,
@@ -299,6 +302,22 @@ function renderHero() {
         : g.exec;
   $("btn-play").disabled = !g.installed;
   $("txt-gs").textContent = state.gamescope ? "ON" : "OFF";
+
+  const pBtn = $("btn-proton");
+  const pTxt = $("txt-proton");
+  if (pBtn && pTxt) {
+    const isSteam = g.source === "steam" && Boolean(g.app_id);
+    pBtn.classList.toggle("hidden", !isSteam);
+    if (isSteam) {
+      const curId = state.protonByApp[g.app_id];
+      if (curId === undefined) {
+        pTxt.textContent = "...";
+        refreshAppProton(g.app_id);
+      } else {
+        pTxt.textContent = protonLabelFor(curId);
+      }
+    }
+  }
 
   const art = imgUrl(g.hero || g.cover);
   bg.style.backgroundImage = art ? `url("${art}")` : "";
@@ -738,6 +757,44 @@ function renderSpotifast() {
 }
 
 // Actions
+function protonLabelFor(toolId) {
+  if (!toolId) return "Auto";
+  const found = state.protonTools.find((t) => t.id === toolId);
+  return found ? found.label : toolId.replace(/-x86_64$/, "");
+}
+
+async function refreshAppProton(appId) {
+  if (!isTauri || !appId) return;
+  const cur = await call("get_app_proton", { appId });
+  state.protonByApp[appId] = typeof cur === "string" ? cur : "";
+  const g = selectedGame();
+  if (g && g.app_id === appId && $("txt-proton")) {
+    $("txt-proton").textContent = protonLabelFor(state.protonByApp[appId]);
+  }
+}
+
+async function cycleProton() {
+  const g = selectedGame();
+  if (!g || g.source !== "steam" || !g.app_id || state.protonBusy) return;
+  const list = state.protonTools.length ? state.protonTools : [{ id: "", label: "Auto" }];
+  const curId = state.protonByApp[g.app_id] ?? "";
+  const idx = list.findIndex((t) => t.id === curId);
+  const next = list[(idx + 1) % list.length];
+  state.protonBusy = true;
+  if ($("txt-proton")) $("txt-proton").textContent = `${next.label}…`;
+  toast(`Cambiando Proton de ${g.title} a ${next.label}...`, 3500);
+  try {
+    const applied = await call("set_app_proton", { appId: g.app_id, toolId: next.id });
+    if (applied !== null) {
+      state.protonByApp[g.app_id] = applied;
+      if ($("txt-proton")) $("txt-proton").textContent = protonLabelFor(applied);
+      toast(`Proton: ${protonLabelFor(applied)} (Steam recargado)`);
+    }
+  } finally {
+    state.protonBusy = false;
+  }
+}
+
 async function launchSelected() {
   const g = selectedGame();
   if (!g || !g.installed || launching || state.overlayOpen || state.session) {
@@ -1082,6 +1139,10 @@ function bindEvents() {
     if (g) g.use_gamescope = state.gamescope;
     $("txt-gs").textContent = state.gamescope ? "ON" : "OFF";
   });
+  $("btn-proton")?.addEventListener("click", () => {
+    sfx.confirm();
+    cycleProton();
+  });
   $("btn-close-session").addEventListener("click", closeSession);
 
   document.querySelectorAll(".filter-row .chip").forEach((c) => {
@@ -1273,12 +1334,16 @@ async function init() {
   bindTauriEvents();
 
   if (isTauri) {
-    const [st, games, media, sf] = await Promise.all([
+    const [st, games, media, sf, protons] = await Promise.all([
       call("get_state"),
       call("list_games"),
       call("list_media_apps"),
       call("spotifast_status"),
+      call("list_proton_tools"),
     ]);
+    if (Array.isArray(protons) && protons.length > 0) {
+      state.protonTools = protons;
+    }
     if (st) {
       state.mode = st.mode;
       state.profile = st.profile;

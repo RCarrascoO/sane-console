@@ -8,6 +8,7 @@ mod launcher;
 mod library;
 mod modes;
 mod overlay;
+mod proton;
 mod spotifast;
 mod types;
 
@@ -382,6 +383,21 @@ async fn search_steam_catalog(
     query: String,
 ) -> Result<Vec<downloads::SteamCatalogItem>, String> {
     Ok(downloads::search_steam_catalog(&query, &state.cfg).await)
+}
+
+#[tauri::command]
+async fn list_proton_tools() -> Result<Vec<proton::ProtonTool>, String> {
+    Ok(proton::list_proton_tools())
+}
+
+#[tauri::command]
+async fn get_app_proton(app_id: String) -> Result<String, String> {
+    Ok(proton::get_app_proton(&app_id))
+}
+
+#[tauri::command]
+async fn set_app_proton(app_id: String, tool_id: String) -> Result<String, String> {
+    proton::set_app_proton(&app_id, &tool_id).await
 }
 
 #[tauri::command]
@@ -862,6 +878,9 @@ fn main() {
             open_steam_downloads,
             trigger_steam_install,
             search_steam_catalog,
+            list_proton_tools,
+            get_app_proton,
+            set_app_proton,
             list_media_apps,
             launch_game,
             launch_media,
