@@ -252,6 +252,39 @@ pub fn scan_steam_downloads(cfg: &AppConfig) -> DownloadsSnapshot {
     DownloadsSnapshot { downloads, disks }
 }
 
+async fn focus_steam_window() {
+    for _ in 0..8 {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        let Ok(out) = tokio::process::Command::new("niri")
+            .args(["msg", "-j", "windows"])
+            .output()
+            .await
+        else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
+        let Ok(windows) = serde_json::from_slice::<Vec<serde_json::Value>>(&out.stdout) else {
+            continue;
+        };
+        if let Some(id) = windows.iter().find_map(|w| {
+            let aid = w.get("app_id").and_then(|v| v.as_str()).unwrap_or("");
+            if aid.eq_ignore_ascii_case("steam") {
+                w.get("id").and_then(|v| v.as_u64())
+            } else {
+                None
+            }
+        }) {
+            let _ = tokio::process::Command::new("niri")
+                .args(["msg", "action", "focus-window", "--id", &id.to_string()])
+                .status()
+                .await;
+            return;
+        }
+    }
+}
+
 pub async fn open_steam_downloads() -> Result<(), String> {
     tokio::process::Command::new("steam")
         .arg("steam://open/downloads")
@@ -259,8 +292,9 @@ pub async fn open_steam_downloads() -> Result<(), String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    tokio::spawn(focus_steam_window());
+    Ok(())
 }
 
 pub async fn trigger_steam_install(app_id: &str) -> Result<(), String> {
@@ -274,8 +308,9 @@ pub async fn trigger_steam_install(app_id: &str) -> Result<(), String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    tokio::spawn(focus_steam_window());
+    Ok(())
 }
 
 fn get_installed_app_ids(cfg: &AppConfig) -> HashSet<String> {
@@ -349,7 +384,22 @@ fn get_user_library_app_ids() -> Vec<(String, u64)> {
     let base = expand_tilde("~/.local/share/Steam/userdata");
     if let Ok(entries) = fs::read_dir(base) {
         for entry in entries.filter_map(|e| e.ok()) {
-            let localconfig = entry.path().join("config/localconfig.vdf");
+            let user_cfg = entry.path().join("config");
+            // 1) Todos los juegos de la cuenta presentes en userdata/<uid>/config/librarycache/<appid>.json
+            if let Ok(lc_entries) = fs::read_dir(user_cfg.join("librarycache")) {
+                for lc in lc_entries.filter_map(|e| e.ok()) {
+                    if let Some(stem) = lc
+                        .path()
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .filter(|s| !s.is_empty() && *s != "0" && s.chars().all(|c| c.is_ascii_digit()))
+                    {
+                        map.entry(stem.to_string()).or_insert(0);
+                    }
+                }
+            }
+            // 2) Enriquecer con LastPlayed desde localconfig.vdf
+            let localconfig = user_cfg.join("localconfig.vdf");
             if let Ok(content) = fs::read_to_string(localconfig) {
                 for (id, lp) in parse_localconfig_vdf_entries(&content) {
                     let entry_lp = map.entry(id).or_insert(0);
@@ -471,28 +521,28 @@ pub async fn search_steam_catalog(query: &str, cfg: &AppConfig) -> Vec<SteamCata
 
     let trimmed = query.trim();
     if !trimmed.is_empty() {
-        // Search API
+        // Solo mostrar juegos que pertenecen a la biblioteca del usuario (cero catálogo de tienda).
         let mut items = Vec::new();
         let client = reqwest_or_curl_search(trimmed).await;
         for raw in client {
             let app_id = raw.id;
-            let name = raw.name;
-            let cover_url = raw.tiny_image;
             let installed = installed_set.contains(&app_id);
             let in_library = library_map.contains_key(&app_id) || installed;
+            if !in_library {
+                continue;
+            }
             items.push(SteamCatalogItem {
                 app_id,
-                name,
-                cover_url,
+                name: raw.name,
+                cover_url: raw.tiny_image,
                 installed,
-                in_library,
+                in_library: true,
             });
         }
-        // Ordering: in_library == true && installed == false first, then others
+        // Priorizar no instalados primero, luego alfabético.
         items.sort_by(|a, b| {
-            let a_prior = a.in_library && !a.installed;
-            let b_prior = b.in_library && !b.installed;
-            b_prior.cmp(&a_prior)
+            a.installed
+                .cmp(&b.installed)
                 .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
         });
         items
