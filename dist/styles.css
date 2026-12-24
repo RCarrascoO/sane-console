@@ -111,6 +111,19 @@ button { background: none; border: none; cursor: pointer; }
 }
 .tab:hover { color: var(--text); background: var(--surface); }
 .tab.active { color: var(--accent-ink); background: var(--accent-solid); }
+.tab-exp {
+  display: inline-block;
+  margin-left: 0.2rem;
+  padding: 0.08rem 0.34rem;
+  border-radius: 999px;
+  background: rgba(251, 146, 60, 0.2);
+  color: #fdba74;
+  font-size: 0.55rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  vertical-align: middle;
+}
+.tab.active .tab-exp { background: rgba(154, 52, 18, 0.16); color: #9a3412; }
 
 .pill-btn {
   display: inline-flex;
@@ -161,6 +174,7 @@ button { background: none; border: none; cursor: pointer; }
   transition: background var(--ease);
 }
 .icon-btn:hover { background: var(--surface-strong); }
+#btn-sfx.muted { color: var(--danger); }
 
 /* Stage & views */
 .stage {
@@ -416,6 +430,8 @@ button { background: none; border: none; cursor: pointer; }
 }
 
 .media-tile {
+  position: relative;
+  overflow: hidden;
   min-height: clamp(190px, 30vh, 290px);
   border-radius: 20px;
   padding: 1.8rem;
@@ -424,13 +440,36 @@ button { background: none; border: none; cursor: pointer; }
   flex-direction: column;
   justify-content: space-between;
   text-align: left;
-  transition: transform var(--ease), border-color var(--ease);
+  transition: transform var(--ease), border-color var(--ease), box-shadow var(--ease);
 }
-.media-tile:hover { transform: translateY(-4px); border-color: rgba(255,255,255,0.55); }
+.media-tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 84% 22%, rgba(255, 255, 255, 0.14), transparent 56%);
+  pointer-events: none;
+}
+.media-tile:hover { transform: translateY(-4px); border-color: rgba(255,255,255,0.55); box-shadow: 0 16px 34px rgba(0,0,0,0.45); }
 .media-tile.is-focused { border-color: var(--accent-solid); }
 .media-tile[data-media="youtube"] { background: linear-gradient(145deg, #4c1118 0%, #12080a 100%); }
 .media-tile[data-media="crunchyroll"] { background: linear-gradient(145deg, #6b3007 0%, #150c06 100%); }
 .media-tile[data-media="netflix"] { background: linear-gradient(145deg, #3b0d0d 0%, #0a0a0c 100%); }
+.media-emblem {
+  position: absolute;
+  top: 1.35rem;
+  right: 1.5rem;
+  width: clamp(66px, 7.5vw, 104px);
+  height: clamp(66px, 7.5vw, 104px);
+  display: grid;
+  place-items: center;
+  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.45));
+  transition: transform var(--ease);
+  pointer-events: none;
+}
+.media-emblem svg { width: 100%; height: 100%; display: block; }
+.media-tile:hover .media-emblem, .media-tile.is-focused .media-emblem { transform: scale(1.06) rotate(-2deg); }
+.media-tile > .meta-tag, .media-tile > div:last-child { position: relative; z-index: 1; }
+.media-tile > div:last-child { max-width: 82%; }
 .media-tile h2 { font-size: clamp(1.5rem, 2.2vw, 2.1rem); font-weight: 800; line-height: 1.1; letter-spacing: -0.02em; }
 .media-tile p { font-size: 0.9rem; color: rgba(255, 255, 255, 0.78); margin-top: 0.4rem; line-height: 1.35; }
 .media-tile .meta-tag { align-self: flex-start; }
@@ -469,6 +508,7 @@ button { background: none; border: none; cursor: pointer; }
 .art-fallback svg { width: 2.8rem; height: 2.8rem; color: var(--muted); }
 
 .now-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+.now-meta .meta-tag { align-self: flex-start; }
 .music-title { font-size: clamp(1.2rem, 2.2vw, 1.8rem); font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .music-artist { font-size: 0.92rem; color: var(--muted); }
 
@@ -675,6 +715,104 @@ button { background: none; border: none; cursor: pointer; }
 .sub-tile.danger { color: #fecaca; border-color: rgba(248, 113, 113, 0.35); }
 .sub-tile.danger:hover, .sub-tile.danger.is-focused { background: rgba(248, 113, 113, 0.16); border-color: rgba(248, 113, 113, 0.5); }
 
+/* DOWNLOADS (Steam experimental) */
+#view-downloads {
+  justify-content: flex-start;
+  padding-top: 0.6rem;
+  padding-bottom: 1rem;
+  gap: 0.8rem;
+}
+.dl-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.dl-head .page-head { padding: 0.6rem 0 0.3rem; }
+.dl-head .page-head h1 { display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap; }
+.dl-exp {
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 0.2rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(251, 146, 60, 0.18);
+  color: #fdba74;
+  border: 1px solid rgba(251, 146, 60, 0.35);
+}
+.dl-actions { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; padding-bottom: 0.35rem; }
+.dl-disks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.7rem;
+}
+.dl-disk {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.dl-disk-top { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
+.dl-disk-label { font-size: 0.86rem; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dl-disk-pct { font-size: 0.74rem; font-weight: 700; color: var(--muted); }
+.dl-disk-meta { font-size: 0.76rem; color: var(--muted); }
+.dl-disk-meta strong { color: var(--text); }
+.dl-bar { height: 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.dl-fill { height: 100%; border-radius: inherit; background: linear-gradient(90deg, #38bdf8, #818cf8); transition: width 300ms ease; }
+.dl-fill.installed { background: linear-gradient(90deg, #22c55e, #4ade80); }
+.dl-section-title {
+  margin-top: 0.15rem;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+.dl-list { display: flex; flex-direction: column; gap: 0.6rem; }
+.dl-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(170px, 1fr) auto;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.8rem 1rem;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  transition: background var(--ease), border-color var(--ease);
+}
+.dl-item:hover { background: var(--surface-strong); border-color: rgba(255, 255, 255, 0.22); }
+.dl-item-main { min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
+.dl-item-name { font-size: 0.98rem; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dl-item-id { font-size: 0.72rem; color: var(--muted); letter-spacing: 0.04em; }
+.dl-item-progress { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; }
+.dl-item-progress-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.74rem; color: var(--muted); font-weight: 600; }
+.dl-status {
+  font-size: 0.66rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 0.22rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--accent);
+  white-space: nowrap;
+  justify-self: end;
+}
+.dl-status.installed { background: rgba(74, 222, 128, 0.14); color: var(--ok); }
+.dl-empty {
+  padding: 1.1rem 1.2rem;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px dashed var(--line);
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
 /* Bottom bar */
 .bottombar {
   display: flex;
@@ -703,22 +841,32 @@ button { background: none; border: none; cursor: pointer; }
 .glyphs {
   display: flex;
   align-items: center;
-  gap: 1.1rem;
+  gap: 1rem;
   font-size: 0.8rem;
   color: var(--muted);
   margin-left: auto;
   flex-wrap: wrap;
 }
-.glyphs kbd {
-  display: inline-block;
-  padding: 0.14rem 0.45rem;
-  border-radius: 6px;
-  background: var(--surface-strong);
-  color: var(--text);
+.bottombar .glyphs > span { display: inline-flex; align-items: center; gap: 0.42rem; }
+.bottombar .glyphs kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.85rem;
+  height: 1.85rem;
+  padding: 0 0.55rem;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f8fafc 0%, #cbd5e1 100%);
+  color: #0b1220;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-bottom: 2px solid rgba(15, 23, 42, 0.45);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35), inset 0 1px 0 #fff;
   font-family: inherit;
-  font-weight: 700;
-  font-size: 0.74rem;
-  margin-right: 0.25rem;
+  font-weight: 800;
+  font-size: 0.7rem;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 
 /* Quick Overlay (Right drawer, Steam Deck QAM style) */
@@ -901,4 +1049,6 @@ body.in-game-overlay .overlay-scrim { background: #05070d; }
   .topbar { flex-wrap: wrap; }
   .glyphs { display: none; }
   .media-grid, .modes-grid, .results-grid { grid-template-columns: 1fr; }
+  .dl-item { grid-template-columns: 1fr; gap: 0.5rem; }
+  .dl-status { justify-self: start; }
 }

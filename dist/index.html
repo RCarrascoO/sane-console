@@ -25,6 +25,7 @@
             <button class="tab" role="tab" aria-selected="false" data-tab="media">Media</button>
             <button class="tab" role="tab" aria-selected="false" data-tab="music">Música</button>
             <button class="tab" role="tab" aria-selected="false" data-tab="modes">Modos</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="downloads">Descargas <span class="tab-exp">EXP</span></button>
           </nav>
         </div>
 
@@ -45,6 +46,10 @@
           </div>
 
           <span id="clock" class="clock tabular-nums">00:00</span>
+
+          <button id="btn-sfx" class="icon-btn" title="Sonidos: ON" aria-label="Silenciar sonidos">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          </button>
 
           <button id="btn-menu" class="icon-btn" title="Menú rápido (F10 / Select+Start)" aria-label="Abrir menú rápido">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
@@ -227,6 +232,29 @@
               </div>
             </div>
           </div>
+        </section>
+
+        <!-- DOWNLOADS (Steam experimental) -->
+        <section id="view-downloads" class="view" data-view="downloads">
+          <div class="dl-head">
+            <div class="page-head">
+              <h1>Descargas Steam <span class="dl-exp">Experimental</span></h1>
+              <p>Descargas activas, juegos instalados y espacio libre en tus discos.</p>
+            </div>
+            <div class="dl-actions">
+              <button id="btn-open-steam-dl" class="cta-primary">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+                <span>Abrir en Steam</span>
+              </button>
+              <button id="btn-refresh-dl" class="cta-ghost">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                <span>Actualizar</span>
+              </button>
+            </div>
+          </div>
+          <div id="dl-disks" class="dl-disks" aria-label="Discos"></div>
+          <div class="dl-section-title">Descargas e instalados</div>
+          <div id="dl-list" class="dl-list" aria-live="polite"></div>
         </section>
       </main>
 
