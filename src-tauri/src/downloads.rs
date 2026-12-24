@@ -365,7 +365,43 @@ fn get_user_library_app_ids() -> Vec<(String, u64)> {
     vec
 }
 
-fn get_cached_steam_names(app_ids: &[String]) -> HashMap<String, (String, Option<String>)> {
+async fn fetch_single_steam_name(id: String) -> Option<(String, (String, Option<String>))> {
+    let url = format!(
+        "https://store.steampowered.com/api/appdetails?appids={}&filters=basic",
+        id
+    );
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(4),
+        tokio::process::Command::new("curl")
+            .args(["-fsS", "--max-time", "4", &url])
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let json_val: serde_json::Value = serde_json::from_str(&stdout).ok()?;
+    let app_obj = json_val.get(&id)?;
+    if !app_obj.get("success").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return None;
+    }
+    let data = app_obj.get("data")?;
+    let name = data
+        .get("name")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let cover_url = data
+        .get("header_image")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    Some((id, (name, cover_url)))
+}
+
+async fn get_cached_steam_names(app_ids: &[String]) -> HashMap<String, (String, Option<String>)> {
     let mut result = HashMap::new();
     if app_ids.is_empty() {
         return result;
@@ -390,36 +426,14 @@ fn get_cached_steam_names(app_ids: &[String]) -> HashMap<String, (String, Option
     }
 
     if !missing.is_empty() {
-        // Fetch from steam store api in chunks or single
-        // api endpoint: https://store.steampowered.com/api/appdetails?appids=<csv>&filters=basic
-        for chunk in missing.chunks(25) {
-            let csv = chunk.join(",");
-            let url = format!("https://store.steampowered.com/api/appdetails?appids={}&filters=basic", csv);
-            if let Ok(output) = std::process::Command::new("curl")
-                .arg("-fsS")
-                .arg("--max-time")
-                .arg("4")
-                .arg(&url)
-                .output() 
-            {
-                if output.status.success() {
-                    let stdout = String::from_utf8_lossy(&output.stdout);
-                    if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(&stdout) {
-                        for id in chunk {
-                            if let Some(app_obj) = json_val.get(id) {
-                                if app_obj.get("success").and_then(|v| v.as_bool()).unwrap_or(false) {
-                                    if let Some(data) = app_obj.get("data") {
-                                        let name = data.get("name").and_then(|v| v.as_str()).unwrap_or(&format!("Steam App {}", id)).to_string();
-                                        let cover_url = data.get("header_image").and_then(|v| v.as_str()).map(|s| s.to_string());
-                                        let tuple = (name, cover_url);
-                                        cache_map.insert(id.clone(), tuple.clone());
-                                        result.insert(id.clone(), tuple);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+        let mut handles = Vec::new();
+        for id in missing {
+            handles.push(tokio::spawn(fetch_single_steam_name(id)));
+        }
+        for h in handles {
+            if let Ok(Some((id, tuple))) = h.await {
+                cache_map.insert(id.clone(), tuple.clone());
+                result.insert(id, tuple);
             }
         }
         let _ = fs::create_dir_all(&cache_dir);
@@ -492,7 +506,7 @@ pub async fn search_steam_catalog(query: &str, cfg: &AppConfig) -> Vec<SteamCata
         not_installed.truncate(8);
 
         let ids: Vec<String> = not_installed.into_iter().map(|(id, _)| id).collect();
-        let names_covers = get_cached_steam_names(&ids);
+        let names_covers = get_cached_steam_names(&ids).await;
 
         let mut items = Vec::new();
         for id in ids {
