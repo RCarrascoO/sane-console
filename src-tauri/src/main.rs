@@ -410,6 +410,7 @@ fn main() {
                 },
             );
 
+            let sf_bin = cfg.paths.spotifast_bin.clone();
             app.manage(AppState {
                 cfg,
                 mode: Mutex::new(default_mode),
@@ -421,9 +422,10 @@ fn main() {
                 gamepad_muted,
             });
 
-            // Polling ligero de Spotifast SOLO vía MPRIS (nunca lanza el CLI en bucle)
+            // Arranca Spotifast en segundo plano/tray si no corre y hace polling solo vía MPRIS.
             let sf_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
+                spotifast::ensure_background(&sf_bin).await;
                 let mut ticker = tokio::time::interval(Duration::from_millis(1000));
                 loop {
                     ticker.tick().await;

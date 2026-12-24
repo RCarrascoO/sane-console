@@ -331,6 +331,16 @@ fn spawn_spotifast(bin: &str, hidden: bool) -> Result<(), String> {
         .map_err(|e| format!("no se pudo iniciar spotifast: {e}"))
 }
 
+/// Arranca spotifast oculto en segundo plano/tray si aún no está corriendo.
+pub async fn ensure_background(bin: &str) {
+    if is_running().await {
+        return;
+    }
+    if let Err(err) = spawn_spotifast(bin, true) {
+        eprintln!("[spotifast] {err}");
+    }
+}
+
 /// Estado actual: MPRIS primero; solo usa CLI `now-playing` si spotifast ya corre.
 pub async fn get_status(bin: &str) -> NowPlaying {
     if let Ok(status) = mpris_status().await {

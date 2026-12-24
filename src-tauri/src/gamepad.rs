@@ -12,7 +12,7 @@ pub const STICK_DEADZONE: f32 = 0.35;
 
 const REPEAT_DELAY: Duration = Duration::from_millis(400);
 const REPEAT_INTERVAL: Duration = Duration::from_millis(120);
-const OVERLAY_HOLD: Duration = Duration::from_millis(280);
+const OVERLAY_COOLDOWN: Duration = Duration::from_millis(450);
 const POLL_INTERVAL: Duration = Duration::from_millis(8);
 
 /// Detecta el layout del mando por su nombre.
@@ -126,8 +126,8 @@ impl DirectionRepeat {
 struct PadState {
     select_held: bool,
     start_held: bool,
-    combo_since: Option<Instant>,
     combo_fired: bool,
+    last_overlay: Option<Instant>,
     dpad: [bool; 4], // up, down, left, right
     stick_x: f32,
     stick_y: f32,
@@ -139,13 +139,29 @@ impl PadState {
         Self {
             select_held: false,
             start_held: false,
-            combo_since: None,
             combo_fired: false,
+            last_overlay: None,
             dpad: [false; 4],
             stick_x: 0.0,
             stick_y: 0.0,
             repeat: DirectionRepeat::new(now),
         }
+    }
+
+    /// Dispara Select+Start al instante cuando ambos están pulsados,
+    /// con cooldown para evitar doble apertura/cierre al spamear.
+    fn try_trigger_combo(&mut self, now: Instant) -> bool {
+        if !(self.select_held && self.start_held) || self.combo_fired {
+            return false;
+        }
+        self.combo_fired = true;
+        if let Some(last) = self.last_overlay {
+            if now.saturating_duration_since(last) < OVERLAY_COOLDOWN {
+                return false;
+            }
+        }
+        self.last_overlay = Some(now);
+        true
     }
 
     fn dpad_slot(button: Button) -> Option<usize> {
@@ -287,22 +303,17 @@ where
             EventType::ButtonPressed(button, _) => {
                 let (player, layout) = player_layout(&self.gilrs, ev.id);
                 let cursor_active = self.cursor.is_enabled();
+                let mut combo_overlay = false;
                 {
                     let pad = self.pads.entry(ev.id).or_insert_with(|| PadState::new(now));
                     match button {
                         Button::Select => {
-                            eprintln!("[gamepad] Select pressed (start_held={})", pad.start_held);
                             pad.select_held = true;
-                            if pad.start_held && pad.combo_since.is_none() {
-                                pad.combo_since = Some(now);
-                            }
+                            combo_overlay = pad.try_trigger_combo(now);
                         }
                         Button::Start => {
-                            eprintln!("[gamepad] Start pressed (select_held={})", pad.select_held);
                             pad.start_held = true;
-                            if pad.select_held && pad.combo_since.is_none() {
-                                pad.combo_since = Some(now);
-                            }
+                            combo_overlay = pad.try_trigger_combo(now);
                         }
                         _ => {}
                     }
@@ -321,7 +332,10 @@ where
                 }
 
                 (self.on_input)(input_mode(cursor_active), layout);
-                if let Some(action) = button_action(button, cursor_active) {
+                if combo_overlay {
+                    eprintln!("[gamepad] overlay triggered (select+start)");
+                    (self.on_action)(player, "overlay", layout);
+                } else if let Some(action) = button_action(button, cursor_active) {
                     if action == "overlay" {
                         eprintln!("[gamepad] overlay triggered (mode)");
                     }
@@ -335,12 +349,10 @@ where
                     match button {
                         Button::Select => {
                             pad.select_held = false;
-                            pad.combo_since = None;
                             pad.combo_fired = false;
                         }
                         Button::Start => {
                             pad.start_held = false;
-                            pad.combo_since = None;
                             pad.combo_fired = false;
                         }
                         _ => {}
@@ -414,45 +426,29 @@ where
         }
     }
 
-    /// Temporizadores: combo Select+Start (>=900 ms) y auto-repetición direccional.
+    /// Temporizador de auto-repetición direccional.
     fn tick(&mut self, now: Instant) {
         let cursor_active = self.cursor.is_enabled();
         let ids: Vec<GamepadId> = self.pads.keys().copied().collect();
         for id in ids {
-            let (overlay, direction) = {
+            let direction = {
                 let Some(pad) = self.pads.get_mut(&id) else {
                     continue;
                 };
-                let mut overlay = false;
-                if pad.select_held && pad.start_held && !pad.combo_fired {
-                    if let Some(since) = pad.combo_since {
-                        if now.saturating_duration_since(since) >= OVERLAY_HOLD {
-                            pad.combo_fired = true;
-                            overlay = true;
-                        }
-                    }
-                }
                 let desired = if cursor_active {
                     None
                 } else {
                     pad.dpad_dir()
                         .or_else(|| stick_direction(pad.stick_x, pad.stick_y, STICK_DEADZONE))
                 };
-                let direction = match pad.repeat.set(desired, now) {
+                match pad.repeat.set(desired, now) {
                     Some(action) => Some(action),
                     None => pad.repeat.tick(now),
-                };
-                (overlay, direction)
+                }
             };
-            if overlay || direction.is_some() {
+            if let Some(action) = direction {
                 let (player, layout) = player_layout(&self.gilrs, id);
-                if overlay {
-                    eprintln!("[gamepad] overlay triggered (select+start)");
-                    (self.on_action)(player, "overlay", layout);
-                }
-                if let Some(action) = direction {
-                    (self.on_action)(player, action, layout);
-                }
+                (self.on_action)(player, action, layout);
             }
         }
     }
@@ -641,5 +637,37 @@ mod tests {
         assert_eq!(cursor_axis(0.5), 500);
         assert_eq!(cursor_axis(-0.2504), -250);
         assert_eq!(cursor_axis(3.0), 1000);
+    }
+
+    #[test]
+    fn select_start_combo_triggers_immediately_with_cooldown() {
+        let t0 = Instant::now();
+        let mut pad = PadState::new(t0);
+
+        // Solo un botón no dispara.
+        pad.start_held = true;
+        assert!(!pad.try_trigger_combo(t0));
+
+        // Segundo botón dispara al instante (sin esperar hold).
+        pad.select_held = true;
+        assert!(pad.try_trigger_combo(t0 + Duration::from_millis(20)));
+
+        // Mientras sigan pulsados no repite.
+        assert!(!pad.try_trigger_combo(t0 + Duration::from_secs(2)));
+
+        // Spam rápido dentro del cooldown se ignora para evitar parpadeo.
+        pad.select_held = false;
+        pad.combo_fired = false;
+        pad.select_held = true;
+        assert!(!pad.try_trigger_combo(t0 + Duration::from_millis(200)));
+
+        // Tras el cooldown vuelve a disparar en orden inverso (Select -> Start).
+        pad.select_held = false;
+        pad.start_held = false;
+        pad.combo_fired = false;
+        pad.select_held = true;
+        assert!(!pad.try_trigger_combo(t0 + Duration::from_millis(500)));
+        pad.start_held = true;
+        assert!(pad.try_trigger_combo(t0 + Duration::from_millis(510)));
     }
 }
