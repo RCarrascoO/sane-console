@@ -11,6 +11,9 @@ mod overlay;
 mod spotifast;
 mod types;
 
+use std::io::{Read as _, Write as _};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
@@ -374,6 +377,14 @@ async fn trigger_steam_install(app_id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn search_steam_catalog(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<downloads::SteamCatalogItem>, String> {
+    Ok(downloads::search_steam_catalog(&query, &state.cfg).await)
+}
+
+#[tauri::command]
 async fn list_media_apps(state: State<'_, AppState>) -> Result<Vec<MediaApp>, String> {
     Ok(library::list_media_apps(&state.cfg))
 }
@@ -623,7 +634,48 @@ async fn power_action(
     modes::power_action(&action).await
 }
 
+fn instance_sock_path() -> PathBuf {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    dir.join("sane-console.sock")
+}
+
+/// Garantiza una única instancia de sane-console. Si ya hay una viva, le pide foco y retorna None.
+fn acquire_single_instance() -> Option<UnixListener> {
+    let path = instance_sock_path();
+    if let Ok(mut stream) = UnixStream::connect(&path) {
+        let _ = stream.write_all(b"FOCUS\n");
+        eprintln!("sane-console: ya hay una instancia activa; enfocando ventana existente.");
+        return None;
+    }
+    let _ = std::fs::remove_file(&path);
+    match UnixListener::bind(&path) {
+        Ok(listener) => Some(listener),
+        Err(err) => {
+            eprintln!("sane-console: aviso al crear socket de instancia única: {err}");
+            None
+        }
+    }
+}
+
 fn main() {
+    let Some(instance_listener) = acquire_single_instance() else {
+        return;
+    };
+    std::thread::spawn(move || {
+        for mut stream in instance_listener.incoming().flatten() {
+            let mut buf = [0u8; 32];
+            let _ = stream.read(&mut buf);
+            let _ = std::process::Command::new("sh")
+                .args([
+                    "-c",
+                    "ID=$(niri msg -j windows | jq -r '.[] | select(.app_id==\"sane-console\") | .id' | head -n1); [ -n \"$ID\" ] && niri msg action focus-window --id \"$ID\"",
+                ])
+                .status();
+        }
+    });
+
     let cfg = config::load_config();
     let default_mode = cfg.default_mode;
     let default_profile = cfg.default_profile;
@@ -809,6 +861,7 @@ fn main() {
             list_steam_downloads,
             open_steam_downloads,
             trigger_steam_install,
+            search_steam_catalog,
             list_media_apps,
             launch_game,
             launch_media,

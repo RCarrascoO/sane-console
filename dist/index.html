@@ -6,7 +6,7 @@
     <title>sane-console</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
-  <body data-profile="pc" data-input="pc">
+  <body data-profile="pc" data-input="pc" data-tab="games">
     <!-- Full-bleed dynamic hero background -->
     <div id="hero-bg" class="hero-bg" aria-hidden="true"></div>
     <div class="hero-scrim" aria-hidden="true"></div>
@@ -59,8 +59,19 @@
 
       <!-- Views -->
       <main class="stage">
-        <!-- GAMES (PS5 Home layout) -->
+        <!-- GAMES (PS5 Interactive UI layout) -->
         <section id="view-games" class="view active" data-view="games">
+          <div class="shelf-wrap">
+            <div class="filter-row" role="toolbar" aria-label="Filtrar por fuente">
+              <button class="chip active" data-filter="all">Todos</button>
+              <button class="chip" data-filter="steam">Steam</button>
+              <button class="chip" data-filter="dolphin">Dolphin</button>
+              <button class="chip" data-filter="epic">Epic</button>
+              <button class="chip" data-filter="custom">Custom</button>
+            </div>
+            <div id="games-shelf" class="games-shelf" role="listbox" aria-label="Juegos"></div>
+          </div>
+
           <div class="hero-copy">
             <div class="hero-meta">
               <span id="hero-source" class="meta-tag">STEAM</span>
@@ -83,17 +94,6 @@
                 <span>Cerrar sesión</span>
               </button>
             </div>
-          </div>
-
-          <div class="shelf-wrap">
-            <div class="filter-row" role="toolbar" aria-label="Filtrar por fuente">
-              <button class="chip active" data-filter="all">Todos</button>
-              <button class="chip" data-filter="steam">Steam</button>
-              <button class="chip" data-filter="dolphin">Dolphin</button>
-              <button class="chip" data-filter="epic">Epic</button>
-              <button class="chip" data-filter="custom">Custom</button>
-            </div>
-            <div id="games-shelf" class="games-shelf" role="listbox" aria-label="Juegos"></div>
           </div>
         </section>
 
@@ -252,6 +252,13 @@
               </button>
             </div>
           </div>
+          <div class="search-bar dl-search">
+            <input id="dl-query" type="text" placeholder="Buscar juego en Steam para instalar..." aria-label="Buscar juego en Steam para instalar" />
+            <button id="dl-search-btn" class="cta-primary">Buscar</button>
+            <button id="dl-osk-btn" class="cta-ghost" title="Teclado en pantalla">Teclado</button>
+          </div>
+          <div class="dl-section-title">Biblioteca / Instalar desde Steam</div>
+          <div id="dl-catalog" class="dl-catalog" aria-live="polite"></div>
           <div id="dl-disks" class="dl-disks" aria-label="Discos"></div>
           <div class="dl-section-title">Descargas e instalados</div>
           <div id="dl-list" class="dl-list" aria-live="polite"></div>

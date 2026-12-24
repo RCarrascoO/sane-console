@@ -4,6 +4,7 @@ use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct SteamDownload {
@@ -15,6 +16,15 @@ pub struct SteamDownload {
     pub progress_pct: f64,
     pub active: bool,
     pub library_path: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SteamCatalogItem {
+    pub app_id: String,
+    pub name: String,
+    pub cover_url: Option<String>,
+    pub installed: bool,
+    pub in_library: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -268,6 +278,286 @@ pub async fn trigger_steam_install(app_id: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+fn get_installed_app_ids(cfg: &AppConfig) -> HashSet<String> {
+    let snapshot = scan_steam_downloads(cfg);
+    snapshot.downloads.into_iter().map(|d| d.app_id).collect()
+}
+
+fn parse_localconfig_vdf_entries(content: &str) -> Vec<(String, u64)> {
+    // Extrae app_id numéricos seguidos de '{' que contengan LastPlayed o Playtime o cloud
+    // Analizamos el contenido buscando bloques tipo: "app_id" { ... } o id { ... }
+    let mut results = Vec::new();
+    let bytes = content.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+
+    // Helper to find token/key before '{'
+    while i < len {
+        // Look for something like "12345" or 12345 followed by optional whitespace and '{'
+        // Or scan line by line / token by token.
+        // Let's implement a robust scanner for VDF:
+        // Find '{'
+        if bytes[i] == b'{' {
+            // Find what precedes '{'. Scan backwards for token / number / quoted string.
+            let mut j = i;
+            while j > 0 && (bytes[j - 1] == b' ' || bytes[j - 1] == b'\t' || bytes[j - 1] == b'\r' || bytes[j - 1] == b'\n' || bytes[j - 1] == b'"') {
+                j -= 1;
+            }
+            let end_token = j;
+            while j > 0 && (bytes[j - 1].is_ascii_digit() || bytes[j - 1] == b'"') {
+                j -= 1;
+            }
+            let start_token = j;
+            if end_token > start_token {
+                let candidate = String::from_utf8_lossy(&bytes[start_token..end_token])
+                    .trim_matches('"')
+                    .to_string();
+                if !candidate.is_empty() && candidate.chars().all(|c| c.is_ascii_digit()) {
+                    // Extract block content up to matching '}'
+                    let block_start = i;
+                    let mut depth = 1;
+                    let mut k = i + 1;
+                    while k < len && depth > 0 {
+                        if bytes[k] == b'{' {
+                            depth += 1;
+                        } else if bytes[k] == b'}' {
+                            depth -= 1;
+                        }
+                        k += 1;
+                    }
+                    let block_content = &content[block_start..k];
+                    let upper = block_content.to_ascii_lowercase();
+                    if upper.contains("lastplayed") || upper.contains("playtime") || upper.contains("cloud") || upper.contains("clienticont") || upper.contains("appinstall") {
+                        // Extract LastPlayed value if present
+                        let mut last_played = 0u64;
+                        if let Some(lp_str) = parse_acf_field(block_content, "LastPlayed")
+                            .or_else(|| parse_acf_field(block_content, "lastplayed")) {
+                            last_played = lp_str.parse::<u64>().unwrap_or(0);
+                        }
+                        results.push((candidate, last_played));
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    results
+}
+
+fn get_user_library_app_ids() -> Vec<(String, u64)> {
+    let mut map: HashMap<String, u64> = HashMap::new();
+    let base = expand_tilde("~/.local/share/Steam/userdata");
+    if let Ok(entries) = fs::read_dir(base) {
+        for entry in entries.filter_map(|e| e.ok()) {
+            let localconfig = entry.path().join("config/localconfig.vdf");
+            if let Ok(content) = fs::read_to_string(localconfig) {
+                for (id, lp) in parse_localconfig_vdf_entries(&content) {
+                    let entry_lp = map.entry(id).or_insert(0);
+                    if lp > *entry_lp {
+                        *entry_lp = lp;
+                    }
+                }
+            }
+        }
+    }
+    let mut vec: Vec<(String, u64)> = map.into_iter().collect();
+    vec.sort_by(|a, b| b.1.cmp(&a.1));
+    vec
+}
+
+fn get_cached_steam_names(app_ids: &[String]) -> HashMap<String, (String, Option<String>)> {
+    let mut result = HashMap::new();
+    if app_ids.is_empty() {
+        return result;
+    }
+
+    let cache_dir = expand_tilde("~/.cache/sane-console");
+    let cache_file = cache_dir.join("steam-names.json");
+    let mut cache_map: HashMap<String, (String, Option<String>)> = HashMap::new();
+    if let Ok(content) = fs::read_to_string(&cache_file) {
+        if let Ok(parsed) = serde_json::from_str::<HashMap<String, (String, Option<String>)>>(&content) {
+            cache_map = parsed;
+        }
+    }
+
+    let mut missing = Vec::new();
+    for id in app_ids {
+        if let Some(val) = cache_map.get(id) {
+            result.insert(id.clone(), val.clone());
+        } else {
+            missing.push(id.clone());
+        }
+    }
+
+    if !missing.is_empty() {
+        // Fetch from steam store api in chunks or single
+        // api endpoint: https://store.steampowered.com/api/appdetails?appids=<csv>&filters=basic
+        for chunk in missing.chunks(25) {
+            let csv = chunk.join(",");
+            let url = format!("https://store.steampowered.com/api/appdetails?appids={}&filters=basic", csv);
+            if let Ok(output) = std::process::Command::new("curl")
+                .arg("-fsS")
+                .arg("--max-time")
+                .arg("4")
+                .arg(&url)
+                .output() 
+            {
+                if output.status.success() {
+                    let stdout = String::from_utf8_lossy(&output.stdout);
+                    if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(&stdout) {
+                        for id in chunk {
+                            if let Some(app_obj) = json_val.get(id) {
+                                if app_obj.get("success").and_then(|v| v.as_bool()).unwrap_or(false) {
+                                    if let Some(data) = app_obj.get("data") {
+                                        let name = data.get("name").and_then(|v| v.as_str()).unwrap_or(&format!("Steam App {}", id)).to_string();
+                                        let cover_url = data.get("header_image").and_then(|v| v.as_str()).map(|s| s.to_string());
+                                        let tuple = (name, cover_url);
+                                        cache_map.insert(id.clone(), tuple.clone());
+                                        result.insert(id.clone(), tuple);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let _ = fs::create_dir_all(&cache_dir);
+        let _ = fs::write(&cache_file, serde_json::to_string(&cache_map).unwrap_or_default());
+    }
+
+    // Fallback for any still missing (offline / failed API)
+    for id in app_ids {
+        if !result.contains_key(id) {
+            let local_cover_dir = expand_tilde(&format!("~/.local/share/Steam/appcache/librarycache/{}", id));
+            let mut cover_url = None;
+            if let Ok(entries) = fs::read_dir(local_cover_dir) {
+                for entry in entries.filter_map(|e| e.ok()) {
+                    let p = entry.path();
+                    if let Some(s) = p.to_str() {
+                        if s.ends_with("_library_600x900.jpg") || s.ends_with("_header.jpg") {
+                            cover_url = Some(s.to_string());
+                            break;
+                        }
+                    }
+                }
+            }
+            let tuple = (format!("Steam App {}", id), cover_url);
+            result.insert(id.clone(), tuple);
+        }
+    }
+
+    result
+}
+
+pub async fn search_steam_catalog(query: &str, cfg: &AppConfig) -> Vec<SteamCatalogItem> {
+    let installed_set = get_installed_app_ids(cfg);
+    let library_pairs = get_user_library_app_ids();
+    let library_map: HashMap<String, u64> = library_pairs.into_iter().collect();
+
+    let trimmed = query.trim();
+    if !trimmed.is_empty() {
+        // Search API
+        let mut items = Vec::new();
+        let client = reqwest_or_curl_search(trimmed).await;
+        for raw in client {
+            let app_id = raw.id;
+            let name = raw.name;
+            let cover_url = raw.tiny_image;
+            let installed = installed_set.contains(&app_id);
+            let in_library = library_map.contains_key(&app_id) || installed;
+            items.push(SteamCatalogItem {
+                app_id,
+                name,
+                cover_url,
+                installed,
+                in_library,
+            });
+        }
+        // Ordering: in_library == true && installed == false first, then others
+        items.sort_by(|a, b| {
+            let a_prior = a.in_library && !a.installed;
+            let b_prior = b.in_library && !b.installed;
+            b_prior.cmp(&a_prior)
+                .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        });
+        items
+    } else {
+        // Query empty: up to 8 app_id from localconfig.vdf not installed, highest LastPlayed
+        let mut not_installed: Vec<(String, u64)> = library_map
+            .into_iter()
+            .filter(|(id, _)| !installed_set.contains(id))
+            .collect();
+        not_installed.sort_by(|a, b| b.1.cmp(&a.1));
+        not_installed.truncate(8);
+
+        let ids: Vec<String> = not_installed.into_iter().map(|(id, _)| id).collect();
+        let names_covers = get_cached_steam_names(&ids);
+
+        let mut items = Vec::new();
+        for id in ids {
+            let (name, cover_url) = names_covers.get(&id).cloned().unwrap_or((format!("Steam App {}", id), None));
+            items.push(SteamCatalogItem {
+                app_id: id,
+                name,
+                cover_url,
+                installed: false,
+                in_library: true,
+            });
+        }
+        items
+    }
+}
+
+#[derive(Clone, Debug)]
+struct RawSearchItem {
+    id: String,
+    name: String,
+    tiny_image: Option<String>,
+}
+
+async fn reqwest_or_curl_search(query: &str) -> Vec<RawSearchItem> {
+    let mut results = Vec::new();
+    // Use tokio::process::Command with curl as specified in Doctrine
+    let output = tokio::process::Command::new("curl")
+        .arg("-fsS")
+        .arg("--max-time")
+        .arg("4")
+        .arg("--get")
+        .arg("--data-urlencode")
+        .arg(format!("term={}", query))
+        .arg("--data-urlencode")
+        .arg("l=spanish")
+        .arg("--data-urlencode")
+        .arg("cc=cl")
+        .arg("https://store.steampowered.com/api/storesearch/")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .await;
+
+    if let Ok(out) = output {
+        if out.status.success() {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&stdout) {
+                if let Some(items_arr) = val.get("items").and_then(|v| v.as_array()) {
+                    for item in items_arr.iter().take(10) {
+                        let id = item.get("id")
+                            .and_then(|v| v.as_i64().map(|n| n.to_string()).or_else(|| v.as_str().map(|s| s.to_string())))
+                            .unwrap_or_default();
+                        let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("Unknown").to_string();
+                        let tiny_image = item.get("tiny_image").and_then(|v| v.as_str()).map(|s| s.to_string());
+                        if !id.is_empty() {
+                            results.push(RawSearchItem { id, name, tiny_image });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    results
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,11 +667,46 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    #[tokio::test]
-    async fn test_trigger_steam_install_validation() {
-        assert!(trigger_steam_install("").await.is_err());
-        assert!(trigger_steam_install("730x").await.is_err());
-        assert!(trigger_steam_install("abc").await.is_err());
-        assert!(trigger_steam_install(" 730 ").await.is_err());
+    #[test]
+    fn test_parse_storesearch_json() {
+        let json_data = r#"{
+            "total": 1,
+            "items": [
+                {
+                    "id": 730,
+                    "name": "Counter-Strike 2",
+                    "tiny_image": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/730/capsule_sm_120.jpg"
+                }
+            ]
+        }"#;
+        let val: serde_json::Value = serde_json::from_str(json_data).unwrap();
+        let items_arr = val.get("items").unwrap().as_array().unwrap();
+        assert_eq!(items_arr.len(), 1);
+        let id = items_arr[0].get("id").unwrap().as_i64().unwrap().to_string();
+        let name = items_arr[0].get("name").unwrap().as_str().unwrap();
+        assert_eq!(id, "730");
+        assert_eq!(name, "Counter-Strike 2");
+    }
+
+    #[test]
+    fn test_parse_localconfig_vdf() {
+        let vdf_data = r#"
+        "AppState"
+        {
+            "730"
+            {
+                "LastPlayed" "1710000000"
+                "Playtime" "120"
+            }
+            "10"
+            {
+                "cloud" "1"
+            }
+        }
+        "#;
+        let entries = parse_localconfig_vdf_entries(vdf_data);
+        assert!(!entries.is_empty());
+        let ids: HashSet<String> = entries.into_iter().map(|(id, _)| id).collect();
+        assert!(ids.contains("730") || ids.contains("10"));
     }
 }

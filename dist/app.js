@@ -38,6 +38,9 @@ const state = {
   overlayOpen: false,
   inputLayout: "pc",
   downloads: { disks: [], items: [], loaded: false },
+  steamCatalog: [],
+  steamCatalogQuery: "",
+  steamCatalogLoaded: false,
 };
 
 let lastInputAt = 0;
@@ -116,7 +119,9 @@ async function call(cmd, args = {}) {
 
 const osk = new OnScreenKeyboard({
   onEnter: (text) => {
-    searchTracks(text ? text.trim() : "", true);
+    const value = text ? text.trim() : "";
+    if (osk.targetInput?.id === "dl-query") searchSteamCatalog(value, true);
+    else searchTracks(value, true);
   },
   onClose: () => {},
 });
@@ -125,6 +130,7 @@ function setTab(tab) {
   const changed = state.tab !== tab;
   if (changed) sfx.tab();
   state.tab = tab;
+  document.body.dataset.tab = tab;
   document.querySelectorAll(".tab").forEach((b) => {
     const on = b.dataset.tab === tab;
     b.classList.toggle("active", on);
@@ -138,6 +144,9 @@ function setTab(tab) {
   }
   if (tab === "downloads") {
     loadDownloads();
+    if (!state.steamCatalogLoaded) {
+      searchSteamCatalog($("dl-query")?.value.trim() || "");
+    }
   }
   requestAnimationFrame(() => focusPrimaryForTab());
 }
@@ -535,6 +544,13 @@ function renderDownloads(disks, items) {
   }
 }
 
+const PREVIEW_CATALOG = [
+  { app_id: "1145350", name: "Hades II", cover_url: "", installed: false, in_library: true },
+  { app_id: "1245620", name: "ELDEN RING", cover_url: "", installed: false, in_library: true },
+  { app_id: "1091500", name: "Cyberpunk 2077", cover_url: "", installed: true, in_library: true },
+  { app_id: "413150", name: "Stardew Valley", cover_url: "", installed: false, in_library: false },
+];
+
 async function loadDownloads() {
   const listEl = $("dl-list");
   const disksEl = $("dl-disks");
@@ -548,6 +564,121 @@ async function loadDownloads() {
   const { disks, items } = normalizeDownloads(payload);
   state.downloads = { disks, items, loaded: true };
   renderDownloads(disks, items);
+}
+
+function renderSteamCatalog(items, query = "") {
+  const el = $("dl-catalog");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "dl-empty";
+    empty.textContent = query
+      ? `Sin resultados en Steam para «${query}».`
+      : "No hay juegos de Steam pendientes de instalar.";
+    el.appendChild(empty);
+    return;
+  }
+  for (const it of items) {
+    const card = document.createElement("div");
+    card.className = "dl-cat-card";
+
+    const cover = document.createElement("div");
+    cover.className = "dl-cat-cover";
+    const coverSrc = imgUrl(it.cover_url || it.header_url || it.cover || "");
+    const showFallback = () => {
+      cover.innerHTML = "<span>STEAM</span>";
+    };
+    if (coverSrc) {
+      const img = document.createElement("img");
+      img.src = coverSrc;
+      img.alt = "";
+      img.loading = "lazy";
+      img.addEventListener("error", showFallback);
+      cover.appendChild(img);
+    } else {
+      showFallback();
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "dl-cat-meta";
+    const name = document.createElement("strong");
+    name.textContent = it.name || `App ${it.app_id ?? ""}`;
+    name.title = name.textContent;
+    meta.appendChild(name);
+
+    const badges = document.createElement("div");
+    badges.className = "dl-cat-badges";
+    const installed = Boolean(it.installed);
+    const owned = Boolean(it.in_library ?? it.owned);
+    if (owned) {
+      const b = document.createElement("span");
+      b.className = "dl-badge owned";
+      b.textContent = "EN TU BIBLIOTECA";
+      badges.appendChild(b);
+    }
+    if (installed) {
+      const b = document.createElement("span");
+      b.className = "dl-badge installed";
+      b.textContent = "INSTALADO";
+      badges.appendChild(b);
+    }
+    if (!owned && !installed) {
+      const b = document.createElement("span");
+      b.className = "dl-badge";
+      b.textContent = "CATÁLOGO STEAM";
+      badges.appendChild(b);
+    }
+    meta.appendChild(badges);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cta-primary dl-cat-install";
+    btn.textContent = installed ? "Instalado" : "Instalar";
+    btn.disabled = installed;
+    btn.addEventListener("click", () => triggerSteamInstall(it));
+
+    card.append(cover, meta, btn);
+    el.appendChild(card);
+  }
+}
+
+async function searchSteamCatalog(query = "", focusFirst = false) {
+  const el = $("dl-catalog");
+  if (!el) return;
+  const q = (query || "").trim();
+  state.steamCatalogQuery = q;
+  state.steamCatalogLoaded = true;
+  el.innerHTML = '<div class="dl-empty">Buscando en Steam...</div>';
+  const res = await call("search_steam_catalog", { query: q });
+  let items = [];
+  if (isTauri) {
+    if (res === null) {
+      el.innerHTML = '<div class="dl-empty">No se pudo consultar el catálogo de Steam.</div>';
+      return;
+    }
+    items = Array.isArray(res) ? res : [];
+  } else {
+    const ql = q.toLowerCase();
+    items = PREVIEW_CATALOG.filter((it) => {
+      if (!q) return !it.installed;
+      return it.name.toLowerCase().includes(ql);
+    });
+  }
+  state.steamCatalog = items;
+  renderSteamCatalog(items, q);
+  if (focusFirst && state.tab === "downloads" && !state.overlayOpen) {
+    requestAnimationFrame(() => {
+      const first = document.querySelector("#dl-catalog .dl-cat-install:not(:disabled)");
+      if (first) focusEl(first);
+    });
+  }
+}
+
+async function triggerSteamInstall(item) {
+  if (!item || item.installed) return;
+  toast(`Abriendo instalador de Steam para ${item.name}...`, 3200);
+  await call("trigger_steam_install", { appId: String(item.app_id) });
 }
 
 function renderSpotifast() {
@@ -910,7 +1041,18 @@ function bindEvents() {
     toast(`Sonidos: ${muted ? "OFF" : "ON"}`);
   });
   $("btn-open-steam-dl")?.addEventListener("click", () => call("open_steam_downloads"));
-  $("btn-refresh-dl")?.addEventListener("click", () => loadDownloads());
+  $("btn-refresh-dl")?.addEventListener("click", () => {
+    loadDownloads();
+    searchSteamCatalog($("dl-query")?.value.trim() || "");
+  });
+  $("dl-search-btn")?.addEventListener("click", () => searchSteamCatalog($("dl-query").value, true));
+  $("dl-query")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      searchSteamCatalog($("dl-query").value, true);
+    }
+  });
+  $("dl-osk-btn")?.addEventListener("click", () => osk.show($("dl-query"), $("dl-query").value));
   $("btn-menu").addEventListener("click", () => setOverlay(!state.overlayOpen));
   $("mini-music").addEventListener("click", () => setTab("music"));
   $("launch-hide-btn")?.addEventListener("click", () => hideLaunchScreen());
@@ -1048,7 +1190,7 @@ function bindTauriEvents() {
       if (el.classList.contains("game-tile")) {
         if (el.dataset.id === state.selectedId) launchSelected();
         else el.click();
-      } else if (el.id === "sf-query") {
+      } else if (el.id === "sf-query" || el.id === "dl-query") {
         osk.show(el, el.value);
       } else if (el.tagName === "BUTTON" || el.tagName === "INPUT") {
         el.click();
