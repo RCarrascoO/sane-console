@@ -345,6 +345,24 @@
       </div>
     </div>
 
+    <!-- Selector modal de Proton por juego -->
+    <div id="proton-modal" class="proton-modal hidden" role="dialog" aria-modal="true" aria-label="Seleccionar versión de Proton">
+      <div class="proton-scrim" data-action="close-proton"></div>
+      <div class="proton-card">
+        <div class="proton-head">
+          <div>
+            <span class="meta-tag">COMPATIBILIDAD STEAM</span>
+            <h2 id="proton-modal-title">Seleccionar Proton</h2>
+          </div>
+          <button class="icon-btn" data-action="close-proton" aria-label="Cerrar">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div id="proton-list" class="proton-list" role="listbox" aria-label="Versiones de Proton"></div>
+        <small class="proton-foot">Al cambiar se reinicia Steam en segundo plano · Pulsa Atrás para cancelar</small>
+      </div>
+    </div>
+
     <!-- Pantalla de carga al iniciar juego/app -->
     <div id="launch-screen" class="launch-screen hidden" role="status" aria-live="polite" aria-label="Iniciando juego">
       <div id="launch-bg" class="launch-bg" aria-hidden="true"></div>

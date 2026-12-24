@@ -29,6 +29,7 @@ const state = {
   protonTools: [{ id: "", label: "Auto" }],
   protonByApp: {},
   protonBusy: false,
+  protonModalOpen: false,
   selectedId: null,
   gamescope: false,
   cursor: false,
@@ -773,18 +774,63 @@ async function refreshAppProton(appId) {
   }
 }
 
-async function cycleProton() {
+function openProtonModal() {
   const g = selectedGame();
   if (!g || g.source !== "steam" || !g.app_id || state.protonBusy) return;
-  const list = state.protonTools.length ? state.protonTools : [{ id: "", label: "Auto" }];
+  const modal = $("proton-modal");
+  const listEl = $("proton-list");
+  if (!modal || !listEl) return;
+
+  $("proton-modal-title").textContent = `Proton · ${g.title}`;
   const curId = state.protonByApp[g.app_id] ?? "";
-  const idx = list.findIndex((t) => t.id === curId);
-  const next = list[(idx + 1) % list.length];
+  const tools = state.protonTools.length ? state.protonTools : [{ id: "", label: "Auto" }];
+
+  listEl.innerHTML = "";
+  let activeBtn = null;
+  for (const tool of tools) {
+    const btn = document.createElement("button");
+    btn.className = `proton-opt${tool.id === curId ? " active" : ""}`;
+    btn.setAttribute("role", "option");
+    btn.setAttribute("aria-selected", String(tool.id === curId));
+    const nameSpan = document.createElement("span");
+    nameSpan.textContent = tool.label;
+    btn.appendChild(nameSpan);
+    if (tool.id === curId) {
+      const tag = document.createElement("small");
+      tag.textContent = "ACTIVO";
+      btn.appendChild(tag);
+      activeBtn = btn;
+    }
+    btn.addEventListener("click", () => selectProton(tool));
+    listEl.appendChild(btn);
+  }
+
+  state.protonModalOpen = true;
+  modal.classList.remove("hidden");
+  sfx.overlayOpen();
+  requestAnimationFrame(() => focusEl(activeBtn || listEl.querySelector(".proton-opt")));
+}
+
+function closeProtonModal(restoreFocus = true) {
+  if (!state.protonModalOpen) return;
+  state.protonModalOpen = false;
+  $("proton-modal")?.classList.add("hidden");
+  sfx.overlayClose();
+  if (restoreFocus) requestAnimationFrame(() => focusEl($("btn-proton")));
+}
+
+async function selectProton(tool) {
+  const g = selectedGame();
+  closeProtonModal(true);
+  if (!g || g.source !== "steam" || !g.app_id || state.protonBusy) return;
+  const curId = state.protonByApp[g.app_id] ?? "";
+  if (tool.id === curId) return;
+
   state.protonBusy = true;
-  if ($("txt-proton")) $("txt-proton").textContent = `${next.label}…`;
-  toast(`Cambiando Proton de ${g.title} a ${next.label}...`, 3500);
+  if ($("txt-proton")) $("txt-proton").textContent = `${tool.label}…`;
+  toast(`Aplicando ${tool.label} a ${g.title}...`, 3500);
   try {
-    const applied = await call("set_app_proton", { appId: g.app_id, toolId: next.id });
+    const applied = await call("set_app_proton", { appId: g.app_id, toolId: tool.id });
     if (applied !== null) {
       state.protonByApp[g.app_id] = applied;
       if ($("txt-proton")) $("txt-proton").textContent = protonLabelFor(applied);
@@ -1008,14 +1054,22 @@ function spatialCandidates(root) {
 }
 
 function moveSpatial(dir) {
-  const root = state.overlayOpen ? $("overlay") : document.querySelector(".view.active");
+  const root = state.protonModalOpen
+    ? $("proton-modal")
+    : state.overlayOpen
+      ? $("overlay")
+      : document.querySelector(".view.active");
   if (!root) return;
   const items = spatialCandidates(root);
   if (items.length === 0) return;
 
   const cur = document.activeElement;
   if (!cur || !items.includes(cur)) {
-    const primary = state.overlayOpen ? root.querySelector(".ov-item") : primaryForTab();
+    const primary = state.protonModalOpen
+      ? root.querySelector(".proton-opt")
+      : state.overlayOpen
+        ? root.querySelector(".ov-item")
+        : primaryForTab();
     const target = items.includes(primary) ? primary : items[0];
     if (target && target !== cur) {
       sfx.move();
@@ -1082,6 +1136,7 @@ function resetFilter() {
 
 function goBack() {
   sfx.back();
+  if (state.protonModalOpen) { closeProtonModal(true); return; }
   if (state.overlayOpen) { resumeFromOverlay(); return; }
   if (state.tab !== "games") { setTab("games"); return; }
   if (state.filter !== "all") { resetFilter(); return; }
@@ -1141,8 +1196,11 @@ function bindEvents() {
   });
   $("btn-proton")?.addEventListener("click", () => {
     sfx.confirm();
-    cycleProton();
+    openProtonModal();
   });
+  document.querySelectorAll('[data-action="close-proton"]').forEach((el) =>
+    el.addEventListener("click", () => closeProtonModal(true))
+  );
   $("btn-close-session").addEventListener("click", closeSession);
 
   document.querySelectorAll(".filter-row .chip").forEach((c) => {
@@ -1251,16 +1309,20 @@ function bindTauriEvents() {
       moveSpatial(action);
       return;
     }
-    if (action === "lb") { lastInputAt = Date.now(); cycleTab(-1); return; }
-    if (action === "rb") { lastInputAt = Date.now(); cycleTab(1); return; }
-    if (action === "x" && state.tab === "games" && !state.overlayOpen) {
+    if (action === "lb") { if (!state.protonModalOpen) { lastInputAt = Date.now(); cycleTab(-1); } return; }
+    if (action === "rb") { if (!state.protonModalOpen) { lastInputAt = Date.now(); cycleTab(1); } return; }
+    if (action === "x" && state.tab === "games" && !state.overlayOpen && !state.protonModalOpen) {
       $("btn-gamescope").click();
       return;
     }
     if (action === "confirm") {
       lastInputAt = Date.now();
       playConfirm();
-      const root = state.overlayOpen ? $("overlay") : document.querySelector(".view.active");
+      const root = state.protonModalOpen
+        ? $("proton-modal")
+        : state.overlayOpen
+          ? $("overlay")
+          : document.querySelector(".view.active");
       const el = document.activeElement;
       if (!root || !el || !root.contains(el)) {
         return;
