@@ -9,7 +9,7 @@ mod modes;
 mod spotifast;
 mod types;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
@@ -36,6 +36,16 @@ struct AppState {
     controllers: Arc<StdMutex<Vec<GamepadInfo>>>,
     /// Cuando true, gilrs ignora botones normales para no controlar la UI detrás del juego.
     gamepad_muted: Arc<AtomicBool>,
+    /// Cuando true, el usuario abrió el Menú rápido y el watcher de lanzamiento no roba foco.
+    overlay_active: Arc<AtomicBool>,
+    /// Generación del último lanzamiento para cancelar watchers anteriores.
+    launch_gen: Arc<AtomicU64>,
+}
+
+#[derive(Clone, Serialize)]
+struct LaunchStatusPayload<'a> {
+    phase: &'a str,
+    app_id: &'a str,
 }
 
 #[derive(Clone, Serialize)]
@@ -192,8 +202,11 @@ async fn launch_game(
     let existing_ids = modes::list_window_ids().await;
     let is_steam = game.source == crate::types::GameSource::Steam;
     let steam_app_id = game.app_id.clone().unwrap_or_default();
+    let my_gen = state.launch_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    state.overlay_active.store(false, Ordering::SeqCst);
     state.gamepad_muted.store(true, Ordering::SeqCst);
     let muted_exit = Arc::clone(&state.gamepad_muted);
+    let overlay_exit = Arc::clone(&state.overlay_active);
     let app_exit = app.clone();
     let session = match state
         .sessions
@@ -202,7 +215,7 @@ async fn launch_game(
                 // El launcher CLI `steam -silent -applaunch` puede salir al instante
                 // cuando Steam ya corre: vigilamos la ventana real del juego.
                 tauri::async_runtime::spawn(async move {
-                    modes::wait_steam_game_exit(steam_app_id).await;
+                    modes::wait_steam_game_exit(steam_app_id, overlay_exit).await;
                     muted_exit.store(false, Ordering::SeqCst);
                     let _ = app_exit.emit("session-changed", Option::<ActiveSession>::None);
                     let _ = modes::focus_console().await;
@@ -224,7 +237,16 @@ async fn launch_game(
         }
     };
 
-    tauri::async_runtime::spawn(modes::fullscreen_new_window(existing_ids));
+    let app_status = app.clone();
+    tauri::async_runtime::spawn(modes::fullscreen_new_window(
+        existing_ids,
+        Arc::clone(&state.overlay_active),
+        Arc::clone(&state.launch_gen),
+        my_gen,
+        move |phase, app_id| {
+            let _ = app_status.emit("launch-status", LaunchStatusPayload { phase, app_id });
+        },
+    ));
     let _ = app.emit("session-changed", Some(&session));
     Ok(session)
 }
@@ -241,6 +263,8 @@ async fn launch_media(
         .ok_or_else(|| format!("App media no encontrada: {id}"))?;
 
     let existing_ids = modes::list_window_ids().await;
+    let my_gen = state.launch_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    state.overlay_active.store(false, Ordering::SeqCst);
     state.gamepad_muted.store(true, Ordering::SeqCst);
     let muted_exit = Arc::clone(&state.gamepad_muted);
     let app_exit = app.clone();
@@ -262,7 +286,16 @@ async fn launch_media(
         }
     };
 
-    tauri::async_runtime::spawn(modes::fullscreen_new_window(existing_ids));
+    let app_status = app.clone();
+    tauri::async_runtime::spawn(modes::fullscreen_new_window(
+        existing_ids,
+        Arc::clone(&state.overlay_active),
+        Arc::clone(&state.launch_gen),
+        my_gen,
+        move |phase, app_id| {
+            let _ = app_status.emit("launch-status", LaunchStatusPayload { phase, app_id });
+        },
+    ));
     let _ = app.emit("session-changed", Some(&session));
     Ok(session)
 }
@@ -274,16 +307,20 @@ async fn launch_pepomote(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 async fn close_active_session(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.launch_gen.fetch_add(1, Ordering::SeqCst);
+    state.overlay_active.store(false, Ordering::SeqCst);
     state.gamepad_muted.store(false, Ordering::SeqCst);
     let _ = modes::close_game_window().await;
     state.sessions.close_active(Arc::clone(&state.cursor)).await?;
     let _ = app.emit("session-changed", Option::<ActiveSession>::None);
+    let _ = app.emit("launch-status", LaunchStatusPayload { phase: "closed", app_id: "" });
     let _ = modes::focus_console().await;
     Ok(())
 }
 
 #[tauri::command]
 async fn set_overlay_open(state: State<'_, AppState>, open: bool) -> Result<(), String> {
+    state.overlay_active.store(open, Ordering::SeqCst);
     if open {
         state.gamepad_muted.store(false, Ordering::SeqCst);
     } else if state.sessions.current().await.is_some() {
@@ -385,6 +422,9 @@ fn main() {
     cursor.spawn_loop();
     let gamepad_muted = Arc::new(AtomicBool::new(false));
     let muted_cb = Arc::clone(&gamepad_muted);
+    let overlay_active = Arc::new(AtomicBool::new(false));
+    let overlay_cb = Arc::clone(&overlay_active);
+    let launch_gen = Arc::new(AtomicU64::new(0));
 
     tauri::Builder::default()
         .setup(move |app| {
@@ -398,6 +438,7 @@ fn main() {
                 move |player, action, layout| {
                     // Select+Start siempre desmutea y trae sane-console sobre el juego.
                     if action == "overlay" {
+                        overlay_cb.store(true, Ordering::SeqCst);
                         muted_cb.store(false, Ordering::SeqCst);
                         tauri::async_runtime::spawn(async {
                             let _ = modes::focus_console().await;
@@ -439,6 +480,8 @@ fn main() {
                 cursor,
                 controllers,
                 gamepad_muted,
+                overlay_active,
+                launch_gen,
             });
 
             // Arranca Spotifast en segundo plano/tray si no corre y hace polling solo vía MPRIS.

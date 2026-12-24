@@ -40,7 +40,49 @@ const state = {
 
 let lastInputAt = 0;
 let launching = false;
+let launchTimer = null;
+let launchStartedAt = 0;
+let launchHideTimer = null;
 let toastTimer = null;
+
+function showLaunchScreen(title, coverPath, phaseText = "Preparando lanzamiento...") {
+  const el = $("launch-screen");
+  if (!el) return;
+  clearTimeout(launchHideTimer);
+  $("launch-title").textContent = `Iniciando ${title}`;
+  $("launch-phase").textContent = phaseText;
+  const cover = imgUrl(coverPath);
+  const bg = $("launch-bg");
+  const img = $("launch-cover");
+  if (cover) {
+    bg.style.backgroundImage = `url("${cover}")`;
+    img.src = cover;
+    img.classList.remove("hidden");
+  } else {
+    bg.style.backgroundImage = "none";
+    img.classList.add("hidden");
+  }
+  launchStartedAt = Date.now();
+  $("launch-elapsed").textContent = "0s";
+  clearInterval(launchTimer);
+  launchTimer = setInterval(() => {
+    const secs = Math.max(0, Math.floor((Date.now() - launchStartedAt) / 1000));
+    $("launch-elapsed").textContent = `${secs}s`;
+  }, 500);
+  el.classList.remove("hidden");
+}
+
+function updateLaunchPhase(phaseText) {
+  const el = $("launch-phase");
+  if (el) el.textContent = phaseText;
+}
+
+function hideLaunchScreen() {
+  clearInterval(launchTimer);
+  clearTimeout(launchHideTimer);
+  const el = $("launch-screen");
+  if (el) el.classList.add("hidden");
+}
 function toast(msg, ms = 2600) {
   const el = $("toast");
   el.textContent = msg;
@@ -113,6 +155,7 @@ function focusPrimaryForTab() {
 
 function setOverlay(open) {
   state.overlayOpen = open;
+  if (open) hideLaunchScreen();
   $("overlay").classList.toggle("hidden", !open);
   const resumeBtn = document.querySelector('[data-ov="resume"]');
   if (resumeBtn) {
@@ -357,12 +400,15 @@ async function launchSelected() {
   const g = selectedGame();
   if (!g || !g.installed || launching) return;
   launching = true;
-  toast(`Lanzando ${g.title}...`);
+  showLaunchScreen(g.title, g.cover || g.hero, "Iniciando proceso...");
   try {
     const session = await call("launch_game", { id: g.id, gamescope: state.gamescope });
     if (session) {
       state.session = session;
       renderSession();
+      updateLaunchPhase("Esperando ventana del juego...");
+    } else {
+      hideLaunchScreen();
     }
   } finally {
     setTimeout(() => { launching = false; }, 800);
@@ -370,15 +416,19 @@ async function launchSelected() {
 }
 
 async function launchMedia(id, title) {
-  toast(`Abriendo ${title}...`);
+  showLaunchScreen(title, "", "Abriendo aplicación...");
   const session = await call("launch_media", { id });
   if (session) {
     state.session = session;
     renderSession();
+    updateLaunchPhase("Esperando ventana...");
+  } else {
+    hideLaunchScreen();
   }
 }
 
 async function closeSession() {
+  hideLaunchScreen();
   await call("close_active_session");
   state.session = null;
   renderSession();
@@ -632,6 +682,8 @@ function bindEvents() {
   });
   $("btn-menu").addEventListener("click", () => setOverlay(!state.overlayOpen));
   $("mini-music").addEventListener("click", () => setTab("music"));
+  $("launch-hide-btn")?.addEventListener("click", () => hideLaunchScreen());
+  $("launch-cancel-btn")?.addEventListener("click", () => closeSession());
 
   $("btn-play").addEventListener("click", launchSelected);
   $("btn-gamescope").addEventListener("click", () => {
@@ -701,6 +753,11 @@ function bindEvents() {
 
   window.addEventListener("keydown", (e) => {
     if (osk.isOpen) return;
+    if (!$("launch-screen").classList.contains("hidden") && e.key === "Escape") {
+      e.preventDefault();
+      hideLaunchScreen();
+      return;
+    }
     const inInput = e.target.tagName === "INPUT";
     if (inInput && e.key !== "Escape" && e.key !== "Tab" && e.key !== "F10" && e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
 
@@ -774,7 +831,23 @@ function bindTauriEvents() {
   });
   listen("session-changed", ({ payload }) => {
     state.session = payload || null;
+    if (!state.session) hideLaunchScreen();
     renderSession();
+  });
+  listen("launch-status", ({ payload }) => {
+    const phase = payload?.phase;
+    if (phase === "waiting") {
+      updateLaunchPhase("Esperando ventana del juego...");
+    } else if (phase === "focused") {
+      updateLaunchPhase("Ventana detectada — cambiando a pantalla completa...");
+      clearTimeout(launchHideTimer);
+      launchHideTimer = setTimeout(() => hideLaunchScreen(), 1800);
+    } else if (phase === "ready" || phase === "closed") {
+      hideLaunchScreen();
+    } else if (phase === "timeout") {
+      hideLaunchScreen();
+      toast("No se detectó ventana; puedes abrir Steam o reintentar.", 4500);
+    }
   });
   listen("mode-changed", ({ payload }) => {
     if (payload?.mode) state.mode = payload.mode;

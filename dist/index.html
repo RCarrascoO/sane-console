@@ -299,6 +299,25 @@
       </div>
     </div>
 
+    <!-- Pantalla de carga al iniciar juego/app -->
+    <div id="launch-screen" class="launch-screen hidden" role="status" aria-live="polite" aria-label="Iniciando juego">
+      <div id="launch-bg" class="launch-bg" aria-hidden="true"></div>
+      <div class="launch-card">
+        <div class="launch-cover-wrap">
+          <img id="launch-cover" class="launch-cover hidden" alt="" />
+          <div class="launch-spinner" aria-hidden="true"></div>
+        </div>
+        <h2 id="launch-title">Iniciando...</h2>
+        <p id="launch-phase">Preparando lanzamiento...</p>
+        <span id="launch-elapsed" class="launch-elapsed tabular-nums">0s</span>
+        <div class="launch-actions">
+          <button id="launch-hide-btn" class="cta-ghost">Ocultar</button>
+          <button id="launch-cancel-btn" class="cta-danger">Cancelar</button>
+        </div>
+        <small class="launch-hint">Pulsa <kbd data-g="menu">PS / Share+Options</kbd> para el menú rápido</small>
+      </div>
+    </div>
+
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
     <script type="module" src="./app.js"></script>
