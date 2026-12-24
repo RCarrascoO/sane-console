@@ -6,6 +6,7 @@ mod gamepad;
 mod launcher;
 mod library;
 mod modes;
+mod overlay;
 mod spotifast;
 mod types;
 
@@ -21,6 +22,7 @@ use crate::cursor::CursorController;
 use crate::gamepad::GamepadService;
 use crate::launcher::SessionManager;
 use crate::modes::InhibitGuard;
+use crate::overlay::QamOverlay;
 use crate::types::{
     ActiveSession, AppConfig, ConsoleState, GameEntry, GamepadInfo, GamingProfile, MediaApp, Mode,
     NowPlaying, OutputInfo,
@@ -40,6 +42,173 @@ struct AppState {
     overlay_active: Arc<AtomicBool>,
     /// Generación del último lanzamiento para cancelar watchers anteriores.
     launch_gen: Arc<AtomicU64>,
+    /// Panel flotante layer-shell (Quickshell) sobre el juego.
+    qam: QamOverlay,
+}
+
+fn profile_label(p: GamingProfile) -> &'static str {
+    match p {
+        GamingProfile::Pc => "PC",
+        GamingProfile::Tv => "TV",
+        GamingProfile::Mobile => "MÓVIL",
+    }
+}
+
+async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String {
+    let title = match game_title {
+        Some(t) => t,
+        None => match state.sessions.current().await {
+            Some(s) => s.title,
+            None => modes::detect_live_game_session()
+                .await
+                .map(|s| s.title)
+                .unwrap_or_else(|| "Juego".to_string()),
+        },
+    };
+    let profile = *state.profile.lock().await;
+    let np = spotifast::get_status_mpris_only().await;
+    let sf_track = if np.available && !np.title.is_empty() {
+        if np.artist.is_empty() {
+            np.title
+        } else {
+            format!("{} · {}", np.title, np.artist)
+        }
+    } else {
+        String::new()
+    };
+    let sf_vol_pct = (np.volume.clamp(0.0, 1.0) * 100.0).round() as i32;
+    serde_json::json!({
+        "gameTitle": title,
+        "primaryOutput": state.cfg.monitors.primary,
+        "profileLabel": profile_label(profile),
+        "cursorOn": state.cursor.is_enabled(),
+        "sfPlaying": np.playing,
+        "sfTrack": sf_track,
+        "sfVolPct": sf_vol_pct,
+    })
+    .to_string()
+}
+
+async fn handle_qam_action(app: AppHandle, action: String) {
+    let state = app.state::<AppState>();
+    match action.as_str() {
+        "resume" => {
+            state.qam.close_panel().await;
+            state.overlay_active.store(false, Ordering::SeqCst);
+        }
+        "sf-toggle" => {
+            if let Ok(np) =
+                spotifast::run_command(&state.cfg.paths.spotifast_bin, "play-pause", None).await
+            {
+                let _ = app.emit("spotifast-changed", &np);
+            }
+            let json = build_qam_json(&state, None).await;
+            state.qam.set_state(&json).await;
+        }
+        "sf-next" => {
+            if let Ok(np) =
+                spotifast::run_command(&state.cfg.paths.spotifast_bin, "next", None).await
+            {
+                let _ = app.emit("spotifast-changed", &np);
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let json = build_qam_json(&state, None).await;
+            state.qam.set_state(&json).await;
+        }
+        "sf-vol-down" | "sf-vol-up" => {
+            let cmd = if action == "sf-vol-down" {
+                "volume-down"
+            } else {
+                "volume-up"
+            };
+            if let Ok(np) =
+                spotifast::run_command(&state.cfg.paths.spotifast_bin, cmd, Some("5")).await
+            {
+                let _ = app.emit("spotifast-changed", &np);
+            }
+            let json = build_qam_json(&state, None).await;
+            state.qam.set_state(&json).await;
+        }
+        "profile" => {
+            let next = {
+                let mut p = state.profile.lock().await;
+                *p = match *p {
+                    GamingProfile::Pc => GamingProfile::Tv,
+                    GamingProfile::Tv => GamingProfile::Mobile,
+                    GamingProfile::Mobile => GamingProfile::Pc,
+                };
+                *p
+            };
+            if *state.mode.lock().await == Mode::Gaming {
+                let mut inhibit = state.inhibit.lock().await;
+                let _ = modes::apply_mode(Mode::Gaming, next, &state.cfg, &mut inhibit).await;
+            }
+            let _ = app.emit(
+                "mode-changed",
+                ModeChangedPayload {
+                    mode: *state.mode.lock().await,
+                    profile: next,
+                },
+            );
+            let json = build_qam_json(&state, None).await;
+            state.qam.set_state(&json).await;
+        }
+        "cursor" => {
+            let next = !state.cursor.is_enabled();
+            state.cursor.set_enabled(next);
+            let json = build_qam_json(&state, None).await;
+            state.qam.set_state(&json).await;
+        }
+        "pepomote" => {
+            state.qam.close_panel().await;
+            state.overlay_active.store(false, Ordering::SeqCst);
+            let _ = state
+                .sessions
+                .launch_pepomote(&state.cfg.paths.pepomote_bin)
+                .await;
+        }
+        "close-session" => {
+            state.qam.close_panel().await;
+            state.launch_gen.fetch_add(1, Ordering::SeqCst);
+            state.overlay_active.store(false, Ordering::SeqCst);
+            state.gamepad_muted.store(false, Ordering::SeqCst);
+            let _ = modes::close_game_window().await;
+            let _ = state.sessions.close_active(Arc::clone(&state.cursor)).await;
+            let _ = app.emit("session-changed", Option::<ActiveSession>::None);
+            let _ = app.emit(
+                "launch-status",
+                LaunchStatusPayload {
+                    phase: "closed",
+                    app_id: "",
+                },
+            );
+            let _ = modes::focus_console().await;
+        }
+        "mode-trabajo" | "mode-all" => {
+            let target = if action == "mode-trabajo" {
+                Mode::Trabajo
+            } else {
+                Mode::All
+            };
+            state.qam.stop();
+            state.cursor.set_enabled(false);
+            let profile = *state.profile.lock().await;
+            let mut inhibit = state.inhibit.lock().await;
+            let _ = modes::apply_mode(target, profile, &state.cfg, &mut inhibit).await;
+            app.exit(0);
+        }
+        "reboot" | "poweroff" | "quit" => {
+            state.qam.stop();
+            state.cursor.set_enabled(false);
+            state.inhibit.lock().await.stop();
+            if action == "quit" {
+                app.exit(0);
+            } else {
+                let _ = modes::power_action(&action).await;
+            }
+        }
+        _ => {}
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -145,6 +314,7 @@ async fn switch_mode(
 
     // En Trabajo y ALL, sane-console se cierra limpio hasta su próxima activación.
     if mode != Mode::Gaming {
+        state.qam.stop();
         let app_exit = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(180)).await;
@@ -417,6 +587,7 @@ async fn power_action(
     action: String,
 ) -> Result<(), String> {
     state.cursor.set_enabled(false);
+    state.qam.stop();
     state.inhibit.lock().await.stop();
     if action == "quit" {
         app.exit(0);
@@ -437,6 +608,9 @@ fn main() {
     let overlay_active = Arc::new(AtomicBool::new(false));
     let overlay_cb = Arc::clone(&overlay_active);
     let launch_gen = Arc::new(AtomicU64::new(0));
+    let qam = QamOverlay::new();
+    let qam_start = qam.clone();
+    let qam_cb = qam.clone();
 
     tauri::Builder::default()
         .setup(move |app| {
@@ -444,21 +618,73 @@ fn main() {
             let action_handle = handle.clone();
             let input_handle = handle.clone();
             let ctrl_handle = handle.clone();
+            let qam_action_handle = handle.clone();
+
+            qam_start.start(move |action| {
+                let ah = qam_action_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    handle_qam_action(ah, action).await;
+                });
+            });
 
             let controllers = GamepadService::start(
                 Arc::clone(&cursor),
                 move |player, action, layout| {
-                    // Select+Start siempre desmutea y trae sane-console sobre el juego.
+                    // Si el panel flotante layer-shell está abierto, redirige todo el mando a él.
+                    if qam_cb.is_open() {
+                        let q = qam_cb.clone();
+                        if action == "overlay" {
+                            let ov = Arc::clone(&overlay_cb);
+                            tauri::async_runtime::spawn(async move {
+                                q.close_panel().await;
+                                ov.store(false, Ordering::SeqCst);
+                            });
+                        } else if matches!(
+                            action,
+                            "up" | "down" | "left" | "right" | "confirm" | "back"
+                        ) {
+                            let act = action.to_string();
+                            tauri::async_runtime::spawn(async move {
+                                q.nav(&act).await;
+                            });
+                        }
+                        return;
+                    }
+
+                    // Select+Start / PS: con juego vivo abre el panel flotante sobre el juego
+                    // sin cambiar de ventana ni ocultar el juego.
                     if action == "overlay" {
-                        overlay_cb.store(true, Ordering::SeqCst);
-                        muted_cb.store(false, Ordering::SeqCst);
                         let ah = action_handle.clone();
+                        let q = qam_cb.clone();
+                        let ov = Arc::clone(&overlay_cb);
+                        let mu = Arc::clone(&muted_cb);
+                        let layout_owned = layout.to_string();
                         tauri::async_runtime::spawn(async move {
                             if let Some(live) = modes::detect_live_game_session().await {
+                                let state = ah.state::<AppState>();
+                                let json = build_qam_json(&state, Some(live.title.clone())).await;
+                                if q.open_panel(&json).await {
+                                    ov.store(true, Ordering::SeqCst);
+                                    mu.store(true, Ordering::SeqCst);
+                                    let _ = ah.emit("session-changed", Some(live));
+                                    return;
+                                }
+                                // Fallback al overlay integrado si quickshell no está disponible.
                                 let _ = ah.emit("session-changed", Some(live));
                             }
+                            ov.store(true, Ordering::SeqCst);
+                            mu.store(false, Ordering::SeqCst);
                             let _ = modes::focus_console().await;
+                            let _ = ah.emit(
+                                "gamepad-action",
+                                GamepadActionPayload {
+                                    player,
+                                    action: "overlay",
+                                    layout: &layout_owned,
+                                },
+                            );
                         });
+                        return;
                     } else if muted_cb.load(Ordering::SeqCst) {
                         // Mientras hay juego activo, nunca mandar botones al WebView detrás.
                         return;
@@ -498,6 +724,7 @@ fn main() {
                 gamepad_muted,
                 overlay_active,
                 launch_gen,
+                qam,
             });
 
             // Arranca Spotifast en segundo plano/tray si no corre y hace polling solo vía MPRIS.
