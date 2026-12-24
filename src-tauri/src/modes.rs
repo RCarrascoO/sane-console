@@ -414,6 +414,7 @@ pub async fn list_window_ids() -> Vec<u64> {
 fn is_target_game_app_id(app_id: &str) -> bool {
     let lower = app_id.to_lowercase();
     lower.starts_with("steam_app_")
+        || lower == "steam_proton"
         || lower == "gamescope"
         || lower.starts_with("dolphin-emu")
         || lower.contains("vacuumtube")

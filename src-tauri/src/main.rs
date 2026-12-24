@@ -372,6 +372,15 @@ async fn launch_game(
         .find(|g| g.id == id)
         .ok_or_else(|| format!("Juego no encontrado: {id}"))?;
 
+    // Blindaje: nunca lanzar un segundo juego encima de otro ya abierto.
+    if let Some(live) = modes::detect_live_game_session().await {
+        return Err(format!(
+            "Ya hay un juego abierto: {} (ciérralo desde el Menú rápido primero)",
+            live.title
+        ));
+    }
+    eprintln!("[launch] launch_game id={} title={}", game.id, game.title);
+
     let existing_ids = modes::list_window_ids().await;
     let is_steam = game.source == crate::types::GameSource::Steam;
     let steam_app_id = game.app_id.clone().unwrap_or_default();
@@ -659,8 +668,11 @@ fn main() {
                         let ov = Arc::clone(&overlay_cb);
                         let mu = Arc::clone(&muted_cb);
                         let layout_owned = layout.to_string();
+                        // Bloquear inmediatamente botones normales hasta saber si abrió el QAM flotante.
+                        mu.store(true, Ordering::SeqCst);
                         tauri::async_runtime::spawn(async move {
-                            if let Some(live) = modes::detect_live_game_session().await {
+                            let live = modes::detect_live_game_session().await;
+                            if let Some(live) = live {
                                 let state = ah.state::<AppState>();
                                 let json = build_qam_json(&state, Some(live.title.clone())).await;
                                 if q.open_panel(&json).await {
@@ -671,6 +683,11 @@ fn main() {
                                 }
                                 // Fallback al overlay integrado si quickshell no está disponible.
                                 let _ = ah.emit("session-changed", Some(live));
+                            } else if mu.load(Ordering::SeqCst)
+                                && ah.state::<AppState>().sessions.current().await.is_some()
+                            {
+                                // Ventana splash temporal cerrada entre id=48 -> id=49: no desmutear juego vivo.
+                                return;
                             }
                             ov.store(true, Ordering::SeqCst);
                             mu.store(false, Ordering::SeqCst);

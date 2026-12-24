@@ -408,7 +408,10 @@ function renderSpotifast() {
 // Actions
 async function launchSelected() {
   const g = selectedGame();
-  if (!g || !g.installed || launching) return;
+  if (!g || !g.installed || launching || state.overlayOpen || state.session) {
+    if (state.session) toast(`Ya hay un juego abierto: ${state.session.title}`);
+    return;
+  }
   launching = true;
   showLaunchScreen(g.title, g.cover || g.hero, "Iniciando proceso...");
   try {
@@ -814,7 +817,6 @@ function bindTauriEvents() {
       const root = state.overlayOpen ? $("overlay") : document.querySelector(".view.active");
       const el = document.activeElement;
       if (!root || !el || !root.contains(el)) {
-        if (!state.overlayOpen && state.tab === "games") launchSelected();
         return;
       }
       if (el.classList.contains("game-tile")) {
