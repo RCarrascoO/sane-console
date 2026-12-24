@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
@@ -9,12 +9,45 @@ const ACTION_PREFIX: &str = "SANE_QAM_ACTION:";
 const STATE_OPEN: &str = "SANE_QAM_STATE:OPEN";
 const STATE_CLOSED: &str = "SANE_QAM_STATE:CLOSED";
 
-/// Controla el panel flotante `wlr-layer-shell` (Quickshell) que flota sobre los juegos.
+/// Controla el panel flotante `wlr-layer-shell` (Quickshell) que flota sobre los juegos
+/// y pausa el driver HID de Proton (`winedevice.exe`) mientras el panel está abierto.
 #[derive(Clone)]
 pub struct QamOverlay {
     open: Arc<AtomicBool>,
     pid: Arc<AtomicU32>,
+    paused_input_pids: Arc<StdMutex<Vec<u32>>>,
     qml_path: PathBuf,
+}
+
+fn send_signal(sig: &str, pids: &[u32]) {
+    if pids.is_empty() {
+        return;
+    }
+    let args: Vec<String> = std::iter::once(sig.to_string())
+        .chain(pids.iter().map(u32::to_string))
+        .collect();
+    let _ = std::process::Command::new("kill")
+        .args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+fn find_wine_hid_pids() -> Vec<u32> {
+    let Ok(out) = std::process::Command::new("pgrep")
+        .args(["-x", "winedevice.exe"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.trim().parse::<u32>().ok())
+        .collect()
 }
 
 fn default_qml_path() -> PathBuf {
@@ -36,7 +69,40 @@ impl QamOverlay {
         Self {
             open: Arc::new(AtomicBool::new(false)),
             pid: Arc::new(AtomicU32::new(0)),
+            paused_input_pids: Arc::new(StdMutex::new(Vec::new())),
             qml_path: default_qml_path(),
+        }
+    }
+
+    pub fn pause_game_input(&self) {
+        let pids = find_wine_hid_pids();
+        if pids.is_empty() {
+            return;
+        }
+        send_signal("-STOP", &pids);
+        eprintln!("[qam] paused Wine HID driver (winedevice.exe): {:?}", pids);
+        let mut guard = self
+            .paused_input_pids
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        for pid in pids {
+            if !guard.contains(&pid) {
+                guard.push(pid);
+            }
+        }
+    }
+
+    pub fn resume_game_input(&self) {
+        let pids: Vec<u32> = {
+            let mut guard = self
+                .paused_input_pids
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            std::mem::take(&mut *guard)
+        };
+        if !pids.is_empty() {
+            send_signal("-CONT", &pids);
+            eprintln!("[qam] resumed Wine HID driver: {:?}", pids);
         }
     }
 
@@ -56,6 +122,7 @@ impl QamOverlay {
         let qml = self.qml_path.clone();
         let pid_slot = Arc::clone(&self.pid);
         let open_flag = Arc::clone(&self.open);
+        let this_for_watch = self.clone();
         let on_action = Arc::new(on_action);
 
         tauri::async_runtime::spawn(async move {
@@ -115,6 +182,7 @@ impl QamOverlay {
             let _ = child.wait().await;
             pid_slot.store(0, Ordering::SeqCst);
             open_flag.store(false, Ordering::SeqCst);
+            this_for_watch.resume_game_input();
         });
     }
 
@@ -142,6 +210,7 @@ impl QamOverlay {
         let ok = self.ipc(&["openPanel", state_json]).await;
         if ok {
             self.open.store(true, Ordering::SeqCst);
+            self.pause_game_input();
         }
         ok
     }
@@ -154,6 +223,7 @@ impl QamOverlay {
 
     pub async fn close_panel(&self) {
         self.open.store(false, Ordering::SeqCst);
+        self.resume_game_input();
         let _ = self.ipc(&["closePanel"]).await;
     }
 
@@ -164,6 +234,7 @@ impl QamOverlay {
     }
 
     pub fn stop(&self) {
+        self.resume_game_input();
         let pid = self.pid.swap(0, Ordering::SeqCst);
         self.open.store(false, Ordering::SeqCst);
         if pid != 0 {
