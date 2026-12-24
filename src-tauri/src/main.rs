@@ -9,6 +9,7 @@ mod modes;
 mod spotifast;
 mod types;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
@@ -33,6 +34,8 @@ struct AppState {
     sessions: SessionManager,
     cursor: Arc<CursorController>,
     controllers: Arc<StdMutex<Vec<GamepadInfo>>>,
+    /// Cuando true, gilrs ignora botones normales para no controlar la UI detrás del juego.
+    gamepad_muted: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Serialize)]
@@ -187,16 +190,39 @@ async fn launch_game(
         .ok_or_else(|| format!("Juego no encontrado: {id}"))?;
 
     let existing_ids = modes::list_window_ids().await;
+    let is_steam = game.source == crate::types::GameSource::Steam;
+    let steam_app_id = game.app_id.clone().unwrap_or_default();
+    state.gamepad_muted.store(true, Ordering::SeqCst);
+    let muted_exit = Arc::clone(&state.gamepad_muted);
     let app_exit = app.clone();
-    let session = state
+    let session = match state
         .sessions
         .launch_game(&game, &state.cfg, gamescope, move || {
-            let _ = app_exit.emit("session-changed", Option::<ActiveSession>::None);
-            tauri::async_runtime::spawn(async {
-                let _ = modes::focus_console().await;
-            });
+            if is_steam {
+                // El launcher CLI `steam -silent -applaunch` puede salir al instante
+                // cuando Steam ya corre: vigilamos la ventana real del juego.
+                tauri::async_runtime::spawn(async move {
+                    modes::wait_steam_game_exit(steam_app_id).await;
+                    muted_exit.store(false, Ordering::SeqCst);
+                    let _ = app_exit.emit("session-changed", Option::<ActiveSession>::None);
+                    let _ = modes::focus_console().await;
+                });
+            } else {
+                muted_exit.store(false, Ordering::SeqCst);
+                let _ = app_exit.emit("session-changed", Option::<ActiveSession>::None);
+                tauri::async_runtime::spawn(async {
+                    let _ = modes::focus_console().await;
+                });
+            }
         })
-        .await?;
+        .await
+    {
+        Ok(s) => s,
+        Err(e) => {
+            state.gamepad_muted.store(false, Ordering::SeqCst);
+            return Err(e);
+        }
+    };
 
     tauri::async_runtime::spawn(modes::fullscreen_new_window(existing_ids));
     let _ = app.emit("session-changed", Some(&session));
@@ -215,16 +241,26 @@ async fn launch_media(
         .ok_or_else(|| format!("App media no encontrada: {id}"))?;
 
     let existing_ids = modes::list_window_ids().await;
+    state.gamepad_muted.store(true, Ordering::SeqCst);
+    let muted_exit = Arc::clone(&state.gamepad_muted);
     let app_exit = app.clone();
-    let session = state
+    let session = match state
         .sessions
         .launch_media(&media, Arc::clone(&state.cursor), move || {
+            muted_exit.store(false, Ordering::SeqCst);
             let _ = app_exit.emit("session-changed", Option::<ActiveSession>::None);
             tauri::async_runtime::spawn(async {
                 let _ = modes::focus_console().await;
             });
         })
-        .await?;
+        .await
+    {
+        Ok(s) => s,
+        Err(e) => {
+            state.gamepad_muted.store(false, Ordering::SeqCst);
+            return Err(e);
+        }
+    };
 
     tauri::async_runtime::spawn(modes::fullscreen_new_window(existing_ids));
     let _ = app.emit("session-changed", Some(&session));
@@ -238,9 +274,21 @@ async fn launch_pepomote(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 async fn close_active_session(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.gamepad_muted.store(false, Ordering::SeqCst);
+    let _ = modes::close_game_window().await;
     state.sessions.close_active(Arc::clone(&state.cursor)).await?;
     let _ = app.emit("session-changed", Option::<ActiveSession>::None);
     let _ = modes::focus_console().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_overlay_open(state: State<'_, AppState>, open: bool) -> Result<(), String> {
+    if open {
+        state.gamepad_muted.store(false, Ordering::SeqCst);
+    } else if state.sessions.current().await.is_some() {
+        state.gamepad_muted.store(true, Ordering::SeqCst);
+    }
     Ok(())
 }
 
@@ -316,6 +364,8 @@ fn main() {
 
     let cursor = Arc::new(CursorController::new());
     cursor.spawn_loop();
+    let gamepad_muted = Arc::new(AtomicBool::new(false));
+    let muted_cb = Arc::clone(&gamepad_muted);
 
     tauri::Builder::default()
         .setup(move |app| {
@@ -327,11 +377,15 @@ fn main() {
             let controllers = GamepadService::start(
                 Arc::clone(&cursor),
                 move |player, action, layout| {
-                    // Select+Start trae sane-console al frente sobre el juego activo.
+                    // Select+Start siempre desmutea y trae sane-console sobre el juego.
                     if action == "overlay" {
+                        muted_cb.store(false, Ordering::SeqCst);
                         tauri::async_runtime::spawn(async {
                             let _ = modes::focus_console().await;
                         });
+                    } else if muted_cb.load(Ordering::SeqCst) {
+                        // Mientras hay juego activo, nunca mandar botones al WebView detrás.
+                        return;
                     }
                     let _ = action_handle.emit(
                         "gamepad-action",
@@ -364,6 +418,7 @@ fn main() {
                 sessions: SessionManager::new(),
                 cursor,
                 controllers,
+                gamepad_muted,
             });
 
             // Polling ligero de Spotifast SOLO vía MPRIS (nunca lanza el CLI en bucle)
@@ -391,6 +446,7 @@ fn main() {
             launch_media,
             launch_pepomote,
             close_active_session,
+            set_overlay_open,
             focus_console,
             focus_game,
             spotifast_status,

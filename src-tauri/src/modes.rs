@@ -385,9 +385,10 @@ pub async fn list_window_ids() -> Vec<u64> {
         .unwrap_or_default()
 }
 
-/// Espera hasta ~6s a una ventana nueva y la enfoca en fullscreen absoluto.
+/// Espera hasta ~18s a una ventana real de juego/app (ignorando el cliente de Steam)
+/// y la enfoca en fullscreen absoluto.
 pub async fn fullscreen_new_window(existing_ids: Vec<u64>) {
-    for _ in 0..24 {
+    for _ in 0..72 {
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         let Ok(raw) = run("niri", &["msg", "-j", "windows"]).await else {
             continue;
@@ -398,7 +399,8 @@ pub async fn fullscreen_new_window(existing_ids: Vec<u64>) {
         let found = windows.iter().find_map(|w| {
             let id = w.get("id").and_then(Value::as_u64)?;
             let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
-            if app_id == "sane-console" || existing_ids.contains(&id) {
+            // Nunca capturar sane-console ni la ventana principal/tienda de Steam.
+            if app_id == "sane-console" || app_id == "steam" || existing_ids.contains(&id) {
                 return None;
             }
             Some(id)
@@ -407,6 +409,80 @@ pub async fn fullscreen_new_window(existing_ids: Vec<u64>) {
             let id_str = id.to_string();
             let _ = run("niri", &["msg", "action", "focus-window", "--id", &id_str]).await;
             let _ = run("niri", &["msg", "action", "fullscreen-window"]).await;
+            return;
+        }
+    }
+}
+
+/// Cierra la ventana del juego/app activa en niri sin matar el cliente de Steam.
+pub async fn close_game_window() -> Result<(), String> {
+    let raw = run("niri", &["msg", "-j", "windows"]).await?;
+    let windows: Vec<Value> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let target = windows.iter().find_map(|w| {
+        let aid = w.get("app_id").and_then(Value::as_str).unwrap_or("");
+        if aid.starts_with("steam_app_")
+            || aid == "gamescope"
+            || aid.starts_with("dolphin-emu")
+            || aid.to_lowercase().contains("vacuumtube")
+        {
+            w.get("id").and_then(Value::as_u64)
+        } else {
+            None
+        }
+    });
+    if let Some(id) = target {
+        let _ = run(
+            "niri",
+            &["msg", "action", "close-window", "--id", &id.to_string()],
+        )
+        .await;
+    }
+    Ok(())
+}
+
+/// Espera a que aparezca y luego se cierre la ventana de un juego de Steam/gamescope.
+pub async fn wait_steam_game_exit(app_id: String) {
+    let target_prefix = format!("steam_app_{app_id}");
+    let mut seen_id: Option<u64> = None;
+
+    // Esperar hasta ~30s a que arranque el juego.
+    for _ in 0..60 {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let Ok(raw) = run("niri", &["msg", "-j", "windows"]).await else {
+            continue;
+        };
+        let Ok(Value::Array(windows)) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        if let Some(id) = windows.iter().find_map(|w| {
+            let aid = w.get("app_id").and_then(Value::as_str).unwrap_or("");
+            if aid == target_prefix || aid.starts_with("steam_app_") || aid == "gamescope" {
+                w.get("id").and_then(Value::as_u64)
+            } else {
+                None
+            }
+        }) {
+            seen_id = Some(id);
+            break;
+        }
+    }
+
+    let Some(win_id) = seen_id else {
+        return;
+    };
+
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        let Ok(raw) = run("niri", &["msg", "-j", "windows"]).await else {
+            continue;
+        };
+        let Ok(Value::Array(windows)) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        let still_open = windows
+            .iter()
+            .any(|w| w.get("id").and_then(Value::as_u64) == Some(win_id));
+        if !still_open {
             return;
         }
     }

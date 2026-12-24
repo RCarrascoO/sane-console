@@ -83,6 +83,7 @@ function setOverlay(open) {
   if (resumeBtn) {
     resumeBtn.textContent = state.session ? `Volver a ${state.session.title}` : "Volver a consola";
   }
+  if (isTauri) invoke("set_overlay_open", { open }).catch(() => {});
   if (open) $("overlay").querySelector(".ov-item")?.focus();
 }
 
@@ -489,10 +490,27 @@ function bindEvents() {
     }
     if (e.key === "Tab") { e.preventDefault(); cycleTab(e.shiftKey ? -1 : 1); return; }
     if ((e.key === "x" || e.key === "X") && state.tab === "games") { $("btn-gamescope").click(); return; }
-    if (state.tab === "games" && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
-      e.preventDefault();
-      moveGameSelection(e.key === "ArrowRight" ? 1 : -1);
-      return;
+    if (state.tab === "games" && !state.overlayOpen) {
+      const inHero = document.activeElement === $("btn-play") || document.activeElement === $("btn-gamescope");
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        $("btn-play").focus();
+        return;
+      }
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        document.querySelector(`.game-tile[data-id="${state.selectedId}"]`)?.focus();
+        return;
+      }
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        if (inHero) {
+          (document.activeElement === $("btn-play") ? $("btn-gamescope") : $("btn-play")).focus();
+        } else {
+          moveGameSelection(e.key === "ArrowRight" ? 1 : -1);
+        }
+        return;
+      }
     }
     if (state.tab === "games" && e.key === "Enter" && document.activeElement === document.body) {
       launchSelected();

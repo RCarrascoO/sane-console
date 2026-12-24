@@ -59,7 +59,10 @@ impl SessionManager {
         }
         let use_gamescope = force_gamescope.unwrap_or(game.use_gamescope);
         let (exec, args) = game_command(game, cfg, use_gamescope);
-        let child = spawn_process(&exec, &args, true).await?;
+        // No meter el cliente principal de Steam dentro de sane-mode-game.scope:
+        // cerrarlo/reemplazarlo mataría Steam entero con SIGKILL.
+        let use_scope = game.source != GameSource::Steam;
+        let child = spawn_process(&exec, &args, use_scope).await?;
 
         let session = ActiveSession {
             id: game.id.clone(),

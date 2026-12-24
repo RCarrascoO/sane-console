@@ -270,7 +270,7 @@ pub fn scan_steam(cfg: &AppConfig) -> Vec<GameEntry> {
                 title,
                 source: GameSource::Steam,
                 exec: "steam".to_string(),
-                args: vec!["-applaunch".to_string(), app_id.clone()],
+                args: vec!["-silent".to_string(), "-applaunch".to_string(), app_id.clone()],
                 cover,
                 hero,
                 installed: true,
@@ -750,7 +750,10 @@ ISOPath5 = /no/debe/salir
         assert_eq!(alpha.title, "Alpha Odyssey");
         assert_eq!(alpha.source, GameSource::Steam);
         assert_eq!(alpha.exec, "steam");
-        assert_eq!(alpha.args, vec!["-applaunch".to_string(), "30".to_string()]);
+        assert_eq!(
+            alpha.args,
+            vec!["-silent".to_string(), "-applaunch".to_string(), "30".to_string()]
+        );
         assert_eq!(alpha.app_id.as_deref(), Some("30"));
         assert!(alpha.installed);
         assert!(alpha
