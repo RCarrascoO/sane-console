@@ -91,11 +91,49 @@ fn push_rule(
     out.push_str("}\n\n");
 }
 
-pub fn render_active_mode_kdl(mode: Mode, profile: GamingProfile, cfg: &AppConfig) -> String {
-    let primary = cfg.monitors.primary.as_str();
-    let secondary = cfg.monitors.secondary.as_str();
+/// Resuelve (primary_actual, secondary_apagable) según las salidas reales conectadas en niri.
+/// Seguridad: NUNCA devuelve `secondary` si solo hay 1 salida conectada o si `secondary` es la única activa
+/// (por ejemplo, si llevas el PC a otra casa y conectas solo una TV por HDMI-A-1).
+pub fn resolve_outputs(outputs: &[OutputInfo], cfg: &AppConfig) -> (String, Option<String>) {
+    let cfg_primary = cfg.monitors.primary.as_str();
+    let cfg_secondary = cfg.monitors.secondary.as_str();
+
+    if outputs.is_empty() {
+        return (cfg_primary.to_string(), None);
+    }
+
+    let primary = if outputs.iter().any(|o| o.name == cfg_primary) {
+        cfg_primary.to_string()
+    } else {
+        outputs
+            .iter()
+            .find(|o| o.enabled)
+            .or_else(|| outputs.first())
+            .map(|o| o.name.clone())
+            .unwrap_or_else(|| cfg_primary.to_string())
+    };
+
+    let has_other_enabled = outputs.iter().any(|o| o.name != cfg_secondary && o.enabled);
+    let secondary = if outputs.len() >= 2
+        && cfg_secondary != primary
+        && outputs.iter().any(|o| o.name == cfg_secondary)
+        && has_other_enabled
+    {
+        Some(cfg_secondary.to_string())
+    } else {
+        None
+    };
+
+    (primary, secondary)
+}
+
+pub fn render_active_mode_kdl_for(
+    mode: Mode,
+    profile: GamingProfile,
+    primary: &str,
+    secondary: Option<&str>,
+) -> String {
     let primary_out = format!("open-on-output \"{primary}\"");
-    let secondary_out = format!("open-on-output \"{secondary}\"");
     let mut out = String::new();
 
     match mode {
@@ -105,11 +143,15 @@ pub fn render_active_mode_kdl(mode: Mode, profile: GamingProfile, cfg: &AppConfi
         }
         Mode::Trabajo => {
             writeln!(out, "// sane-console mode: trabajo").unwrap();
-            writeln!(
-                out,
-                "// Zen Browser en primary ({primary}); T3 Code en secondary ({secondary})."
-            )
-            .unwrap();
+            if let Some(sec) = secondary {
+                writeln!(
+                    out,
+                    "// Zen Browser en primary ({primary}); T3 Code en secondary ({sec})."
+                )
+                .unwrap();
+            } else {
+                writeln!(out, "// Zen Browser y T3 Code en pantalla única ({primary}).").unwrap();
+            }
             out.push_str("// Sin forzar esquinas redondeadas en trabajo.\n\n");
 
             push_rule(
@@ -118,12 +160,15 @@ pub fn render_active_mode_kdl(mode: Mode, profile: GamingProfile, cfg: &AppConfi
                 &[("app-id", "^(zen|zen-browser)$")],
                 &[primary_out.as_str()],
             );
-            push_rule(
-                &mut out,
-                "T3 Code -> secondary",
-                &[("app-id", "(?i)t3code")],
-                &[secondary_out.as_str()],
-            );
+            if let Some(sec) = secondary {
+                let secondary_out = format!("open-on-output \"{sec}\"");
+                push_rule(
+                    &mut out,
+                    "T3 Code -> secondary",
+                    &[("app-id", "(?i)t3code")],
+                    &[secondary_out.as_str()],
+                );
+            }
         }
         Mode::Gaming => {
             writeln!(out, "// sane-console mode: gaming").unwrap();
@@ -199,20 +244,24 @@ pub fn render_active_mode_kdl(mode: Mode, profile: GamingProfile, cfg: &AppConfi
             );
 
             if profile == GamingProfile::Pc {
-                push_rule(
-                    &mut out,
-                    "Vesktop (Discord) -> secondary en perfil PC",
-                    &[
-                        ("app-id", r"^vesktop$"),
-                        ("app-id", r"^discord$"),
-                    ],
-                    &[secondary_out.as_str()],
-                );
+                if let Some(sec) = secondary {
+                    let secondary_out = format!("open-on-output \"{sec}\"");
+                    push_rule(
+                        &mut out,
+                        "Vesktop (Discord) -> secondary en perfil PC",
+                        &[
+                            ("app-id", r"^vesktop$"),
+                            ("app-id", r"^discord$"),
+                        ],
+                        &[secondary_out.as_str()],
+                    );
+                }
             } else {
                 writeln!(
                     out,
-                    "// Perfil {}: secondary ({secondary}) OFF; sin regla para vesktop.",
-                    profile_label(profile)
+                    "// Perfil {}: secondary ({}) OFF; sin regla para vesktop.",
+                    profile_label(profile),
+                    secondary.unwrap_or("ninguna")
                 )
                 .unwrap();
             }
@@ -220,6 +269,15 @@ pub fn render_active_mode_kdl(mode: Mode, profile: GamingProfile, cfg: &AppConfi
     }
 
     out
+}
+
+pub fn render_active_mode_kdl(mode: Mode, profile: GamingProfile, cfg: &AppConfig) -> String {
+    render_active_mode_kdl_for(
+        mode,
+        profile,
+        cfg.monitors.primary.as_str(),
+        Some(cfg.monitors.secondary.as_str()),
+    )
 }
 
 pub async fn write_active_mode_kdl(path: &Path, content: &str) -> Result<(), String> {
@@ -813,7 +871,10 @@ pub async fn apply_mode(
     cfg: &AppConfig,
     inhibit: &mut InhibitGuard,
 ) -> Result<Vec<OutputInfo>, String> {
-    let content = render_active_mode_kdl(mode, profile, cfg);
+    let current_outputs = get_niri_outputs().await;
+    let (primary, secondary) = resolve_outputs(&current_outputs, cfg);
+
+    let content = render_active_mode_kdl_for(mode, profile, &primary, secondary.as_deref());
     let path = expand_tilde(&cfg.paths.niri_active_mode);
     write_active_mode_kdl(&path, &content).await?;
 
@@ -822,16 +883,24 @@ pub async fn apply_mode(
     }
     stop_mode_scopes().await?;
 
-    let secondary = cfg.monitors.secondary.as_str();
+    // Para encender el secundario (ALL/Trabajo/PC), sí intentamos reactivar `cfg.monitors.secondary`
+    // si está físicamente conectado (aunque estuviera apagado antes).
+    let cfg_sec = cfg.monitors.secondary.as_str();
+    let cfg_sec_connected = current_outputs.iter().any(|o| o.name == cfg_sec);
+
     match mode {
         Mode::All => {
-            set_output_enabled(secondary, true).await?;
+            if cfg_sec_connected && cfg_sec != primary {
+                let _ = set_output_enabled(cfg_sec, true).await;
+            }
             run("systemctl", &["--user", "start", "niri-deck.service"]).await?;
             ensure_quickshell().await?;
             inhibit.stop();
         }
         Mode::Trabajo => {
-            set_output_enabled(secondary, true).await?;
+            if cfg_sec_connected && cfg_sec != primary {
+                let _ = set_output_enabled(cfg_sec, true).await;
+            }
             run("systemctl", &["--user", "start", "niri-deck.service"]).await?;
             // Mantener sane-shell activo en Trabajo para conservar barra, analíticas y Win+Space.
             ensure_quickshell().await?;
@@ -855,7 +924,14 @@ pub async fn apply_mode(
             run("systemctl", &["--user", "stop", "niri-deck.service"]).await?;
             stop_quickshell().await?;
             let _ = crate::spotifast::ensure_fallback_watcher().await;
-            set_output_enabled(secondary, profile == GamingProfile::Pc).await?;
+            if profile == GamingProfile::Pc {
+                if cfg_sec_connected && cfg_sec != primary {
+                    let _ = set_output_enabled(cfg_sec, true).await;
+                }
+            } else if let Some(sec) = secondary.as_deref() {
+                // Solo apaga el monitor secundario si hay OTRO monitor activo (nunca apaga una TV única).
+                let _ = set_output_enabled(sec, false).await;
+            }
             inhibit.start().await?;
             if let Err(e) = focus_console().await {
                 eprintln!("sane-console: no se pudo enfocar la consola: {e}");
@@ -912,6 +988,35 @@ mod tests {
         }
         assert!(kdl.contains("match app-id=r#\"^vesktop$\"#"));
         assert!(kdl.contains("match app-id=r#\"^discord$\"#"));
+    }
+
+    #[test]
+    fn resolve_outputs_never_disables_sole_hdmi_tv() {
+        let cfg = default_config();
+        let mk = |name: &str, enabled: bool| OutputInfo {
+            name: name.to_string(),
+            width: 1920,
+            height: 1080,
+            x: 0,
+            y: 0,
+            transform: "Normal".to_string(),
+            enabled,
+        };
+
+        // Caso 1: 2 monitores (tu escritorio: DVI-D-1 + HDMI-A-1) -> sí puede apagar HDMI-A-1.
+        let (p, s) = resolve_outputs(&[mk("DVI-D-1", true), mk("HDMI-A-1", true)], &cfg);
+        assert_eq!(p, "DVI-D-1");
+        assert_eq!(s.as_deref(), Some("HDMI-A-1"));
+
+        // Caso 2: Llevas el PC a otra casa y conectas SOLO una TV en HDMI-A-1 -> NUNCA apagar HDMI-A-1.
+        let (p, s) = resolve_outputs(&[mk("HDMI-A-1", true)], &cfg);
+        assert_eq!(p, "HDMI-A-1");
+        assert_eq!(s, None);
+
+        // Caso 3: Solo DVI-D-1 conectado -> no hay secundario que apagar.
+        let (p, s) = resolve_outputs(&[mk("DVI-D-1", true)], &cfg);
+        assert_eq!(p, "DVI-D-1");
+        assert_eq!(s, None);
     }
 
     #[test]

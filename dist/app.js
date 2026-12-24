@@ -222,13 +222,26 @@ function updateGlyphs(layout) {
   });
 }
 
+const PROFILE_ICONS = {
+  pc: '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
+  tv: '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="14" rx="2"/><line x1="7" y1="21" x2="17" y2="21"/></svg>',
+  mobile: '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>',
+};
+
 function renderProfile() {
-  document.body.dataset.profile = state.profile;
-  const label = state.profile === "tv" ? "TV" : state.profile === "mobile" ? "MÓVIL" : "PC";
-  $("txt-profile").textContent = label;
-  $("ov-profile").textContent = label;
+  const p = state.profile === "tv" || state.profile === "mobile" ? state.profile : "pc";
+  state.profile = p;
+  document.documentElement.dataset.profile = p;
+  document.body.dataset.profile = p;
+  const label = p === "tv" ? "TV" : p === "mobile" ? "MÓVIL" : "PC";
+  const txt = $("txt-profile");
+  if (txt) txt.textContent = label;
+  const ico = $("ico-profile");
+  if (ico) ico.innerHTML = PROFILE_ICONS[p];
+  const ov = $("ov-profile");
+  if (ov) ov.textContent = label;
   document.querySelectorAll("#view-modes [data-profile]").forEach((b) => {
-    b.classList.toggle("active", b.dataset.profile === state.profile);
+    b.classList.toggle("active", b.dataset.profile === p);
   });
 }
 
@@ -785,8 +798,12 @@ async function changeProfile(profile) {
   state.profile = profile;
   renderProfile();
   const res = await call("set_gaming_profile", { profile });
-  if (res) state.profile = res.profile;
-  toast(`Perfil: ${profile.toUpperCase()}`);
+  if (res?.profile) {
+    state.profile = res.profile;
+    renderProfile();
+  }
+  const label = state.profile === "tv" ? "TV" : state.profile === "mobile" ? "MÓVIL" : "PC";
+  toast(`Perfil: ${label}`);
 }
 
 function cycleProfile() {
