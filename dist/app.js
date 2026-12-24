@@ -414,6 +414,12 @@ async function playSearch(query) {
     state.sf = np;
     renderSpotifast();
   }
+  for (const ms of [400, 1200]) {
+    setTimeout(async () => {
+      const fresh = await call("spotifast_status");
+      if (fresh) { state.sf = fresh; renderSpotifast(); }
+    }, ms);
+  }
 }
 
 async function toggleCursor() {

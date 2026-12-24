@@ -424,7 +424,7 @@ fn main() {
             // Polling ligero de Spotifast SOLO vía MPRIS (nunca lanza el CLI en bucle)
             let sf_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
-                let mut ticker = tokio::time::interval(Duration::from_millis(2500));
+                let mut ticker = tokio::time::interval(Duration::from_millis(1000));
                 loop {
                     ticker.tick().await;
                     let np = spotifast::get_status_mpris_only().await;

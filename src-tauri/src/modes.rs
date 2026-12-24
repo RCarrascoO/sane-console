@@ -668,6 +668,24 @@ async fn stop_quickshell() -> Result<(), String> {
     }
 }
 
+async fn ensure_quickshell() -> Result<(), String> {
+    if pgrep(&["-f", QUICKSHELL_PATTERN]).await {
+        return Ok(());
+    }
+    // Fuera de sane-mode-* scopes para que cambiar ALL <-> Trabajo nunca mate el shell.
+    let mut child = Command::new("setsid")
+        .args(["quickshell", "-c", "sane-shell"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("no se pudo iniciar quickshell: {e}"))?;
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
+    Ok(())
+}
+
 pub async fn apply_mode(
     mode: Mode,
     profile: GamingProfile,
@@ -688,20 +706,14 @@ pub async fn apply_mode(
         Mode::All => {
             set_output_enabled(secondary, true).await?;
             run("systemctl", &["--user", "start", "niri-deck.service"]).await?;
-            if !pgrep(&["-f", QUICKSHELL_PATTERN]).await {
-                spawn_in_scope(
-                    "sane-mode-all-shell",
-                    "quickshell",
-                    &["-c", "sane-shell"],
-                )
-                .await?;
-            }
+            ensure_quickshell().await?;
             inhibit.stop();
         }
         Mode::Trabajo => {
             set_output_enabled(secondary, true).await?;
-            stop_quickshell().await?;
             run("systemctl", &["--user", "start", "niri-deck.service"]).await?;
+            // Mantener sane-shell activo en Trabajo para conservar barra, analíticas y Win+Space.
+            ensure_quickshell().await?;
             let browser_running = pgrep(&["-f", &cfg.paths.web_browser_bin]).await
                 || pgrep(&["-x", "zen-bin"]).await
                 || pgrep(&["-x", "zen-browser"]).await;

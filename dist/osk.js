@@ -14,6 +14,9 @@ export class OnScreenKeyboard {
     this.currentText = "";
     this.selectedIndex = 0;
     this.keysElements = [];
+    this.actionElements = [];
+    this.focusArea = "keys"; // "keys" | "actions"
+    this.actionIndex = 2; // "Buscar" por defecto al bajar
 
     this.layout = [
       ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
@@ -42,7 +45,8 @@ export class OnScreenKeyboard {
     }
 
     // Action buttons
-    this.rootEl.querySelectorAll("[data-osk-action]").forEach(btn => {
+    this.actionElements = Array.from(this.rootEl.querySelectorAll("[data-osk-action]"));
+    this.actionElements.forEach(btn => {
       btn.addEventListener("click", (e) => {
         const action = btn.getAttribute("data-osk-action");
         if (action === "clear") {
@@ -117,6 +121,7 @@ export class OnScreenKeyboard {
       this.rootEl.style.display = "flex";
     }
     this.updatePreview();
+    this.focusArea = "keys";
     this.selectedIndex = 0;
     this.focusCurrentKey();
   }
@@ -151,30 +156,62 @@ export class OnScreenKeyboard {
   }
 
   focusCurrentKey() {
-    if (this.keysElements.length > 0 && this.keysElements[this.selectedIndex]) {
-      this.keysElements[this.selectedIndex].focus();
-    }
+    const el =
+      this.focusArea === "actions"
+        ? this.actionElements[this.actionIndex]
+        : this.keysElements[this.selectedIndex];
+    if (el) el.focus();
   }
 
   handleGamepadNav(action) {
     if (!this.isOpen) return;
     const cols = 10;
     const total = this.keysElements.length;
+    const actCount = this.actionElements.length;
+
+    if (action === "confirm") {
+      const el =
+        this.focusArea === "actions"
+          ? this.actionElements[this.actionIndex]
+          : this.keysElements[this.selectedIndex];
+      if (el) el.click();
+      return;
+    }
+    if (action === "back") {
+      this.hide();
+      return;
+    }
+
+    if (this.focusArea === "actions" && actCount > 0) {
+      if (action === "right") {
+        this.actionIndex = (this.actionIndex + 1) % actCount;
+      } else if (action === "left") {
+        this.actionIndex = (this.actionIndex - 1 + actCount) % actCount;
+      } else if (action === "up") {
+        this.focusArea = "keys";
+        const targetCol = this.actionIndex === 0 ? 1 : this.actionIndex === 1 ? 4 : 8;
+        this.selectedIndex = Math.max(0, total - cols) + targetCol;
+      }
+      this.focusCurrentKey();
+      return;
+    }
 
     if (action === "right") {
       this.selectedIndex = (this.selectedIndex + 1) % total;
     } else if (action === "left") {
       this.selectedIndex = (this.selectedIndex - 1 + total) % total;
     } else if (action === "down") {
-      this.selectedIndex = (this.selectedIndex + cols) % total;
-    } else if (action === "up") {
-      this.selectedIndex = (this.selectedIndex - cols + total) % total;
-    } else if (action === "confirm") {
-      if (this.keysElements[this.selectedIndex]) {
-        this.keysElements[this.selectedIndex].click();
+      if (this.selectedIndex + cols < total) {
+        this.selectedIndex += cols;
+      } else if (actCount > 0) {
+        const col = this.selectedIndex % cols;
+        this.focusArea = "actions";
+        this.actionIndex = col <= 2 ? 0 : col <= 6 ? 1 : 2;
       }
-    } else if (action === "back") {
-      this.hide();
+    } else if (action === "up") {
+      if (this.selectedIndex - cols >= 0) {
+        this.selectedIndex -= cols;
+      }
     }
     this.focusCurrentKey();
   }

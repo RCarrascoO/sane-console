@@ -291,12 +291,14 @@ where
                     let pad = self.pads.entry(ev.id).or_insert_with(|| PadState::new(now));
                     match button {
                         Button::Select => {
+                            eprintln!("[gamepad] Select pressed (start_held={})", pad.start_held);
                             pad.select_held = true;
                             if pad.start_held && pad.combo_since.is_none() {
                                 pad.combo_since = Some(now);
                             }
                         }
                         Button::Start => {
+                            eprintln!("[gamepad] Start pressed (select_held={})", pad.select_held);
                             pad.start_held = true;
                             if pad.select_held && pad.combo_since.is_none() {
                                 pad.combo_since = Some(now);
