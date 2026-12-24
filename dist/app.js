@@ -153,14 +153,24 @@ function focusPrimaryForTab() {
   focusEl(primaryForTab());
 }
 
-function setOverlay(open) {
-  state.overlayOpen = open;
-  if (open) hideLaunchScreen();
-  $("overlay").classList.toggle("hidden", !open);
+function syncOverlaySessionUi() {
   const resumeBtn = document.querySelector('[data-ov="resume"]');
   if (resumeBtn) {
     resumeBtn.textContent = state.session ? `Volver a ${state.session.title}` : "Volver a consola";
   }
+  const badge = $("ov-game-badge");
+  const titleEl = $("ov-game-title");
+  const inGame = Boolean(state.overlayOpen && state.session);
+  document.body.classList.toggle("in-game-overlay", inGame);
+  if (badge) badge.classList.toggle("hidden", !inGame);
+  if (titleEl && state.session) titleEl.textContent = state.session.title;
+}
+
+function setOverlay(open) {
+  state.overlayOpen = open;
+  if (open) hideLaunchScreen();
+  $("overlay").classList.toggle("hidden", !open);
+  syncOverlaySessionUi();
   if (isTauri) invoke("set_overlay_open", { open }).catch(() => {});
   if (open) focusEl($("overlay").querySelector(".ov-item"));
   else focusPrimaryForTab();
@@ -833,6 +843,7 @@ function bindTauriEvents() {
     state.session = payload || null;
     if (!state.session) hideLaunchScreen();
     renderSession();
+    syncOverlaySessionUi();
   });
   listen("launch-status", ({ payload }) => {
     const phase = payload?.phase;

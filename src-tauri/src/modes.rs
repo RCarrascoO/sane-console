@@ -542,6 +542,33 @@ pub async fn fullscreen_new_window<F>(
     }
 }
 
+/// Detecta una ventana de juego/app viva en niri (útil tras reiniciar sane-console
+/// o si el juego se lanzó desde Steam directamente).
+pub async fn detect_live_game_session() -> Option<crate::types::ActiveSession> {
+    let raw = run("niri", &["msg", "-j", "windows"]).await.ok()?;
+    let windows: Vec<Value> = serde_json::from_str(&raw).ok()?;
+    let w = windows.iter().find(|w| {
+        let aid = w.get("app_id").and_then(Value::as_str).unwrap_or("");
+        is_target_game_app_id(aid)
+    })?;
+    let aid = w.get("app_id").and_then(Value::as_str).unwrap_or("game");
+    let raw_title = w.get("title").and_then(Value::as_str).unwrap_or(aid);
+    let short_title = raw_title
+        .split(" (")
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(raw_title)
+        .to_string();
+    Some(crate::types::ActiveSession {
+        id: aid.to_string(),
+        title: short_title,
+        kind: "game".to_string(),
+        pid: None,
+        cursor_active: false,
+    })
+}
+
 /// Cierra la ventana del juego/app activa en niri sin matar el cliente de Steam.
 pub async fn close_game_window() -> Result<(), String> {
     let raw = run("niri", &["msg", "-j", "windows"]).await?;

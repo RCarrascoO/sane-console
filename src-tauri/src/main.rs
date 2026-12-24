@@ -77,7 +77,10 @@ impl AppState {
             .lock()
             .map(|c| c.clone())
             .unwrap_or_default();
-        let active_session = self.sessions.current().await;
+        let active_session = match self.sessions.current().await {
+            Some(s) => Some(s),
+            None => modes::detect_live_game_session().await,
+        };
         let outputs = modes::get_niri_outputs().await;
 
         ConsoleState {
@@ -319,11 +322,20 @@ async fn close_active_session(app: AppHandle, state: State<'_, AppState>) -> Res
 }
 
 #[tauri::command]
-async fn set_overlay_open(state: State<'_, AppState>, open: bool) -> Result<(), String> {
+async fn set_overlay_open(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    open: bool,
+) -> Result<(), String> {
     state.overlay_active.store(open, Ordering::SeqCst);
+    let active = match state.sessions.current().await {
+        Some(s) => Some(s),
+        None => modes::detect_live_game_session().await,
+    };
     if open {
         state.gamepad_muted.store(false, Ordering::SeqCst);
-    } else if state.sessions.current().await.is_some() {
+        let _ = app.emit("session-changed", &active);
+    } else if active.is_some() {
         state.gamepad_muted.store(true, Ordering::SeqCst);
     }
     Ok(())
@@ -440,7 +452,11 @@ fn main() {
                     if action == "overlay" {
                         overlay_cb.store(true, Ordering::SeqCst);
                         muted_cb.store(false, Ordering::SeqCst);
-                        tauri::async_runtime::spawn(async {
+                        let ah = action_handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Some(live) = modes::detect_live_game_session().await {
+                                let _ = ah.emit("session-changed", Some(live));
+                            }
                             let _ = modes::focus_console().await;
                         });
                     } else if muted_cb.load(Ordering::SeqCst) {
