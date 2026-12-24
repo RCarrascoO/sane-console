@@ -307,20 +307,36 @@ pub async fn get_status_mpris_only() -> NowPlaying {
     mpris_status().await.unwrap_or_default()
 }
 
-/// Estado actual: MPRIS primero; solo usa CLI `now-playing` si spotifast ya corre.
-pub async fn get_status(bin: &str) -> NowPlaying {
-    if let Ok(status) = mpris_status().await {
-        return status;
-    }
-    let running = Command::new("pgrep")
+async fn is_running() -> bool {
+    Command::new("pgrep")
         .args(["-x", "spotifast"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .await
         .map(|s| s.success())
-        .unwrap_or(false);
-    if !running {
+        .unwrap_or(false)
+}
+
+fn spawn_spotifast(bin: &str, hidden: bool) -> Result<(), String> {
+    let mut cmd = std::process::Command::new(bin);
+    if hidden {
+        cmd.arg("--start-hidden");
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("no se pudo iniciar spotifast: {e}"))
+}
+
+/// Estado actual: MPRIS primero; solo usa CLI `now-playing` si spotifast ya corre.
+pub async fn get_status(bin: &str) -> NowPlaying {
+    if let Ok(status) = mpris_status().await {
+        return status;
+    }
+    if !is_running().await {
         return NowPlaying::default();
     }
     cli_status(bin).await
@@ -336,12 +352,25 @@ pub async fn run_command(
         return Err(format!("acción no permitida: {}", action));
     }
 
+    if action == "show" && !is_running().await {
+        spawn_spotifast(bin, false)?;
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        return Ok(get_status_mpris_only().await);
+    }
+
     let mut args: Vec<String> = vec![action.to_string()];
     if let Some(value) = value {
         args.push(value.to_string());
     }
-    run_cli(bin, &args).await?;
-    Ok(get_status(bin).await)
+    match run_cli(bin, &args).await {
+        Ok(_) => Ok(get_status(bin).await),
+        Err(err) if action == "show" && err.contains("Connection refused") => {
+            spawn_spotifast(bin, false)?;
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            Ok(get_status_mpris_only().await)
+        }
+        Err(err) => Err(err),
+    }
 }
 
 /// Busca en Spotify y reproduce el mejor resultado.

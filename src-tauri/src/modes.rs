@@ -124,6 +124,8 @@ pub fn render_active_mode_kdl(mode: Mode, profile: GamingProfile, cfg: &AppConfi
         Mode::Gaming => {
             writeln!(out, "// sane-console mode: gaming").unwrap();
             writeln!(out, "// Perfil visual: {}\n", profile_label(profile)).unwrap();
+            // Evita el deslizamiento de carrusel de niri al abrir juegos/apps en consola.
+            out.push_str("animations {\n    off\n}\n\n");
 
             push_rule(
                 &mut out,
@@ -136,6 +138,7 @@ pub fn render_active_mode_kdl(mode: Mode, profile: GamingProfile, cfg: &AppConfi
                     primary_out.as_str(),
                     "open-fullscreen true",
                     "geometry-corner-radius 0",
+                    "opacity 1.0",
                 ],
             );
 
