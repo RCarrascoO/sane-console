@@ -744,15 +744,38 @@ fn main() {
                 qam,
             });
 
-            // Arranca Spotifast en segundo plano/tray si no corre y hace polling solo vía MPRIS.
+            // Arranca Spotifast en segundo plano/tray si no corre, hace polling solo vía MPRIS
+            // y auto-sincroniza gamepad_muted con ventanas de juego reales en niri.
             let sf_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
                 spotifast::ensure_background(&sf_bin).await;
                 let mut ticker = tokio::time::interval(Duration::from_millis(1000));
+                let mut last_live_id: Option<String> = None;
                 loop {
                     ticker.tick().await;
                     let np = spotifast::get_status_mpris_only().await;
                     let _ = sf_handle.emit("spotifast-changed", np);
+
+                    let live = modes::detect_live_game_session().await;
+                    let live_id = live.as_ref().map(|s| s.id.clone());
+                    let state = sf_handle.state::<AppState>();
+                    if live.is_some() {
+                        // Solo auto-mutear si no está usando el overlay integrado (fallback sin QAM flotante).
+                        if state.qam.is_open() || !state.overlay_active.load(Ordering::SeqCst) {
+                            state.gamepad_muted.store(true, Ordering::SeqCst);
+                        }
+                    } else if !state.overlay_active.load(Ordering::SeqCst)
+                        && !state.qam.is_open()
+                        && state.sessions.current().await.is_none()
+                    {
+                        state.gamepad_muted.store(false, Ordering::SeqCst);
+                    }
+                    if live_id != last_live_id {
+                        last_live_id = live_id;
+                        if live.is_some() || state.sessions.current().await.is_none() {
+                            let _ = sf_handle.emit("session-changed", &live);
+                        }
+                    }
                 }
             });
 
