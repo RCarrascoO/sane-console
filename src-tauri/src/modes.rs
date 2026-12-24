@@ -334,10 +334,32 @@ pub async fn focus_console() -> Result<(), String> {
         .map(|_| ())
 }
 
+fn is_window_fullscreen(w: &Value, primary_size: Option<(i64, i64)>) -> bool {
+    if let Some(fs) = w.get("is_fullscreen").and_then(Value::as_bool) {
+        return fs;
+    }
+    if let (Some((pw, ph)), Some(size)) = (
+        primary_size,
+        w.get("layout")
+            .and_then(|l| l.get("window_size"))
+            .and_then(Value::as_array),
+    ) {
+        let ww = size.first().and_then(Value::as_i64);
+        let wh = size.get(1).and_then(Value::as_i64);
+        return ww == Some(pw) && wh == Some(ph);
+    }
+    false
+}
+
 /// Devuelve el foco a la ventana del juego/app activa (prioriza fullscreen/juego).
 pub async fn focus_game_window() -> Result<(), String> {
     let raw = run("niri", &["msg", "-j", "windows"]).await?;
     let windows: Vec<Value> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let primary_size = get_niri_outputs()
+        .await
+        .into_iter()
+        .find(|o| o.enabled && o.width >= o.height)
+        .map(|o| (o.width as i64, o.height as i64));
     let candidates: Vec<(bool, u64)> = windows
         .iter()
         .filter_map(|w| {
@@ -350,7 +372,7 @@ pub async fn focus_game_window() -> Result<(), String> {
                 || app_id == "gamescope"
                 || app_id.starts_with("dolphin-emu")
                 || app_id.to_lowercase().contains("vacuumtube")
-                || w.get("is_fullscreen").and_then(Value::as_bool).unwrap_or(false);
+                || is_window_fullscreen(w, primary_size);
             Some((is_game, id))
         })
         .collect();
@@ -385,10 +407,16 @@ pub async fn list_window_ids() -> Vec<u64> {
         .unwrap_or_default()
 }
 
-/// Espera hasta ~18s a una ventana real de juego/app (ignorando el cliente de Steam)
+/// Espera hasta ~60s a una ventana real de juego/app (ignorando el cliente de Steam)
 /// y la enfoca en fullscreen absoluto.
 pub async fn fullscreen_new_window(existing_ids: Vec<u64>) {
-    for _ in 0..72 {
+    let primary_size = get_niri_outputs()
+        .await
+        .into_iter()
+        .find(|o| o.enabled && o.width >= o.height)
+        .map(|o| (o.width as i64, o.height as i64));
+
+    for _ in 0..240 {
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         let Ok(raw) = run("niri", &["msg", "-j", "windows"]).await else {
             continue;
@@ -396,19 +424,35 @@ pub async fn fullscreen_new_window(existing_ids: Vec<u64>) {
         let Ok(Value::Array(windows)) = serde_json::from_str::<Value>(&raw) else {
             continue;
         };
-        let found = windows.iter().find_map(|w| {
+
+        // Prefer target games over other non-ignored windows if any exists
+        let best = windows.iter().filter_map(|w| {
             let id = w.get("id").and_then(Value::as_u64)?;
             let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
-            // Nunca capturar sane-console ni la ventana principal/tienda de Steam.
             if app_id == "sane-console" || app_id == "steam" || existing_ids.contains(&id) {
                 return None;
             }
-            Some(id)
-        });
-        if let Some(id) = found {
+            let lower = app_id.to_lowercase();
+            let is_target = lower.starts_with("steam_app_")
+                || lower == "gamescope"
+                || lower.starts_with("dolphin-emu")
+                || lower.contains("vacuumtube")
+                || lower.contains("projectdream")
+                || lower.contains("project-dream")
+                || lower.contains("fortnite")
+                || lower.contains("epicgames");
+            Some((is_target, id, w.clone()))
+        }).max_by_key(|(is_target, _, _)| *is_target);
+
+        if let Some((_, id, w)) = best {
+            let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
+            let is_fullscreen = is_window_fullscreen(&w, primary_size);
             let id_str = id.to_string();
             let _ = run("niri", &["msg", "action", "focus-window", "--id", &id_str]).await;
-            let _ = run("niri", &["msg", "action", "fullscreen-window"]).await;
+            if !is_fullscreen {
+                let _ = run("niri", &["msg", "action", "fullscreen-window"]).await;
+            }
+            eprintln!("[niri] focused new window id={id} app_id={app_id} was_fullscreen={is_fullscreen}");
             return;
         }
     }
@@ -420,10 +464,15 @@ pub async fn close_game_window() -> Result<(), String> {
     let windows: Vec<Value> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let target = windows.iter().find_map(|w| {
         let aid = w.get("app_id").and_then(Value::as_str).unwrap_or("");
-        if aid.starts_with("steam_app_")
-            || aid == "gamescope"
-            || aid.starts_with("dolphin-emu")
-            || aid.to_lowercase().contains("vacuumtube")
+        let lower = aid.to_lowercase();
+        if lower.starts_with("steam_app_")
+            || lower == "gamescope"
+            || lower.starts_with("dolphin-emu")
+            || lower.contains("vacuumtube")
+            || lower.contains("projectdream")
+            || lower.contains("project-dream")
+            || lower.contains("fortnite")
+            || lower.contains("epicgames")
         {
             w.get("id").and_then(Value::as_u64)
         } else {
@@ -445,8 +494,8 @@ pub async fn wait_steam_game_exit(app_id: String) {
     let target_prefix = format!("steam_app_{app_id}");
     let mut seen_id: Option<u64> = None;
 
-    // Esperar hasta ~30s a que arranque el juego.
-    for _ in 0..60 {
+    // Esperar hasta ~60s a que arranque el juego.
+    for _ in 0..120 {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         let Ok(raw) = run("niri", &["msg", "-j", "windows"]).await else {
             continue;
@@ -454,13 +503,24 @@ pub async fn wait_steam_game_exit(app_id: String) {
         let Ok(Value::Array(windows)) = serde_json::from_str::<Value>(&raw) else {
             continue;
         };
+        
+        // Priorizar coincidencia exacta `aid == target_prefix` antes de aceptar cualquier `steam_app_` / `gamescope`
         if let Some(id) = windows.iter().find_map(|w| {
             let aid = w.get("app_id").and_then(Value::as_str).unwrap_or("");
-            if aid == target_prefix || aid.starts_with("steam_app_") || aid == "gamescope" {
+            if aid == target_prefix {
                 w.get("id").and_then(Value::as_u64)
             } else {
                 None
             }
+        }).or_else(|| {
+            windows.iter().find_map(|w| {
+                let aid = w.get("app_id").and_then(Value::as_str).unwrap_or("");
+                if aid.starts_with("steam_app_") || aid == "gamescope" {
+                    w.get("id").and_then(Value::as_u64)
+                } else {
+                    None
+                }
+            })
         }) {
             seen_id = Some(id);
             break;

@@ -12,7 +12,7 @@ pub const STICK_DEADZONE: f32 = 0.35;
 
 const REPEAT_DELAY: Duration = Duration::from_millis(400);
 const REPEAT_INTERVAL: Duration = Duration::from_millis(120);
-const OVERLAY_HOLD: Duration = Duration::from_millis(900);
+const OVERLAY_HOLD: Duration = Duration::from_millis(280);
 const POLL_INTERVAL: Duration = Duration::from_millis(8);
 
 /// Detecta el layout del mando por su nombre.
@@ -68,6 +68,7 @@ fn button_action(button: Button, cursor_active: bool) -> Option<&'static str> {
     match (cursor_active, button) {
         // En modo cursor solo se conservan Y (abrir OSK) y el combo overlay.
         (true, Button::North) => Some("y"),
+        (_, Button::Mode) => Some("overlay"),
         (false, Button::South) => Some("confirm"),
         (false, Button::East) => Some("back"),
         (false, Button::West) => Some("x"),
@@ -319,6 +320,9 @@ where
 
                 (self.on_input)(input_mode(cursor_active), layout);
                 if let Some(action) = button_action(button, cursor_active) {
+                    if action == "overlay" {
+                        eprintln!("[gamepad] overlay triggered (mode)");
+                    }
                     (self.on_action)(player, action, layout);
                 }
                 self.sync_direction(ev.id, now);
@@ -441,6 +445,7 @@ where
             if overlay || direction.is_some() {
                 let (player, layout) = player_layout(&self.gilrs, id);
                 if overlay {
+                    eprintln!("[gamepad] overlay triggered (select+start)");
                     (self.on_action)(player, "overlay", layout);
                 }
                 if let Some(action) = direction {
@@ -612,10 +617,12 @@ mod tests {
         assert_eq!(button_action(Button::RightTrigger, false), Some("rb"));
         assert_eq!(button_action(Button::Start, false), Some("start"));
         assert_eq!(button_action(Button::Select, false), Some("select"));
+        assert_eq!(button_action(Button::Mode, false), Some("overlay"));
         assert_eq!(button_action(Button::DPadUp, false), None);
 
         // Modo cursor: solo Y y overlay (gestionado aparte) siguen emitiendo acción.
         assert_eq!(button_action(Button::North, true), Some("y"));
+        assert_eq!(button_action(Button::Mode, true), Some("overlay"));
         assert_eq!(button_action(Button::South, true), None);
         assert_eq!(button_action(Button::East, true), None);
         assert_eq!(button_action(Button::West, true), None);

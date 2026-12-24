@@ -177,21 +177,39 @@
             </button>
           </div>
 
-          <div class="modes-sub">
-            <div>
+          <div class="modes-subs">
+            <div class="modes-group">
               <h3>Perfil Gaming</h3>
-              <div class="chip-group">
-                <button class="chip active" data-profile="pc">PC (2 monitores)</button>
-                <button class="chip" data-profile="tv">TV (HDMI OFF · 10-foot)</button>
-                <button class="chip" data-profile="mobile">Móvil (HDMI OFF · Touch)</button>
+              <div class="sub-grid">
+                <button class="sub-tile active" data-profile="pc">
+                  <strong>PC</strong>
+                  <span>2 monitores</span>
+                </button>
+                <button class="sub-tile" data-profile="tv">
+                  <strong>TV</strong>
+                  <span>HDMI OFF · 10-foot</span>
+                </button>
+                <button class="sub-tile" data-profile="mobile">
+                  <strong>Móvil</strong>
+                  <span>HDMI OFF · Touch</span>
+                </button>
               </div>
             </div>
-            <div>
+            <div class="modes-group">
               <h3>Energía</h3>
-              <div class="chip-group">
-                <button class="chip" data-power="reboot">Reiniciar</button>
-                <button class="chip" data-power="poweroff">Apagar</button>
-                <button class="chip danger" data-power="quit">Salir de consola</button>
+              <div class="sub-grid">
+                <button class="sub-tile" data-power="reboot">
+                  <strong>Reiniciar</strong>
+                  <span>Reinicio del equipo</span>
+                </button>
+                <button class="sub-tile" data-power="poweroff">
+                  <strong>Apagar</strong>
+                  <span>Apagado completo</span>
+                </button>
+                <button class="sub-tile danger" data-power="quit">
+                  <strong>Salir de consola</strong>
+                  <span>Cerrar sane-console</span>
+                </button>
               </div>
             </div>
           </div>

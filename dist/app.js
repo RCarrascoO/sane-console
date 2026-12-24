@@ -35,6 +35,8 @@ const state = {
   inputLayout: "pc",
 };
 
+let lastInputAt = 0;
+let launching = false;
 let toastTimer = null;
 function toast(msg, ms = 2600) {
   const el = $("toast");
@@ -74,6 +76,33 @@ function setTab(tab) {
   document.querySelectorAll(".view").forEach((v) => {
     v.classList.toggle("active", v.dataset.view === tab);
   });
+  requestAnimationFrame(() => focusPrimaryForTab());
+}
+
+function primaryForTab(tab = state.tab) {
+  if (tab === "games") {
+    return (
+      document.querySelector(`.game-tile[data-id="${state.selectedId}"]`) ||
+      document.querySelector("#view-games .game-tile") ||
+      $("btn-play")
+    );
+  }
+  if (tab === "media") {
+    return document.querySelector("#view-media .media-tile") || document.querySelector("#media-grid button");
+  }
+  if (tab === "music") return $("sf-play-btn");
+  if (tab === "modes") {
+    return (
+      document.querySelector("#view-modes .mode-tile.active") ||
+      document.querySelector("#view-modes .mode-tile")
+    );
+  }
+  return null;
+}
+
+function focusPrimaryForTab() {
+  if (state.overlayOpen) return;
+  focusEl(primaryForTab());
 }
 
 function setOverlay(open) {
@@ -84,7 +113,8 @@ function setOverlay(open) {
     resumeBtn.textContent = state.session ? `Volver a ${state.session.title}` : "Volver a consola";
   }
   if (isTauri) invoke("set_overlay_open", { open }).catch(() => {});
-  if (open) $("overlay").querySelector(".ov-item")?.focus();
+  if (open) focusEl($("overlay").querySelector(".ov-item"));
+  else focusPrimaryForTab();
 }
 
 function resumeFromOverlay() {
@@ -96,9 +126,9 @@ function updateGlyphs(layout) {
   state.inputLayout = layout || "pc";
   const map =
     layout === "ps"
-      ? { ok: "✕", back: "○", tab: "L1 / R1", gs: "□", menu: "Share + Options" }
+      ? { ok: "✕", back: "○", tab: "L1 / R1", gs: "□", menu: "PS / Share+Options" }
       : layout === "xbox"
-        ? { ok: "A", back: "B", tab: "LB / RB", gs: "X", menu: "View + Menu" }
+        ? { ok: "A", back: "B", tab: "LB / RB", gs: "X", menu: "Guide / View+Menu" }
         : { ok: "Enter", back: "Esc", tab: "Tab", gs: "X", menu: "F10" };
   document.querySelectorAll("[data-g]").forEach((el) => {
     el.textContent = map[el.dataset.g] || el.textContent;
@@ -222,7 +252,10 @@ function renderShelf() {
     cap.querySelector("div").textContent = g.title;
     btn.appendChild(cap);
 
-    btn.addEventListener("mouseenter", () => selectGame(g.id, false));
+    btn.addEventListener("mouseenter", () => {
+      if (Date.now() - lastInputAt < 1500) return;
+      if (state.selectedId !== g.id) selectGame(g.id, false);
+    });
     btn.addEventListener("focus", () => selectGame(g.id, false));
     btn.addEventListener("click", () => {
       if (state.selectedId === g.id) launchSelected();
@@ -310,12 +343,17 @@ function renderSpotifast() {
 // Actions
 async function launchSelected() {
   const g = selectedGame();
-  if (!g || !g.installed) return;
+  if (!g || !g.installed || launching) return;
+  launching = true;
   toast(`Lanzando ${g.title}...`);
-  const session = await call("launch_game", { id: g.id, gamescope: state.gamescope });
-  if (session) {
-    state.session = session;
-    renderSession();
+  try {
+    const session = await call("launch_game", { id: g.id, gamescope: state.gamescope });
+    if (session) {
+      state.session = session;
+      renderSession();
+    }
+  } finally {
+    setTimeout(() => { launching = false; }, 800);
   }
 }
 
@@ -386,30 +424,109 @@ async function toggleCursor() {
   toast(`Cursor mando: ${state.cursor ? "ON" : "OFF"}`);
 }
 
-function moveGameSelection(delta) {
-  const visible = state.games.filter((g) => state.filter === "all" || g.source === state.filter);
-  if (visible.length === 0) return;
-  const i = Math.max(0, visible.findIndex((g) => g.id === state.selectedId));
-  const next = visible[(i + delta + visible.length) % visible.length];
-  selectGame(next.id, true);
-}
-
 function cycleTab(delta) {
   const tabs = ["games", "media", "music", "modes"];
   const i = tabs.indexOf(state.tab);
   setTab(tabs[(i + delta + tabs.length) % tabs.length]);
 }
 
-function moveFocus(delta) {
-  const root = state.overlayOpen ? $("overlay") : document.querySelector(`.view.active`);
-  if (!root) return;
-  const items = Array.from(root.querySelectorAll("button:not(:disabled):not(.hidden), input")).filter(
-    (el) => el.offsetParent !== null
+function focusEl(el) {
+  if (!el) return;
+  document.querySelectorAll(".is-focused").forEach((x) => x.classList.remove("is-focused"));
+  el.classList.add("is-focused");
+  try {
+    el.focus({ preventScroll: true });
+  } catch {
+    el.focus();
+  }
+  el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (el.classList.contains("game-tile") && el.dataset.id) {
+    selectGame(el.dataset.id, false);
+  }
+}
+
+function spatialCandidates(root) {
+  return Array.from(root.querySelectorAll("button, input, [tabindex]")).filter(
+    (el) =>
+      !el.disabled &&
+      !el.classList.contains("hidden") &&
+      !el.closest(".hidden") &&
+      el.offsetParent !== null &&
+      el.tabIndex >= 0
   );
+}
+
+function moveSpatial(dir) {
+  const root = state.overlayOpen ? $("overlay") : document.querySelector(".view.active");
+  if (!root) return;
+  const items = spatialCandidates(root);
   if (items.length === 0) return;
-  const cur = items.indexOf(document.activeElement);
-  const next = items[(cur + delta + items.length) % items.length];
-  next.focus();
+
+  const cur = document.activeElement;
+  if (!cur || !items.includes(cur)) {
+    const primary = state.overlayOpen ? root.querySelector(".ov-item") : primaryForTab();
+    focusEl(items.includes(primary) ? primary : items[0]);
+    return;
+  }
+
+  const cr = cur.getBoundingClientRect();
+  const cx = cr.left + cr.width / 2;
+  const cy = cr.top + cr.height / 2;
+  let best = null;
+  let bestScore = Infinity;
+
+  for (const el of items) {
+    if (el === cur) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) continue;
+    const dx = r.left + r.width / 2 - cx;
+    const dy = r.top + r.height / 2 - cy;
+    let primaryDist;
+    let secondaryDist;
+    if (dir === "up") {
+      if (dy > -6) continue;
+      primaryDist = -dy;
+      secondaryDist = Math.abs(dx);
+    } else if (dir === "down") {
+      if (dy < 6) continue;
+      primaryDist = dy;
+      secondaryDist = Math.abs(dx);
+    } else if (dir === "left") {
+      if (dx > -6) continue;
+      primaryDist = -dx;
+      secondaryDist = Math.abs(dy);
+    } else if (dir === "right") {
+      if (dx < 6) continue;
+      primaryDist = dx;
+      secondaryDist = Math.abs(dy);
+    } else continue;
+
+    const score = primaryDist + 2.8 * secondaryDist;
+    if (score < bestScore) {
+      bestScore = score;
+      best = el;
+    }
+  }
+
+  if (best) focusEl(best);
+}
+
+function resetFilter() {
+  state.filter = "all";
+  document.querySelectorAll(".filter-row .chip").forEach((x) => {
+    x.classList.toggle("active", x.dataset.filter === "all");
+  });
+  renderShelf();
+  const first = state.games.find((g) => state.filter === "all" || g.source === state.filter);
+  if (first) selectGame(first.id, false);
+  requestAnimationFrame(() => focusPrimaryForTab());
+}
+
+function goBack() {
+  if (state.overlayOpen) { resumeFromOverlay(); return; }
+  if (state.tab !== "games") { setTab("games"); return; }
+  if (state.filter !== "all") { resetFilter(); return; }
+  setOverlay(true);
 }
 
 function bindEvents() {
@@ -471,53 +588,38 @@ function bindEvents() {
     });
   });
 
+  window.addEventListener("focusin", (e) => {
+    const t = e.target;
+    if (t && (t.tagName === "BUTTON" || t.tagName === "INPUT")) {
+      document.querySelectorAll(".is-focused").forEach((x) => {
+        if (x !== t) x.classList.remove("is-focused");
+      });
+      t.classList.add("is-focused");
+    }
+  });
+
   window.addEventListener("keydown", (e) => {
     if (osk.isOpen) return;
-    if (e.target.tagName === "INPUT" && e.key !== "Escape") return;
+    const inInput = e.target.tagName === "INPUT";
+    if (inInput && e.key !== "Escape" && e.key !== "Tab" && e.key !== "F10" && e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
 
     updateGlyphs("pc");
-    if (e.key === "F10") { e.preventDefault(); setOverlay(!state.overlayOpen); return; }
-    if (e.key === "Escape") {
+    if (e.key === "F10") { e.preventDefault(); lastInputAt = Date.now(); setOverlay(!state.overlayOpen); return; }
+    if (e.key === "Escape") { e.preventDefault(); lastInputAt = Date.now(); goBack(); return; }
+    if (e.key === "Tab" && !state.overlayOpen) { e.preventDefault(); lastInputAt = Date.now(); cycleTab(e.shiftKey ? -1 : 1); return; }
+    if ((e.key === "x" || e.key === "X") && state.tab === "games" && !state.overlayOpen) {
+      $("btn-gamescope").click();
+      return;
+    }
+    if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault();
-      if (state.overlayOpen) resumeFromOverlay();
-      else if (state.tab !== "games") setTab("games");
+      lastInputAt = Date.now();
+      moveSpatial(e.key.slice(5).toLowerCase());
       return;
     }
-    if (state.overlayOpen) {
-      if (e.key === "ArrowDown") { e.preventDefault(); moveFocus(1); }
-      else if (e.key === "ArrowUp") { e.preventDefault(); moveFocus(-1); }
-      return;
-    }
-    if (e.key === "Tab") { e.preventDefault(); cycleTab(e.shiftKey ? -1 : 1); return; }
-    if ((e.key === "x" || e.key === "X") && state.tab === "games") { $("btn-gamescope").click(); return; }
-    if (state.tab === "games" && !state.overlayOpen) {
-      const inHero = document.activeElement === $("btn-play") || document.activeElement === $("btn-gamescope");
-      if (e.key === "ArrowUp") {
-        e.preventDefault();
-        $("btn-play").focus();
-        return;
-      }
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        document.querySelector(`.game-tile[data-id="${state.selectedId}"]`)?.focus();
-        return;
-      }
-      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-        e.preventDefault();
-        if (inHero) {
-          (document.activeElement === $("btn-play") ? $("btn-gamescope") : $("btn-play")).focus();
-        } else {
-          moveGameSelection(e.key === "ArrowRight" ? 1 : -1);
-        }
-        return;
-      }
-    }
-    if (state.tab === "games" && e.key === "Enter" && document.activeElement === document.body) {
+    if (!state.overlayOpen && state.tab === "games" && e.key === "Enter" && document.activeElement === document.body) {
       launchSelected();
-      return;
     }
-    if (e.key === "ArrowDown" || e.key === "ArrowRight") { e.preventDefault(); moveFocus(1); }
-    else if (e.key === "ArrowUp" || e.key === "ArrowLeft") { e.preventDefault(); moveFocus(-1); }
   });
 }
 
@@ -527,30 +629,39 @@ function bindTauriEvents() {
     const { action, layout } = payload || {};
     if (layout) updateGlyphs(layout);
     if (osk.isOpen) { osk.handleGamepadNav(action); return; }
-    if (action === "overlay") { setOverlay(!state.overlayOpen); return; }
-    if (state.overlayOpen) {
-      if (action === "down") moveFocus(1);
-      else if (action === "up") moveFocus(-1);
-      else if (action === "confirm") document.activeElement?.click();
-      else if (action === "back") resumeFromOverlay();
+    if (action === "overlay") { lastInputAt = Date.now(); setOverlay(!state.overlayOpen); return; }
+    if (action === "up" || action === "down" || action === "left" || action === "right") {
+      lastInputAt = Date.now();
+      moveSpatial(action);
       return;
     }
-    if (action === "lb") cycleTab(-1);
-    else if (action === "rb") cycleTab(1);
-    else if (action === "x" && state.tab === "games") $("btn-gamescope").click();
-    else if (action === "right" && state.tab === "games") moveGameSelection(1);
-    else if (action === "left" && state.tab === "games") moveGameSelection(-1);
-    else if (action === "down") moveFocus(1);
-    else if (action === "up") moveFocus(-1);
-    else if (action === "confirm") {
-      if (state.tab === "games" && (document.activeElement === document.body || document.activeElement?.classList.contains("game-tile"))) {
-        launchSelected();
-      } else {
-        document.activeElement?.click();
+    if (action === "lb") { lastInputAt = Date.now(); cycleTab(-1); return; }
+    if (action === "rb") { lastInputAt = Date.now(); cycleTab(1); return; }
+    if (action === "x" && state.tab === "games" && !state.overlayOpen) {
+      $("btn-gamescope").click();
+      return;
+    }
+    if (action === "confirm") {
+      lastInputAt = Date.now();
+      const root = state.overlayOpen ? $("overlay") : document.querySelector(".view.active");
+      const el = document.activeElement;
+      if (!root || !el || !root.contains(el)) {
+        if (!state.overlayOpen && state.tab === "games") launchSelected();
+        return;
       }
-    } else if (action === "back") {
-      if (state.tab !== "games") setTab("games");
-      else setOverlay(true);
+      if (el.classList.contains("game-tile")) {
+        if (el.dataset.id === state.selectedId) launchSelected();
+        else el.click();
+      } else if (el.id === "sf-query") {
+        osk.show(el, el.value);
+      } else if (el.tagName === "BUTTON" || el.tagName === "INPUT") {
+        el.click();
+      }
+      return;
+    }
+    if (action === "back") {
+      lastInputAt = Date.now();
+      goBack();
     }
   });
   listen("input-device", ({ payload }) => {
@@ -627,6 +738,7 @@ async function init() {
   renderShelf();
   renderMedia();
   renderSpotifast();
+  requestAnimationFrame(() => focusPrimaryForTab());
 }
 
 init();
