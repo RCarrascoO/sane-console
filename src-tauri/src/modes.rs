@@ -334,6 +334,40 @@ pub async fn focus_console() -> Result<(), String> {
         .map(|_| ())
 }
 
+/// Devuelve el foco a la ventana del juego/app activa (prioriza fullscreen/juego).
+pub async fn focus_game_window() -> Result<(), String> {
+    let raw = run("niri", &["msg", "-j", "windows"]).await?;
+    let windows: Vec<Value> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let candidates: Vec<(bool, u64)> = windows
+        .iter()
+        .filter_map(|w| {
+            let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
+            if app_id == "sane-console" {
+                return None;
+            }
+            let id = w.get("id").and_then(Value::as_u64)?;
+            let is_game = app_id.starts_with("steam_app_")
+                || app_id == "gamescope"
+                || app_id.starts_with("dolphin-emu")
+                || app_id.to_lowercase().contains("vacuumtube")
+                || w.get("is_fullscreen").and_then(Value::as_bool).unwrap_or(false);
+            Some((is_game, id))
+        })
+        .collect();
+    let id = candidates
+        .iter()
+        .find(|(is_game, _)| *is_game)
+        .or_else(|| candidates.first())
+        .map(|(_, id)| *id)
+        .ok_or_else(|| "no hay ventana de juego abierta".to_string())?;
+    run(
+        "niri",
+        &["msg", "action", "focus-window", "--id", &id.to_string()],
+    )
+    .await
+    .map(|_| ())
+}
+
 /// IDs de ventanas abiertas en niri (para detectar una ventana recién lanzada).
 pub async fn list_window_ids() -> Vec<u64> {
     let Ok(raw) = run("niri", &["msg", "-j", "windows"]).await else {

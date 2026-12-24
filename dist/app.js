@@ -79,7 +79,16 @@ function setTab(tab) {
 function setOverlay(open) {
   state.overlayOpen = open;
   $("overlay").classList.toggle("hidden", !open);
+  const resumeBtn = document.querySelector('[data-ov="resume"]');
+  if (resumeBtn) {
+    resumeBtn.textContent = state.session ? `Volver a ${state.session.title}` : "Volver a consola";
+  }
   if (open) $("overlay").querySelector(".ov-item")?.focus();
+}
+
+function resumeFromOverlay() {
+  setOverlay(false);
+  if (state.session) call("focus_game");
 }
 
 function updateGlyphs(layout) {
@@ -447,6 +456,7 @@ function bindEvents() {
   document.querySelectorAll("[data-ov]").forEach((b) => {
     b.addEventListener("click", () => {
       const a = b.dataset.ov;
+      if (a === "resume") { resumeFromOverlay(); return; }
       setOverlay(false);
       if (a === "sf-toggle") sfCmd("play-pause");
       else if (a === "sf-next") sfCmd("next");
@@ -468,7 +478,7 @@ function bindEvents() {
     if (e.key === "F10") { e.preventDefault(); setOverlay(!state.overlayOpen); return; }
     if (e.key === "Escape") {
       e.preventDefault();
-      if (state.overlayOpen) setOverlay(false);
+      if (state.overlayOpen) resumeFromOverlay();
       else if (state.tab !== "games") setTab("games");
       return;
     }
@@ -504,7 +514,7 @@ function bindTauriEvents() {
       if (action === "down") moveFocus(1);
       else if (action === "up") moveFocus(-1);
       else if (action === "confirm") document.activeElement?.click();
-      else if (action === "back") setOverlay(false);
+      else if (action === "back") resumeFromOverlay();
       return;
     }
     if (action === "lb") cycleTab(-1);

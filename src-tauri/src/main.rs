@@ -125,7 +125,18 @@ async fn switch_mode(
         },
     );
 
-    Ok(state.snapshot().await)
+    let snapshot = state.snapshot().await;
+
+    // En Trabajo y ALL, sane-console se cierra limpio hasta su próxima activación.
+    if mode != Mode::Gaming {
+        let app_exit = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(180)).await;
+            app_exit.exit(0);
+        });
+    }
+
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -239,6 +250,11 @@ async fn focus_console() -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn focus_game() -> Result<(), String> {
+    modes::focus_game_window().await
+}
+
+#[tauri::command]
 async fn spotifast_status(state: State<'_, AppState>) -> Result<NowPlaying, String> {
     Ok(spotifast::get_status(&state.cfg.paths.spotifast_bin).await)
 }
@@ -311,6 +327,12 @@ fn main() {
             let controllers = GamepadService::start(
                 Arc::clone(&cursor),
                 move |player, action, layout| {
+                    // Select+Start trae sane-console al frente sobre el juego activo.
+                    if action == "overlay" {
+                        tauri::async_runtime::spawn(async {
+                            let _ = modes::focus_console().await;
+                        });
+                    }
                     let _ = action_handle.emit(
                         "gamepad-action",
                         GamepadActionPayload {
@@ -370,6 +392,7 @@ fn main() {
             launch_pepomote,
             close_active_session,
             focus_console,
+            focus_game,
             spotifast_status,
             spotifast_cmd,
             spotifast_play_search,
