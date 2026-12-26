@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "name": "Sane Material Console",
+  "source": "sane-rec v0.9.5",
+  "tokens": {
+    "surface": "#151419",
+    "surfaceLow": "#191720",
+    "surfaceCard": "#1E1C24",
+    "surfaceHigh": "#272430",
+    "surfaceHighest": "#312D3C",
+    "border": "#2E2A38",
+    "text": "#F2EDE4",
+    "textMuted": "#B3ACBE",
+    "textDim": "#7D7689",
+    "primary": "#F2EDE4",
+    "onPrimary": "#221730",
+    "grape": "#6E3EA1",
+    "grapeContainer": "#362250",
+    "onGrapeContainer": "#EFE4FA",
+    "lavender": "#C9A9F0",
+    "mint": "#84D9A6",
+    "mintContainer": "#1B3025",
+    "onMintContainer": "#D5F3E0",
+    "coral": "#E56B73",
+    "coralContainer": "#3C1E24",
+    "onCoralContainer": "#FDE0E3",
+    "warning": "#E9C46A"
+  },
+  "typography": {
+    "display": "Fraunces",
+    "ui": "system-ui",
+    "mono": "tabular-nums"
+  },
+  "radii": {
+    "card": "18px",
+    "tile": "16px",
+    "control": "11px",
+    "pill": "999px"
+  }
+}

@@ -1,7 +1,32 @@
 /**
  * sane-console - osk.js
- * On-Screen Keyboard (OSK) QWERTY en español, gamepad/touch/keyboard navigable.
+ * On-Screen Keyboard (OSK) QWERTY en español, con soporte de mayúsculas, símbolos y modo contraseña.
+ * Navegable con gamepad, teclado físico y touch/ratón.
  */
+
+const LAYOUT_LOWER = [
+  ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+  ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
+  ["a", "s", "d", "f", "g", "h", "j", "k", "l", "ñ"],
+  ["z", "x", "c", "v", "b", "n", "m", "á", "é", "í"],
+  ["ó", "ú", ".", ",", "-", "_", "@", "/", "⌫", "ABC"],
+];
+
+const LAYOUT_UPPER = [
+  ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+  ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
+  ["A", "S", "D", "F", "G", "H", "J", "K", "L", "Ñ"],
+  ["Z", "X", "C", "V", "B", "N", "M", "Á", "É", "Í"],
+  ["Ó", "Ú", ".", ",", "-", "_", "@", "/", "⌫", "abc"],
+];
+
+const LAYOUT_SYMBOLS = [
+  ["!", "@", "#", "$", "%", "^", "&", "*", "(", ")"],
+  ["-", "_", "=", "+", "[", "]", "{", "}", ";", ":"],
+  ["'", "\"", ",", ".", "/", "?", "\\", "|", "~", "`"],
+  ["<", ">", "€", "¿", "¡", "°", "·", "§", "¬", ""],
+  ["1", "2", "3", "4", "5", "6", "7", "8", "⌫", "abc"],
+];
 
 export class OnScreenKeyboard {
   constructor(options = {}) {
@@ -16,17 +41,18 @@ export class OnScreenKeyboard {
     this.keysElements = [];
     this.actionElements = [];
     this.focusArea = "keys"; // "keys" | "actions"
-    this.actionIndex = 2; // "Buscar" por defecto al bajar
-
-    this.layout = [
-      ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
-      ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
-      ["a", "s", "d", "f", "g", "h", "j", "k", "l", "ñ"],
-      ["z", "x", "c", "v", "b", "n", "m", "á", "é", "í"],
-      ["ó", "ú", ".", ",", "-", "_", "@", "/", "⌫", "ABC"]
-    ];
+    this.actionIndex = 2;
+    this.mode = "lower"; // "lower" | "upper" | "symbols"
+    this.mask = false;
+    this.submitLabel = "Buscar";
 
     this.initDOM();
+  }
+
+  get layout() {
+    if (this.mode === "upper") return LAYOUT_UPPER;
+    if (this.mode === "symbols") return LAYOUT_SYMBOLS;
+    return LAYOUT_LOWER;
   }
 
   initDOM() {
@@ -34,46 +60,65 @@ export class OnScreenKeyboard {
     this.gridEl = document.getElementById("osk-grid");
     this.previewEl = document.getElementById("osk-preview");
     this.closeBtn = document.getElementById("osk-btn-close");
+    this.actionsRow = this.rootEl?.querySelector(".osk-actions-row") || null;
 
     if (!this.rootEl || !this.gridEl) return;
 
+    // Asegurar botón de símbolos "!#?" en la fila de acciones si no existe.
+    if (this.actionsRow && !this.actionsRow.querySelector('[data-osk-action="symbols"]')) {
+      const symBtn = document.createElement("button");
+      symBtn.type = "button";
+      symBtn.className = "osk-action-btn";
+      symBtn.setAttribute("data-osk-action", "symbols");
+      symBtn.textContent = "!#?";
+      const clearBtn = this.actionsRow.querySelector('[data-osk-action="clear"]');
+      if (clearBtn && clearBtn.nextSibling) {
+        this.actionsRow.insertBefore(symBtn, clearBtn.nextSibling);
+      } else {
+        this.actionsRow.prepend(symBtn);
+      }
+    }
+
+    this.submitBtn = this.rootEl.querySelector('[data-osk-action="submit"]');
+    this.symBtn = this.rootEl.querySelector('[data-osk-action="symbols"]');
+
     this.renderKeys();
 
-    // Close button
     if (this.closeBtn) {
       this.closeBtn.addEventListener("click", () => this.hide());
     }
 
-    // Action buttons
     this.actionElements = Array.from(this.rootEl.querySelectorAll("[data-osk-action]"));
-    this.actionElements.forEach(btn => {
-      btn.addEventListener("click", (e) => {
+    this.actionElements.forEach((btn) => {
+      btn.addEventListener("click", () => {
         const action = btn.getAttribute("data-osk-action");
         if (action === "clear") {
           this.currentText = "";
-          this.updatePreview();
+          this.syncTarget();
+        } else if (action === "symbols") {
+          this.mode = this.mode === "symbols" ? "lower" : "symbols";
+          if (this.symBtn) this.symBtn.textContent = this.mode === "symbols" ? "abc" : "!#?";
+          this.renderKeys();
+          this.focusCurrentKey();
         } else if (action === "space") {
           this.currentText += " ";
-          this.updatePreview();
+          this.syncTarget();
         } else if (action === "submit") {
           this.submit();
         }
       });
     });
 
-    // Backdrop click
     const backdrop = this.rootEl.querySelector(".osk-backdrop");
     if (backdrop) {
       backdrop.addEventListener("click", () => this.hide());
     }
 
-    // Physical keyboard auto-hide listener
     window.addEventListener("keydown", (e) => {
-      if (this.isOpen && e.key && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        // If user types on physical keyboard, optionally sync or hide OSK
-        if (e.key === "Escape") {
-          this.hide();
-        }
+      if (this.isOpen && e.key === "Escape" && !e.repeat) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.hide();
       }
     });
   }
@@ -83,46 +128,74 @@ export class OnScreenKeyboard {
     this.gridEl.innerHTML = "";
     this.keysElements = [];
 
-    this.layout.forEach((row, rIdx) => {
-      row.forEach((char, cIdx) => {
+    this.layout.forEach((row) => {
+      const rowEl = document.createElement("div");
+      rowEl.className = "osk-row";
+      row.forEach((char) => {
         const btn = document.createElement("button");
+        btn.type = "button";
         btn.className = "osk-key";
-        btn.textContent = char;
-        btn.setAttribute("tabindex", "0");
-        btn.setAttribute("data-nav", "osk");
-
-        btn.addEventListener("click", () => {
-          if (char === "⌫") {
-            this.currentText = this.currentText.slice(0, -1);
-          } else if (char === "ABC") {
-            // Toggle case or shift (optional placeholder)
-          } else {
-            this.currentText += char;
-          }
-          this.updatePreview();
-          if (this.targetInput) {
-            this.targetInput.value = this.currentText;
-            this.targetInput.dispatchEvent(new Event("input", { bubbles: true }));
-          }
-          this.onChange(this.currentText);
-        });
-
-        this.gridEl.appendChild(btn);
+        if (!char) {
+          btn.disabled = true;
+          btn.style.visibility = "hidden";
+          btn.setAttribute("tabindex", "-1");
+        } else {
+          btn.textContent = char;
+          btn.setAttribute("tabindex", "0");
+          btn.setAttribute("data-nav", "osk");
+          btn.addEventListener("click", () => {
+            if (char === "⌫") {
+              this.currentText = this.currentText.slice(0, -1);
+              this.syncTarget();
+            } else if (char === "ABC" || char === "abc") {
+              this.mode = this.mode === "upper" ? "lower" : this.mode === "symbols" ? "lower" : "upper";
+              if (this.symBtn) this.symBtn.textContent = this.mode === "symbols" ? "abc" : "!#?";
+              this.renderKeys();
+              this.focusCurrentKey();
+              return;
+            } else {
+              this.currentText += char;
+              this.syncTarget();
+            }
+          });
+        }
+        rowEl.appendChild(btn);
         this.keysElements.push(btn);
       });
+      this.gridEl.appendChild(rowEl);
     });
   }
 
-  show(targetInput = null, initialText = "") {
+  syncTarget() {
+    this.updatePreview();
+    if (this.targetInput) {
+      this.targetInput.value = this.currentText;
+      this.targetInput.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    this.onChange(this.currentText);
+  }
+
+  show(targetInput = null, initialText = "", opts = {}) {
     this.isOpen = true;
     this.targetInput = targetInput;
-    this.currentText = initialText || (targetInput ? targetInput.value : "");
+    this.currentText = initialText ?? (targetInput ? targetInput.value : "");
+    this.mask =
+      typeof opts.mask === "boolean"
+        ? opts.mask
+        : Boolean(targetInput && targetInput.type === "password");
+    this.submitLabel = opts.submitLabel || (this.mask ? "Confirmar" : "Buscar");
+    this.mode = "lower";
+    if (this.symBtn) this.symBtn.textContent = "!#?";
+    if (this.submitBtn) this.submitBtn.textContent = this.submitLabel;
+    this.renderKeys();
+
     if (this.rootEl) {
       this.rootEl.style.display = "flex";
     }
     this.updatePreview();
     this.focusArea = "keys";
     this.selectedIndex = 0;
+    this.actionIndex = Math.max(0, this.actionElements.length - 1);
     this.focusCurrentKey();
   }
 
@@ -139,7 +212,9 @@ export class OnScreenKeyboard {
 
   updatePreview() {
     if (this.previewEl) {
-      this.previewEl.textContent = this.currentText;
+      this.previewEl.textContent = this.mask
+        ? "•".repeat(this.currentText.length)
+        : this.currentText;
     }
     if (this.targetInput) {
       this.targetInput.value = this.currentText;
@@ -147,20 +222,25 @@ export class OnScreenKeyboard {
   }
 
   submit() {
-    this.onEnter(this.currentText);
+    const val = this.currentText;
+    this.onEnter(val);
     if (this.targetInput) {
-      this.targetInput.value = this.currentText;
+      this.targetInput.value = val;
       this.targetInput.dispatchEvent(new Event("change", { bubbles: true }));
     }
     this.hide();
   }
 
   focusCurrentKey() {
+    this.rootEl?.querySelectorAll(".osk-focused").forEach((el) => el.classList.remove("osk-focused"));
     const el =
       this.focusArea === "actions"
         ? this.actionElements[this.actionIndex]
         : this.keysElements[this.selectedIndex];
-    if (el) el.focus();
+    if (el && !el.disabled) {
+      el.classList.add("osk-focused");
+      el.focus();
+    }
   }
 
   handleGamepadNav(action) {
@@ -174,7 +254,7 @@ export class OnScreenKeyboard {
         this.focusArea === "actions"
           ? this.actionElements[this.actionIndex]
           : this.keysElements[this.selectedIndex];
-      if (el) el.click();
+      if (el && !el.disabled) el.click();
       return;
     }
     if (action === "back") {
@@ -189,28 +269,48 @@ export class OnScreenKeyboard {
         this.actionIndex = (this.actionIndex - 1 + actCount) % actCount;
       } else if (action === "up") {
         this.focusArea = "keys";
-        const targetCol = this.actionIndex === 0 ? 1 : this.actionIndex === 1 ? 4 : 8;
+        const frac = actCount > 1 ? this.actionIndex / (actCount - 1) : 0.5;
+        const targetCol = Math.min(cols - 1, Math.round(frac * (cols - 1)));
         this.selectedIndex = Math.max(0, total - cols) + targetCol;
+        if (this.keysElements[this.selectedIndex]?.disabled) {
+          this.selectedIndex = Math.max(0, this.selectedIndex - 1);
+        }
       }
       this.focusCurrentKey();
       return;
     }
 
+    const stepValid = (start, delta) => {
+      let idx = (start + delta + total) % total;
+      for (let i = 0; i < total; i++) {
+        if (!this.keysElements[idx]?.disabled) return idx;
+        idx = (idx + delta + total) % total;
+      }
+      return start;
+    };
+
     if (action === "right") {
-      this.selectedIndex = (this.selectedIndex + 1) % total;
+      this.selectedIndex = stepValid(this.selectedIndex, 1);
     } else if (action === "left") {
-      this.selectedIndex = (this.selectedIndex - 1 + total) % total;
+      this.selectedIndex = stepValid(this.selectedIndex, -1);
     } else if (action === "down") {
       if (this.selectedIndex + cols < total) {
-        this.selectedIndex += cols;
+        let next = this.selectedIndex + cols;
+        if (this.keysElements[next]?.disabled) next = stepValid(next, -1);
+        this.selectedIndex = next;
       } else if (actCount > 0) {
         const col = this.selectedIndex % cols;
         this.focusArea = "actions";
-        this.actionIndex = col <= 2 ? 0 : col <= 6 ? 1 : 2;
+        this.actionIndex = Math.min(
+          actCount - 1,
+          Math.floor((col / cols) * actCount)
+        );
       }
     } else if (action === "up") {
       if (this.selectedIndex - cols >= 0) {
-        this.selectedIndex -= cols;
+        let next = this.selectedIndex - cols;
+        if (this.keysElements[next]?.disabled) next = stepValid(next, -1);
+        this.selectedIndex = next;
       }
     }
     this.focusCurrentKey();

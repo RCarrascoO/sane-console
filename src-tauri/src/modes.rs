@@ -132,6 +132,7 @@ pub fn render_active_mode_kdl_for(
     profile: GamingProfile,
     primary: &str,
     secondary: Option<&str>,
+    disable_secondary_on_tv_mobile: bool,
 ) -> String {
     let primary_out = format!("open-on-output \"{primary}\"");
     let mut out = String::new();
@@ -178,7 +179,7 @@ pub fn render_active_mode_kdl_for(
 
             push_rule(
                 &mut out,
-                "sane-console: shell fullscreen en primary, sin esquinas redondeadas",
+                "sane-console: shell fullscreen en primary, Direct Scanout limpio",
                 &[
                     ("app-id", r"(^|\.)sane[.-]?console$"),
                     ("title", r"(?i)^sane[ -]?console$"),
@@ -187,6 +188,7 @@ pub fn render_active_mode_kdl_for(
                     primary_out.as_str(),
                     "open-fullscreen true",
                     "geometry-corner-radius 0",
+                    "clip-to-geometry false",
                     "opacity 1.0",
                 ],
             );
@@ -195,6 +197,7 @@ pub fn render_active_mode_kdl_for(
                 primary_out.as_str(),
                 "open-fullscreen true",
                 "geometry-corner-radius 0",
+                "clip-to-geometry false",
                 "opacity 1.0",
             ];
             push_rule(
@@ -242,13 +245,20 @@ pub fn render_active_mode_kdl_for(
                 ],
                 &gaming_props,
             );
+            push_rule(
+                &mut out,
+                "sane-rec -> primary sin forzar fullscreen",
+                &[("app-id", r"(?i)sane-rec")],
+                &[primary_out.as_str()],
+            );
 
-            if profile == GamingProfile::Pc {
+            let keep_secondary = profile == GamingProfile::Pc || !disable_secondary_on_tv_mobile;
+            if keep_secondary {
                 if let Some(sec) = secondary {
                     let secondary_out = format!("open-on-output \"{sec}\"");
                     push_rule(
                         &mut out,
-                        "Vesktop (Discord) -> secondary en perfil PC",
+                        "Vesktop (Discord) -> secondary",
                         &[
                             ("app-id", r"^vesktop$"),
                             ("app-id", r"^discord$"),
@@ -271,12 +281,14 @@ pub fn render_active_mode_kdl_for(
     out
 }
 
+#[cfg(test)]
 pub fn render_active_mode_kdl(mode: Mode, profile: GamingProfile, cfg: &AppConfig) -> String {
     render_active_mode_kdl_for(
         mode,
         profile,
         cfg.monitors.primary.as_str(),
         Some(cfg.monitors.secondary.as_str()),
+        cfg.monitors.disable_secondary_on_tv_mobile,
     )
 }
 
@@ -394,6 +406,25 @@ pub async fn focus_console() -> Result<(), String> {
     run("niri", &["msg", "action", "focus-window", "--id", &id])
         .await
         .map(|_| ())
+}
+
+/// Retorna `true` si la ventana enfocada actualmente en `niri` es `sane-console`.
+pub async fn is_console_focused() -> bool {
+    let Ok(raw) = run("niri", &["msg", "-j", "windows"]).await else {
+        return false;
+    };
+    let Ok(windows) = serde_json::from_str::<Vec<Value>>(&raw) else {
+        return false;
+    };
+    windows.iter().any(|w| {
+        let focused = w.get("is_focused").and_then(Value::as_bool).unwrap_or(false);
+        if !focused {
+            return false;
+        }
+        let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
+        let title = w.get("title").and_then(Value::as_str).unwrap_or("");
+        app_id == "sane-console" || title == "sane-console" || app_id == "dev.sane.console"
+    })
 }
 
 fn is_window_fullscreen(w: &Value, primary_size: Option<(i64, i64)>) -> bool {
@@ -874,7 +905,13 @@ pub async fn apply_mode(
     let current_outputs = get_niri_outputs().await;
     let (primary, secondary) = resolve_outputs(&current_outputs, cfg);
 
-    let content = render_active_mode_kdl_for(mode, profile, &primary, secondary.as_deref());
+    let content = render_active_mode_kdl_for(
+        mode,
+        profile,
+        &primary,
+        secondary.as_deref(),
+        cfg.monitors.disable_secondary_on_tv_mobile,
+    );
     let path = expand_tilde(&cfg.paths.niri_active_mode);
     write_active_mode_kdl(&path, &content).await?;
 
@@ -925,12 +962,14 @@ pub async fn apply_mode(
             stop_quickshell().await?;
             let _ = crate::spotifast::ensure_fallback_watcher().await;
             if profile == GamingProfile::Pc {
-                if cfg_sec_connected && cfg_sec != primary {
+                if cfg_sec_connected && cfg_sec != primary && cfg.monitors.disable_secondary_on_tv_mobile {
                     let _ = set_output_enabled(cfg_sec, true).await;
                 }
-            } else if let Some(sec) = secondary.as_deref() {
-                // Solo apaga el monitor secundario si hay OTRO monitor activo (nunca apaga una TV única).
-                let _ = set_output_enabled(sec, false).await;
+            } else if cfg.monitors.disable_secondary_on_tv_mobile {
+                if let Some(sec) = secondary.as_deref() {
+                    // Solo apaga el monitor secundario si está habilitado explícitamente y hay OTRO monitor activo.
+                    let _ = set_output_enabled(sec, false).await;
+                }
             }
             inhibit.start().await?;
             if let Err(e) = focus_console().await {
@@ -975,6 +1014,8 @@ mod tests {
         assert!(kdl.contains("open-on-output \"HDMI-A-1\""));
         assert!(kdl.contains("open-fullscreen true"));
         assert!(kdl.contains("geometry-corner-radius 0"));
+        assert!(kdl.contains("clip-to-geometry false"));
+        assert!(kdl.contains("sane-rec"));
         for app in [
             "steam",
             "gamescope",
@@ -1020,8 +1061,20 @@ mod tests {
     }
 
     #[test]
-    fn gaming_tv_and_mobile_turn_secondary_off_in_comment() {
-        let cfg = default_config();
+    fn gaming_tv_and_mobile_respect_disable_secondary_flag() {
+        let mut cfg = default_config();
+        // Default seguro para Polaris 10: no apaga HDMI-A-1 en TV/Móvil.
+        for profile in [GamingProfile::Tv, GamingProfile::Mobile] {
+            let kdl = render_active_mode_kdl(Mode::Gaming, profile, &cfg);
+            assert!(
+                !kdl.contains("OFF; sin regla para vesktop"),
+                "con disable_secondary_on_tv_mobile=false no debe apagar HDMI-A-1 en {profile:?}:\n{kdl}"
+            );
+            assert!(kdl.contains("match app-id=r#\"^vesktop$\"#"));
+        }
+
+        // Solo si el usuario lo activa explícitamente.
+        cfg.monitors.disable_secondary_on_tv_mobile = true;
         for profile in [GamingProfile::Tv, GamingProfile::Mobile] {
             let kdl = render_active_mode_kdl(Mode::Gaming, profile, &cfg);
             assert!(kdl.contains("OFF"), "perfil {profile:?} debe indicar OFF:\n{kdl}");

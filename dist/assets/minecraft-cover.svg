@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="mbg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E3024"/>
+      <stop offset="100%" stop-color="#151419"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="40" fill="url(#mbg)"/>
+  <circle cx="256" cy="220" r="165" fill="#5CB85C" fill-opacity="0.18"/>
+  <!-- Cubo isométrico estilo bloque de césped minimalista -->
+  <polygon points="256,118 378,184 256,250 134,184" fill="#84D9A6"/>
+  <polygon points="134,184 256,250 256,386 134,320" fill="#5B4433"/>
+  <polygon points="256,250 378,184 378,320 256,386" fill="#433225"/>
+  <!-- Borde de césped -->
+  <polygon points="134,184 256,250 256,282 224,264 224,278 194,262 194,248 164,232 164,246 134,228" fill="#59B37D"/>
+  <polygon points="256,250 378,184 378,228 348,246 348,232 318,248 318,262 288,278 288,264 256,282" fill="#448F63"/>
+  <text x="256" y="458" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="28" font-weight="700" letter-spacing="6" fill="#D5F3E0">MINECRAFT</text>
+</svg>

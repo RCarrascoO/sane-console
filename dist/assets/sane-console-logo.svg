@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#292534"/>
+      <stop offset="100%" stop-color="#1E1C24"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="50%" cy="44%" r="46%">
+      <stop offset="0%" stop-color="#6E3EA1" stop-opacity="0.45"/>
+      <stop offset="65%" stop-color="#6E3EA1" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#1E1C24" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bodyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F7F3EC"/>
+      <stop offset="100%" stop-color="#DED6C8"/>
+    </linearGradient>
+    <linearGradient id="arcGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#9B6AE0"/>
+      <stop offset="50%" stop-color="#C9A9F0"/>
+      <stop offset="100%" stop-color="#84D9A6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Squircle Sane Material (hermano visual de sane-rec) -->
+  <rect x="20" y="20" width="472" height="472" rx="116" fill="url(#bg)" stroke="#3A3447" stroke-width="6"/>
+  <rect x="20" y="20" width="472" height="472" rx="116" fill="url(#halo)"/>
+
+  <!-- Arco superior (eco de los auriculares / pulso consola sane) -->
+  <path d="M138 228 C144 134, 200 98, 256 98 C312 98, 368 134, 374 228" fill="none" stroke="url(#arcGrad)" stroke-width="18" stroke-linecap="round"/>
+
+  <!-- Silueta minimalista de mando -->
+  <path d="M158 198 H354 C394 198, 418 228, 424 274 L434 344 C438 378, 414 404, 386 404 C368 404, 354 394, 342 374 L322 340 C316 330, 306 324, 294 324 H218 C206 324, 196 330, 190 340 L170 374 C158 394, 144 404, 126 404 C98 404, 74 378, 78 344 L88 274 C94 228, 118 198, 158 198 Z"
+        fill="url(#bodyGrad)" stroke="#221730" stroke-width="6" stroke-linejoin="round"/>
+
+  <!-- Sombra interna suave en empuñadura -->
+  <path d="M126 396 C140 396, 152 386, 162 368 L182 334 C190 321, 202 314, 218 314 H294 C310 314, 322 321, 330 334 L350 368 C360 386, 372 396, 386 396 C380 400, 372 402, 362 400 L338 360 C328 344, 314 334, 294 334 H218 C198 334, 184 344, 174 360 L150 400 C140 402, 132 400, 126 396 Z"
+        fill="#6E3EA1" fill-opacity="0.16"/>
+
+  <!-- Cruceta D-pad izquierda -->
+  <g fill="#292434">
+    <rect x="150" y="236" width="24" height="64" rx="7"/>
+    <rect x="130" y="256" width="64" height="24" rx="7"/>
+  </g>
+
+  <!-- Botones de acción derecha (acento uva, lavanda, menta, coral) -->
+  <circle cx="350" cy="244" r="12" fill="#C9A9F0"/>
+  <circle cx="375" cy="268" r="12" fill="#E56B73"/>
+  <circle cx="350" cy="292" r="12" fill="#84D9A6"/>
+  <circle cx="325" cy="268" r="12" fill="#6E3EA1"/>
+
+  <!-- Emblema central rayo/botón consola -->
+  <circle cx="256" cy="268" r="24" fill="#292434"/>
+  <polygon points="260,250 245,270 256,270 252,286 267,266 256,266" fill="#C9A9F0"/>
+</svg>

@@ -1,4 +1,5 @@
 use crate::config::expand_tilde;
+use crate::types::GamescopeConfig;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
@@ -285,13 +286,19 @@ async fn is_steam_running() -> bool {
         .unwrap_or(false)
 }
 
-/// Cambia la versión de Proton de un juego de Steam en `config.vdf` (reiniciando Steam en silencio si corría).
-pub async fn set_app_proton(app_id: &str, tool_id: &str) -> Result<String, String> {
-    let path = config_vdf_path();
-    if !path.is_file() {
-        return Err(format!("No se encontró {}", path.display()));
+async fn reload_steam_quietly(steam_was_running: bool) {
+    if !steam_was_running {
+        return;
     }
+    let _ = std::process::Command::new("setsid")
+        .args(["-f", "steam", "-silent"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
 
+async fn shutdown_steam_if_running() -> bool {
     let steam_was_running = is_steam_running().await;
     if steam_was_running {
         let _ = Command::new("steam")
@@ -308,6 +315,278 @@ pub async fn set_app_proton(app_id: &str, tool_id: &str) -> Result<String, Strin
             }
         }
     }
+    steam_was_running
+}
+
+fn localconfig_vdf_path() -> Option<PathBuf> {
+    let userdata = expand_tilde("~/.local/share/Steam/userdata");
+    let entries = fs::read_dir(userdata).ok()?;
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for entry in entries.filter_map(Result::ok) {
+        let candidate = entry.path().join("config").join("localconfig.vdf");
+        if candidate.is_file() {
+            let mtime = fs::metadata(&candidate)
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            if best.as_ref().map(|(t, _)| mtime > *t).unwrap_or(true) {
+                best = Some((mtime, candidate));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+pub fn build_gamescope_prefix(cfg: &GamescopeConfig) -> String {
+    let mut parts = vec![
+        "gamescope".to_string(),
+        "-W".to_string(),
+        cfg.default_width.to_string(),
+        "-H".to_string(),
+        cfg.default_height.to_string(),
+        "-r".to_string(),
+        cfg.refresh_hz.to_string(),
+    ];
+    for arg in &cfg.extra_args {
+        if !arg.trim().is_empty() {
+            parts.push(arg.trim().to_string());
+        }
+    }
+    parts.push("--".to_string());
+    parts.join(" ")
+}
+
+fn strip_gamescope_prefix(opts: &str) -> &str {
+    let trimmed = opts.trim();
+    if let Some(rest) = trimmed.strip_prefix("gamescope ") {
+        if let Some(idx) = rest.find(" -- ") {
+            return rest[idx + 4..].trim();
+        }
+    }
+    trimmed
+}
+
+fn has_gamescope_prefix(opts: &str) -> bool {
+    let trimmed = opts.trim();
+    trimmed.starts_with("gamescope ") || trimmed.contains(" gamescope ")
+}
+
+pub fn transform_launch_options(existing: &str, prefix: &str, enable: bool) -> String {
+    let trimmed = existing.trim();
+    if enable {
+        if has_gamescope_prefix(trimmed) {
+            return trimmed.to_string();
+        }
+        if trimmed.is_empty() {
+            return format!("{prefix} %command%");
+        }
+        if trimmed.contains("%command%") {
+            return format!("{prefix} {trimmed}");
+        }
+        return format!("{prefix} %command% {trimmed}");
+    }
+
+    let stripped = strip_gamescope_prefix(trimmed);
+    if stripped == "%command%" {
+        return String::new();
+    }
+    if let Some(after) = stripped.strip_prefix("%command% ") {
+        return after.trim().to_string();
+    }
+    stripped.to_string()
+}
+
+fn find_steam_apps_range(vdf: &str) -> Option<(usize, usize)> {
+    let (_, steam_open, steam_close) = find_block_range(vdf, "Steam", 0)?;
+    let steam_slice = &vdf[steam_open + 1..steam_close];
+    let (_, apps_open, apps_close) = find_block_range(steam_slice, "apps", 0)?;
+    let base = steam_open + 1;
+    Some((base + apps_open, base + apps_close))
+}
+
+fn unescape_vdf_value(raw: &str) -> String {
+    raw.replace("\\\"", "\"").replace("\\\\", "\\")
+}
+
+fn escape_vdf_value(raw: &str) -> String {
+    raw.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn parse_launch_options_line(app_slice: &str) -> Option<(usize, usize, String)> {
+    let mut offset = 0usize;
+    for line in app_slice.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("\"LaunchOptions\"") {
+            let after_key = &trimmed["\"LaunchOptions\"".len()..];
+            if let Some(q1) = after_key.find('"') {
+                let rest = &after_key[q1 + 1..];
+                let mut val = String::new();
+                let mut chars = rest.chars();
+                let mut escaped = false;
+                while let Some(ch) = chars.next() {
+                    if escaped {
+                        val.push('\\');
+                        val.push(ch);
+                        escaped = false;
+                    } else if ch == '\\' {
+                        escaped = true;
+                    } else if ch == '"' {
+                        return Some((offset, offset + line.len(), unescape_vdf_value(&val)));
+                    } else {
+                        val.push(ch);
+                    }
+                }
+            }
+        }
+        offset += line.len();
+    }
+    None
+}
+
+pub fn get_app_gamescope_from_vdf(vdf: &str, app_id: &str) -> bool {
+    let Some((apps_open, apps_close)) = find_steam_apps_range(vdf) else {
+        return false;
+    };
+    let apps_slice = &vdf[apps_open + 1..apps_close];
+    let Some((_, app_open, app_close)) = find_block_range(apps_slice, app_id, 0) else {
+        return false;
+    };
+    let app_slice = &apps_slice[app_open + 1..app_close];
+    parse_launch_options_line(app_slice)
+        .map(|(_, _, val)| has_gamescope_prefix(&val))
+        .unwrap_or(false)
+}
+
+pub fn patch_app_gamescope_in_vdf(
+    vdf: &str,
+    app_id: &str,
+    prefix: &str,
+    enable: bool,
+) -> Result<String, String> {
+    if app_id.is_empty() || !app_id.chars().all(|c| c.is_ascii_digit()) {
+        return Err(format!("app_id inválido: {app_id}"));
+    }
+    let Some((apps_open, apps_close)) = find_steam_apps_range(vdf) else {
+        return Err("No se encontró el bloque Steam/apps en localconfig.vdf".to_string());
+    };
+    let apps_base = apps_open + 1;
+    let apps_slice = &vdf[apps_base..apps_close];
+
+    if let Some((_, rel_app_open, rel_app_close)) = find_block_range(apps_slice, app_id, 0) {
+        let abs_app_open = apps_base + rel_app_open;
+        let abs_app_close = apps_base + rel_app_close;
+        let app_body = &vdf[abs_app_open + 1..abs_app_close];
+
+        if let Some((line_start, line_end, current_val)) = parse_launch_options_line(app_body) {
+            let next_val = transform_launch_options(&current_val, prefix, enable);
+            let mut out = String::with_capacity(vdf.len() + 64);
+            out.push_str(&vdf[..abs_app_open + 1 + line_start]);
+            if !next_val.is_empty() {
+                let line = &app_body[line_start..line_end];
+                let indent: String = line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+                let escaped = escape_vdf_value(&next_val);
+                out.push_str(&format!("{indent}\"LaunchOptions\"\t\t\"{escaped}\"\n"));
+            }
+            out.push_str(&vdf[abs_app_open + 1 + line_end..]);
+            return Ok(out);
+        }
+
+        if !enable {
+            return Ok(vdf.to_string());
+        }
+
+        let next_val = escape_vdf_value(&transform_launch_options("", prefix, true));
+        let indent = app_body
+            .lines()
+            .find(|l| l.trim_start().starts_with('"'))
+            .map(|l| l.chars().take_while(|c| *c == ' ' || *c == '\t').collect::<String>())
+            .unwrap_or_else(|| "\t\t\t\t\t\t".to_string());
+        let insert_pos = vdf[..abs_app_close]
+            .rfind('\n')
+            .map(|p| p + 1)
+            .unwrap_or(abs_app_close);
+        let mut out = String::with_capacity(vdf.len() + 96);
+        out.push_str(&vdf[..insert_pos]);
+        out.push_str(&format!("{indent}\"LaunchOptions\"\t\t\"{next_val}\"\n"));
+        out.push_str(&vdf[insert_pos..]);
+        return Ok(out);
+    }
+
+    if !enable {
+        return Ok(vdf.to_string());
+    }
+
+    let next_val = escape_vdf_value(&transform_launch_options("", prefix, true));
+    let entry = format!(
+        "\t\t\t\t\t\"{app_id}\"\n\t\t\t\t\t{{\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"{next_val}\"\n\t\t\t\t\t}}\n"
+    );
+    let close_line_start = vdf[..apps_close]
+        .rfind('\n')
+        .map(|p| p + 1)
+        .unwrap_or(apps_close);
+    let mut out = String::with_capacity(vdf.len() + entry.len());
+    out.push_str(&vdf[..close_line_start]);
+    out.push_str(&entry);
+    out.push_str(&vdf[close_line_start..]);
+    Ok(out)
+}
+
+pub fn get_app_gamescope(app_id: &str) -> bool {
+    let Some(path) = localconfig_vdf_path() else {
+        return false;
+    };
+    let Ok(raw) = fs::read_to_string(path) else {
+        return false;
+    };
+    get_app_gamescope_from_vdf(&raw, app_id)
+}
+
+/// Activa o desactiva Gamescope para un juego de Steam en `localconfig.vdf` (reinicia Steam en silencio si cambió).
+pub async fn set_app_gamescope(
+    app_id: &str,
+    cfg: &GamescopeConfig,
+    enable: bool,
+) -> Result<bool, String> {
+    let path = localconfig_vdf_path()
+        .ok_or_else(|| "No se encontró localconfig.vdf de Steam".to_string())?;
+    let raw = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|e| format!("No se pudo leer localconfig.vdf: {e}"))?;
+    let prefix = build_gamescope_prefix(cfg);
+    let updated = patch_app_gamescope_in_vdf(&raw, app_id, &prefix, enable)?;
+    if updated == raw {
+        return Ok(get_app_gamescope_from_vdf(&raw, app_id));
+    }
+
+    let steam_was_running = shutdown_steam_if_running().await;
+
+    let backup = PathBuf::from(format!("{}.bak-sane", path.display()));
+    if !backup.exists() {
+        let _ = tokio::fs::copy(&path, &backup).await;
+    }
+
+    // Releer tras el cierre de Steam para no perder cambios recientes de Steam en localconfig.vdf.
+    let latest_raw = tokio::fs::read_to_string(&path).await.unwrap_or(raw);
+    let final_updated = patch_app_gamescope_in_vdf(&latest_raw, app_id, &prefix, enable)?;
+    let tmp = PathBuf::from(format!("{}.tmp", path.display()));
+    tokio::fs::write(&tmp, &final_updated)
+        .await
+        .map_err(|e| format!("No se pudo escribir localconfig.vdf.tmp: {e}"))?;
+    tokio::fs::rename(&tmp, &path)
+        .await
+        .map_err(|e| format!("No se pudo reemplazar localconfig.vdf: {e}"))?;
+
+    reload_steam_quietly(steam_was_running).await;
+    Ok(get_app_gamescope_from_vdf(&final_updated, app_id))
+}
+
+/// Cambia la versión de Proton de un juego de Steam en `config.vdf` (reiniciando Steam en silencio si corría).
+pub async fn set_app_proton(app_id: &str, tool_id: &str) -> Result<String, String> {
+    let path = config_vdf_path();
+    if !path.is_file() {
+        return Err(format!("No se encontró {}", path.display()));
+    }
+
+    let steam_was_running = shutdown_steam_if_running().await;
 
     let backup = Path::new(&format!("{}.bak-sane", path.display())).to_path_buf();
     if !backup.exists() {
@@ -326,14 +605,7 @@ pub async fn set_app_proton(app_id: &str, tool_id: &str) -> Result<String, Strin
         .await
         .map_err(|e| format!("No se pudo reemplazar config.vdf: {e}"))?;
 
-    if steam_was_running {
-        let _ = std::process::Command::new("setsid")
-            .args(["-f", "steam", "-silent"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-    }
+    reload_steam_quietly(steam_was_running).await;
 
     Ok(tool_id.to_string())
 }
@@ -404,5 +676,93 @@ mod tests {
     fn rejects_invalid_ids() {
         assert!(patch_compat_tool_mapping(SAMPLE_VDF, "abc", "proton_10").is_err());
         assert!(patch_compat_tool_mapping(SAMPLE_VDF, "584400", "bad\"id").is_err());
+    }
+
+    #[test]
+    fn transforms_gamescope_launch_options_safely() {
+        let prefix = "gamescope -W 1360 -H 768 -r 60 -f --force-grab-cursor --";
+
+        // Vacío -> activa y quita limpio
+        let on = transform_launch_options("", prefix, true);
+        assert_eq!(on, format!("{prefix} %command%"));
+        assert_eq!(transform_launch_options(&on, prefix, true), on); // idempotente
+        assert_eq!(transform_launch_options(&on, prefix, false), "");
+
+        // Args sueltos (--no-launcher)
+        let on = transform_launch_options("--no-launcher", prefix, true);
+        assert_eq!(on, format!("{prefix} %command% --no-launcher"));
+        assert_eq!(transform_launch_options(&on, prefix, false), "--no-launcher");
+
+        // %command% con args (%command% SAModManager.exe)
+        let on = transform_launch_options("%command% SAModManager.exe", prefix, true);
+        assert_eq!(on, format!("{prefix} %command% SAModManager.exe"));
+        assert_eq!(transform_launch_options(&on, prefix, false), "SAModManager.exe");
+
+        // Wrapper existente (gamemoderun %command% --launcher-skip)
+        let on = transform_launch_options("gamemoderun %command% --launcher-skip", prefix, true);
+        assert_eq!(on, format!("{prefix} gamemoderun %command% --launcher-skip"));
+        assert_eq!(
+            transform_launch_options(&on, prefix, false),
+            "gamemoderun %command% --launcher-skip"
+        );
+    }
+
+    #[test]
+    fn patches_localconfig_gamescope_without_touching_other_apps_block() {
+        let vdf = r#""UserLocalConfigStore"
+{
+	"Software"
+	{
+		"Valve"
+		{
+			"Steam"
+			{
+				"apps"
+				{
+					"584400"
+					{
+						"LastPlayed"		"1790000000"
+						"LaunchOptions"		"--no-launcher"
+					}
+					"1091500"
+					{
+						"LastPlayed"		"1790000001"
+						"LaunchOptions"		"gamemoderun %command% --launcher-skip"
+					}
+				}
+			}
+		}
+	}
+	"WebStorage"
+	{
+		"apps"
+		{
+			"584400"
+			{
+				"note"		"keep"
+			}
+		}
+	}
+}
+"#;
+        let prefix = "gamescope -W 1360 -H 768 -r 60 -f --";
+        assert!(!get_app_gamescope_from_vdf(vdf, "584400"));
+
+        let on = patch_app_gamescope_in_vdf(vdf, "584400", prefix, true).unwrap();
+        assert!(get_app_gamescope_from_vdf(&on, "584400"));
+        assert!(on.contains("\"LaunchOptions\"\t\t\"gamescope -W 1360 -H 768 -r 60 -f -- %command% --no-launcher\""));
+        assert!(on.contains("\"note\"\t\t\"keep\""));
+
+        let on2 = patch_app_gamescope_in_vdf(&on, "1091500", prefix, true).unwrap();
+        assert!(get_app_gamescope_from_vdf(&on2, "1091500"));
+
+        let off2 = patch_app_gamescope_in_vdf(&on2, "1091500", prefix, false).unwrap();
+        assert!(!get_app_gamescope_from_vdf(&off2, "1091500"));
+        assert!(off2.contains("\"LaunchOptions\"\t\t\"gamemoderun %command% --launcher-skip\""));
+
+        let new_app = patch_app_gamescope_in_vdf(&off2, "252950", prefix, true).unwrap();
+        assert!(get_app_gamescope_from_vdf(&new_app, "252950"));
+        let rm_new = patch_app_gamescope_in_vdf(&new_app, "252950", prefix, false).unwrap();
+        assert!(!get_app_gamescope_from_vdf(&rm_new, "252950"));
     }
 }

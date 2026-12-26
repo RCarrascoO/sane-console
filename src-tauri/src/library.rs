@@ -1,7 +1,8 @@
 use crate::types::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Expande un `~` inicial usando `$HOME`.
 pub fn expand_tilde(path: &str) -> String {
@@ -63,14 +64,19 @@ pub fn parse_steam_library_paths(vdf_content: &str) -> Vec<String> {
         .collect()
 }
 
-/// Herramientas de Steam (runtimes, Proton, redistribuibles, bandas sonoras).
+/// Herramientas de Steam (runtimes, Proton, redistribuibles, bandas sonoras, SDKs).
 pub fn is_steam_tool(name: &str, app_id: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     app_id == "228980"
         || lower.contains("steam linux runtime")
         || lower.starts_with("proton ")
-        || lower.contains("steamworks common redistributables")
+        || lower == "proton"
+        || lower.contains("steamworks")
+        || lower.contains("dedicated server")
         || lower.contains("soundtrack")
+        || lower == "lepton"
+        || lower.ends_with(" sdk")
+        || lower.contains("redistributable")
 }
 
 /// Busca portada y hero en la caché de carátulas de Steam.
@@ -277,6 +283,7 @@ pub fn scan_steam(cfg: &AppConfig) -> Vec<GameEntry> {
                 use_gamescope: false,
                 app_id: Some(app_id),
                 rom_path: None,
+                last_played: None,
             });
         }
     }
@@ -353,6 +360,7 @@ pub fn scan_dolphin(cfg: &AppConfig) -> Vec<GameEntry> {
                 use_gamescope: false,
                 app_id: None,
                 rom_path: Some(rom_path),
+                last_played: None,
             });
         }
     }
@@ -363,6 +371,196 @@ pub fn scan_dolphin(cfg: &AppConfig) -> Vec<GameEntry> {
             .cmp(&b.title.to_ascii_lowercase())
     });
     games
+}
+
+fn first_existing_image(base: &Path, stem: &str) -> Option<String> {
+    for ext in ["jpg", "jpeg", "png", "webp"] {
+        let p = base.join(format!("{stem}.{ext}"));
+        if p.is_file() {
+            return Some(p.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+fn find_item_id_in_eglv2_installations(
+    eglv2_dir: &Path,
+    game_name: &str,
+    game_dir: Option<&Path>,
+) -> Option<String> {
+    let raw = fs::read_to_string(eglv2_dir.join("installations.jsonl")).ok()?;
+    let target_dir = game_dir.map(|d| d.to_string_lossy().into_owned());
+    let target_name = game_name.to_ascii_lowercase();
+    let mut matched: Option<String> = None;
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            continue;
+        };
+        let Some(item_id) = val.get("itemId").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let dir_match = match (&target_dir, val.get("dir").and_then(|v| v.as_str())) {
+            (Some(t), Some(d)) => d.trim_end_matches('/') == t.trim_end_matches('/'),
+            _ => false,
+        };
+        let art_match = val
+            .get("artifactId")
+            .and_then(|v| v.as_str())
+            .map(|a| a.eq_ignore_ascii_case(&target_name))
+            .unwrap_or(false);
+        if dir_match || art_match {
+            matched = Some(item_id.to_string());
+        }
+    }
+    matched
+}
+
+fn pick_key_image(key_images: &[serde_json::Value], priority: &[&str]) -> Option<String> {
+    for want in priority {
+        for img in key_images {
+            if img.get("type").and_then(|v| v.as_str()) == Some(*want) {
+                if let Some(url) = img.get("url").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                    return Some(url.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Busca carátula y hero para juegos de Epic Games usando EGLv2, Heroic o la carpeta local.
+pub fn find_epic_art_in(
+    eglv2_dir: &Path,
+    heroic_dir: &Path,
+    game_name: &str,
+    game_dir: Option<&Path>,
+) -> (Option<String>, Option<String>) {
+    let mut cover: Option<String> = None;
+    let mut hero: Option<String> = None;
+
+    // 1) EGLv2 installations.jsonl -> catalog-cache.json
+    if let Some(item_id) = find_item_id_in_eglv2_installations(eglv2_dir, game_name, game_dir) {
+        if let Ok(raw) = fs::read_to_string(eglv2_dir.join("cache/prod/catalog-cache.json")) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(imgs) = val
+                    .get("items")
+                    .and_then(|it| it.get(&item_id))
+                    .and_then(|entry| entry.get("item"))
+                    .and_then(|item| item.get("keyImages"))
+                    .and_then(|arr| arr.as_array())
+                {
+                    cover = pick_key_image(
+                        imgs,
+                        &[
+                            "DieselGameBoxTall",
+                            "OfferImageTall",
+                            "Featured",
+                            "Thumbnail",
+                            "DieselGameBox",
+                        ],
+                    );
+                    hero = pick_key_image(
+                        imgs,
+                        &[
+                            "DieselGameBox",
+                            "OfferImageWide",
+                            "DieselStoreFrontWide",
+                            "Featured",
+                        ],
+                    );
+                }
+            }
+        }
+    }
+
+    // 2) EGLv2 product-art-cache.json
+    if cover.is_none() || hero.is_none() {
+        let slug_target = game_name.to_ascii_lowercase().replace(' ', "-");
+        if let Ok(raw) = fs::read_to_string(eglv2_dir.join("cache/prod/product-art-cache.json")) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(entries) = val.get("entries").and_then(|v| v.as_object()) {
+                    for (key, entry) in entries {
+                        let art = entry.get("art");
+                        let slug = art
+                            .and_then(|a| a.get("slug"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_ascii_lowercase();
+                        if slug == slug_target || key.to_ascii_lowercase().ends_with(&format!(":{slug_target}")) {
+                            if cover.is_none() {
+                                cover = art
+                                    .and_then(|a| a.get("portraitUrl").or_else(|| a.get("landscapeUrl")))
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.is_empty())
+                                    .map(String::from);
+                            }
+                            if hero.is_none() {
+                                hero = art
+                                    .and_then(|a| a.get("landscapeUrl"))
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.is_empty())
+                                    .map(String::from);
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3) Fallback Heroic local icons & legendary_library.json
+    if cover.is_none() {
+        cover = first_existing_image(&heroic_dir.join("icons"), game_name);
+    }
+    if cover.is_none() || hero.is_none() {
+        if let Ok(raw) = fs::read_to_string(heroic_dir.join("store_cache/legendary_library.json")) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                let lib = val
+                    .get("library")
+                    .and_then(|v| v.as_array())
+                    .or_else(|| val.as_array());
+                if let Some(items) = lib {
+                    for item in items {
+                        let title = item.get("title").and_then(|v| v.as_str()).unwrap_or("");
+                        let app_name = item.get("app_name").and_then(|v| v.as_str()).unwrap_or("");
+                        if title.eq_ignore_ascii_case(game_name) || app_name.eq_ignore_ascii_case(game_name) {
+                            if cover.is_none() {
+                                cover = item
+                                    .get("art_square")
+                                    .or_else(|| item.get("art_cover"))
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.is_empty())
+                                    .map(String::from);
+                            }
+                            if hero.is_none() {
+                                hero = item
+                                    .get("art_cover")
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.is_empty())
+                                    .map(String::from);
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 4) Fallback cover local en la carpeta del juego
+    if cover.is_none() {
+        if let Some(dir) = game_dir {
+            cover = first_existing_image(dir, "cover");
+        }
+    }
+
+    (cover, hero)
 }
 
 /// Escanea Epic: el AppImage lanzador y cada subcarpeta de juegos.
@@ -378,14 +576,17 @@ pub fn scan_epic(cfg: &AppConfig) -> Vec<GameEntry> {
         source: GameSource::Epic,
         exec: appimage.clone(),
         args: Vec::new(),
-        cover: None,
-        hero: None,
+        cover: Some("./assets/epic-launcher.svg".to_string()),
+        hero: Some("./assets/epic-hero.svg".to_string()),
         installed: true,
         use_gamescope: false,
         app_id: None,
         rom_path: None,
+        last_played: None,
     }];
 
+    let eglv2_dir = PathBuf::from(expand_tilde("~/.local/share/com.epicgames.eglv2"));
+    let heroic_dir = PathBuf::from(expand_tilde("~/.config/heroic"));
     let games_dir = expand_tilde(&cfg.paths.epic_games_dir);
     if !games_dir.is_empty() {
         if let Ok(entries) = fs::read_dir(&games_dir) {
@@ -396,19 +597,23 @@ pub fn scan_epic(cfg: &AppConfig) -> Vec<GameEntry> {
                 .filter(|name| !name.starts_with('.'))
                 .collect();
             names.sort_by_key(|n| n.to_ascii_lowercase());
+            let base = Path::new(&games_dir);
             for name in names {
+                let folder = base.join(&name);
+                let (cover, hero) = find_epic_art_in(&eglv2_dir, &heroic_dir, &name, Some(&folder));
                 games.push(GameEntry {
                     id: format!("epic:{}", name),
                     title: name,
                     source: GameSource::Epic,
                     exec: appimage.clone(),
                     args: Vec::new(),
-                    cover: None,
-                    hero: None,
+                    cover,
+                    hero,
                     installed: true,
                     use_gamescope: false,
                     app_id: None,
                     rom_path: None,
+                    last_played: None,
                 });
             }
         }
@@ -417,12 +622,42 @@ pub fn scan_epic(cfg: &AppConfig) -> Vec<GameEntry> {
     games
 }
 
-/// Convierte los juegos personalizados de la config en entradas de biblioteca.
+fn find_custom_cover(game_id: &str, exec_path: &str) -> Option<String> {
+    let cache_covers = PathBuf::from(expand_tilde("~/.cache/sane-console/covers"));
+    let sanitized = game_id.replace(':', "_").replace('/', "_");
+    if let Some(found) = first_existing_image(&cache_covers, &sanitized) {
+        return Some(found);
+    }
+    if let Some(parent) = Path::new(exec_path).parent() {
+        if let Some(found) = first_existing_image(parent, "cover") {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn hero_for_custom_cover(cover: Option<&str>) -> Option<String> {
+    match cover {
+        Some("./assets/modrinth-cover.png") => Some("./assets/modrinth-hero.png".to_string()),
+        Some("./assets/nexus-cover.png") => Some("./assets/nexus-hero.png".to_string()),
+        Some("./assets/minecraft-cover.svg") => Some("./assets/minecraft-hero.svg".to_string()),
+        _ => None,
+    }
+}
+
+/// Convierte los juegos personalizados de la config en entradas de biblioteca
+/// y auto-detecta launchers oficiales de Minecraft si están instalados.
 pub fn scan_custom(cfg: &AppConfig) -> Vec<GameEntry> {
-    cfg.custom_games
+    let mut games: Vec<GameEntry> = cfg
+        .custom_games
         .iter()
         .map(|game| {
             let exec = expand_tilde(&game.exec);
+            let cover = game
+                .cover
+                .clone()
+                .or_else(|| find_custom_cover(&game.id, &exec));
+            let hero = hero_for_custom_cover(cover.as_deref());
             GameEntry {
                 id: game.id.clone(),
                 title: game.title.clone(),
@@ -430,27 +665,109 @@ pub fn scan_custom(cfg: &AppConfig) -> Vec<GameEntry> {
                 installed: !exec.is_empty() && Path::new(&exec).exists(),
                 exec,
                 args: game.args.clone(),
-                cover: game.cover.clone(),
-                hero: None,
+                cover,
+                hero,
                 use_gamescope: game.use_gamescope,
                 app_id: None,
                 rom_path: None,
+                last_played: None,
             }
         })
-        .collect()
-}
+        .collect();
 
-fn source_rank(source: &GameSource) -> u8 {
-    match source {
-        GameSource::Steam => 0,
-        GameSource::Dolphin => 1,
-        GameSource::Epic => 2,
-        GameSource::Custom => 3,
+    for (id, title, bin) in [
+        ("custom:minecraft-launcher", "Minecraft Launcher", "/usr/bin/minecraft-launcher"),
+        ("custom:prismlauncher", "Prism Launcher", "/usr/bin/prismlauncher"),
+    ] {
+        if Path::new(bin).is_file() && !games.iter().any(|g| g.id == id || g.exec == bin) {
+            games.push(GameEntry {
+                id: id.to_string(),
+                title: title.to_string(),
+                source: GameSource::Custom,
+                installed: true,
+                exec: bin.to_string(),
+                args: Vec::new(),
+                cover: Some("./assets/minecraft-cover.svg".to_string()),
+                hero: Some("./assets/minecraft-hero.svg".to_string()),
+                use_gamescope: false,
+                app_id: None,
+                rom_path: None,
+                last_played: None,
+            });
+        }
     }
+
+    games
 }
 
-/// Une todas las fuentes, aplica `app_overrides` y ordena por fuente y título.
-pub fn scan_all(cfg: &AppConfig) -> Vec<GameEntry> {
+fn recent_games_path() -> PathBuf {
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|s| !s.is_empty()) {
+        return PathBuf::from(xdg)
+            .join("sane-console")
+            .join("recent-games.json");
+    }
+    PathBuf::from(expand_tilde("~/.local/share/sane-console/recent-games.json"))
+}
+
+/// Carga el historial de juegos recientes (`game_id -> unix_timestamp`) desde `path`.
+pub fn load_recent_games_from(path: &Path) -> HashMap<String, u64> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+/// Carga el historial de juegos recientes del usuario.
+pub fn load_recent_games() -> HashMap<String, u64> {
+    load_recent_games_from(&recent_games_path())
+}
+
+/// Registra de forma atómica el lanzamiento de `game_id` en `path`.
+/// Garantiza orden estricto aunque se lancen dos juegos dentro del mismo segundo.
+pub fn record_game_played_in(path: &Path, game_id: &str) -> Result<u64, String> {
+    let mut map = load_recent_games_from(path);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let max_existing = map.values().copied().max().unwrap_or(0);
+    let ts = now.max(max_existing.saturating_add(1));
+    map.insert(game_id.to_string(), ts);
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("No se pudo crear {}: {e}", parent.display()))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let json = serde_json::to_string_pretty(&map)
+        .map_err(|e| format!("No se pudo serializar recientes: {e}"))?;
+    fs::write(&tmp, json).map_err(|e| format!("No se pudo escribir {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, path).map_err(|e| format!("No se pudo guardar {}: {e}", path.display()))?;
+    Ok(ts)
+}
+
+/// Registra el lanzamiento de `game_id` en el archivo XDG del usuario.
+pub fn record_game_played(game_id: &str) -> Result<u64, String> {
+    record_game_played_in(&recent_games_path(), game_id)
+}
+
+/// Ordena juegos poniendo primero los jugados más recientemente y luego A–Z global.
+pub fn sort_games(games: &mut [GameEntry]) {
+    games.sort_by(|a, b| {
+        b.last_played
+            .unwrap_or(0)
+            .cmp(&a.last_played.unwrap_or(0))
+            .then_with(|| {
+                a.title
+                    .to_ascii_lowercase()
+                    .cmp(&b.title.to_ascii_lowercase())
+            })
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
+/// Une todas las fuentes, aplica `app_overrides` y `recent`, y ordena reciente primero + A–Z.
+pub fn scan_all_with_recent(cfg: &AppConfig, recent: &HashMap<String, u64>) -> Vec<GameEntry> {
     let mut games = Vec::new();
     games.extend(scan_steam(cfg));
     games.extend(scan_dolphin(cfg));
@@ -461,19 +778,16 @@ pub fn scan_all(cfg: &AppConfig) -> Vec<GameEntry> {
         if let Some(use_gamescope) = cfg.app_overrides.get(&game.id) {
             game.use_gamescope = *use_gamescope;
         }
+        game.last_played = recent.get(&game.id).copied();
     }
 
-    games.sort_by(|a, b| {
-        source_rank(&a.source)
-            .cmp(&source_rank(&b.source))
-            .then_with(|| {
-                a.title
-                    .to_ascii_lowercase()
-                    .cmp(&b.title.to_ascii_lowercase())
-            })
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    sort_games(&mut games);
     games
+}
+
+/// Une todas las fuentes, aplica `app_overrides` y recientes del usuario, y ordena.
+pub fn scan_all(cfg: &AppConfig) -> Vec<GameEntry> {
+    scan_all_with_recent(cfg, &load_recent_games())
 }
 
 /// Apps de medios disponibles: YouTube nativo, Crunchyroll y Netflix en kiosco web.
@@ -543,6 +857,7 @@ mod tests {
             monitors: MonitorsConfig {
                 primary: String::new(),
                 secondary: String::new(),
+                disable_secondary_on_tv_mobile: false,
             },
             paths: PathsConfig {
                 niri_active_mode: String::new(),
@@ -552,6 +867,8 @@ mod tests {
                 epic_games_dir: String::new(),
                 pepomote_bin: String::new(),
                 spotifast_bin: String::new(),
+                sanerec_bin: String::new(),
+                vesktop_bin: String::new(),
                 web_browser_bin: "zen".to_string(),
                 vacuumtube_cmd: vec![
                     "flatpak".to_string(),
@@ -873,21 +1190,17 @@ ISOPath5 = /no/debe/salir
         cfg.app_overrides
             .insert("epic:Alan Wake 2".to_string(), true);
         cfg.app_overrides.insert("custom:missing".to_string(), true);
-        let all = scan_all(&cfg);
+        let all = scan_all_with_recent(&cfg, &HashMap::new());
         let by_id = |id: &str| all.iter().find(|g| g.id == id).unwrap();
         assert!(by_id("epic:Alan Wake 2").use_gamescope);
         assert!(!by_id("epic:launcher").use_gamescope);
         assert!(by_id("custom:missing").use_gamescope);
-        // Orden por fuente: Epic antes que Custom.
-        let first_custom = all
-            .iter()
-            .position(|g| g.source == GameSource::Custom)
-            .unwrap();
-        let last_epic = all
-            .iter()
-            .rposition(|g| g.source == GameSource::Epic)
-            .unwrap();
-        assert!(last_epic < first_custom);
+        // Orden alfabético por defecto mezclando fuentes.
+        let ordered_ids: Vec<&str> = all.iter().map(|g| g.id.as_str()).collect();
+        assert_eq!(
+            ordered_ids,
+            vec!["epic:Alan Wake 2", "epic:launcher", "custom:ok", "custom:missing"]
+        );
 
         // Sin AppImage no hay entradas Epic.
         cfg.paths.epic_appimage = root.join("ausente.AppImage").to_string_lossy().into_owned();
@@ -926,5 +1239,80 @@ ISOPath5 = /no/debe/salir
         assert_eq!(apps[2].id, "netflix");
         assert_eq!(apps[2].url.as_deref(), Some("https://www.netflix.com"));
         assert_eq!(apps[2].args[0], "--kiosk");
+    }
+
+    #[test]
+    fn finds_epic_art_from_eglv2_catalog() {
+        let root = temp_dir("epic-art");
+        let eglv2 = root.join("eglv2");
+        let heroic = root.join("heroic");
+        let game_dir = root.join("Games/Fortnite");
+        fs::create_dir_all(eglv2.join("cache/prod")).unwrap();
+        fs::create_dir_all(&heroic).unwrap();
+        fs::create_dir_all(&game_dir).unwrap();
+
+        fs::write(
+            eglv2.join("installations.jsonl"),
+            format!(
+                "{{\"version\":1}}\n{{\"itemId\":\"fn123\",\"artifactId\":\"Fortnite\",\"dir\":\"{}\"}}\n",
+                game_dir.to_string_lossy()
+            ),
+        )
+        .unwrap();
+        fs::write(
+            eglv2.join("cache/prod/catalog-cache.json"),
+            r#"{"items":{"fn123":{"item":{"keyImages":[{"type":"DieselGameBoxTall","url":"https://cdn.example/tall.jpg"},{"type":"DieselGameBox","url":"https://cdn.example/wide.jpg"}]}}}}"#,
+        )
+        .unwrap();
+
+        let (cover, hero) = find_epic_art_in(&eglv2, &heroic, "Fortnite", Some(&game_dir));
+        assert_eq!(cover.as_deref(), Some("https://cdn.example/tall.jpg"));
+        assert_eq!(hero.as_deref(), Some("https://cdn.example/wide.jpg"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sorts_recent_first_then_alphabetical_across_sources() {
+        let make = |id: &str, title: &str, source: GameSource| GameEntry {
+            id: id.to_string(),
+            title: title.to_string(),
+            source,
+            exec: "true".to_string(),
+            args: Vec::new(),
+            cover: None,
+            hero: None,
+            installed: true,
+            use_gamescope: false,
+            app_id: None,
+            rom_path: None,
+            last_played: None,
+        };
+
+        let mut games = vec![
+            make("steam:1", "Zelda", GameSource::Steam),
+            make("custom:1", "Apex", GameSource::Custom),
+            make("epic:1", "Cyberpunk", GameSource::Epic),
+            make("steam:2", "Batman", GameSource::Steam),
+        ];
+
+        sort_games(&mut games);
+        let default_titles: Vec<&str> = games.iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(default_titles, vec!["Apex", "Batman", "Cyberpunk", "Zelda"]);
+
+        let root = temp_dir("recent-games");
+        let recent_file = root.join("recent-games.json");
+        record_game_played_in(&recent_file, "steam:1").unwrap();
+        record_game_played_in(&recent_file, "epic:1").unwrap();
+        let recent = load_recent_games_from(&recent_file);
+
+        for g in &mut games {
+            g.last_played = recent.get(&g.id).copied();
+        }
+        sort_games(&mut games);
+        let recent_titles: Vec<&str> = games.iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(recent_titles, vec!["Cyberpunk", "Zelda", "Apex", "Batman"]);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

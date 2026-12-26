@@ -30,6 +30,7 @@ pub fn default_config() -> AppConfig {
         monitors: MonitorsConfig {
             primary: "DVI-D-1".to_string(),
             secondary: "HDMI-A-1".to_string(),
+            disable_secondary_on_tv_mobile: false,
         },
         paths: PathsConfig {
             niri_active_mode: "~/.config/niri/active-mode.kdl".to_string(),
@@ -42,6 +43,8 @@ pub fn default_config() -> AppConfig {
             epic_games_dir: "~/Games".to_string(),
             pepomote_bin: "~/.local/bin/PepoMote".to_string(),
             spotifast_bin: "/usr/bin/spotifast".to_string(),
+            sanerec_bin: "sane-rec".to_string(),
+            vesktop_bin: "/usr/bin/vesktop".to_string(),
             web_browser_bin: "/usr/bin/zen-browser".to_string(),
             vacuumtube_cmd: vec![
                 "flatpak".to_string(),
@@ -55,14 +58,32 @@ pub fn default_config() -> AppConfig {
             refresh_hz: 60,
             extra_args: vec!["-f".to_string(), "--force-grab-cursor".to_string()],
         },
-        custom_games: vec![CustomGameConfig {
-            id: "custom:sonic-dream-team".to_string(),
-            title: "Sonic Dream Team".to_string(),
-            exec: "/home/sane/.local/bin/sonic-dream-team".to_string(),
-            args: vec![],
-            cover: None,
-            use_gamescope: false,
-        }],
+        custom_games: vec![
+            CustomGameConfig {
+                id: "custom:sonic-dream-team".to_string(),
+                title: "Sonic Dream Team".to_string(),
+                exec: "/home/sane/.local/bin/sonic-dream-team".to_string(),
+                args: vec![],
+                cover: None,
+                use_gamescope: false,
+            },
+            CustomGameConfig {
+                id: "custom:modrinth".to_string(),
+                title: "Modrinth (Minecraft)".to_string(),
+                exec: "/usr/bin/modrinth-app".to_string(),
+                args: vec![],
+                cover: Some("./assets/modrinth-cover.png".to_string()),
+                use_gamescope: false,
+            },
+            CustomGameConfig {
+                id: "custom:nexus-launcher".to_string(),
+                title: "Nexus Launcher".to_string(),
+                exec: "/home/sane/.local/bin/nexus_launcher".to_string(),
+                args: vec![],
+                cover: Some("./assets/nexus-cover.png".to_string()),
+                use_gamescope: false,
+            },
+        ],
         app_overrides: HashMap::new(),
     }
 }
@@ -108,6 +129,7 @@ mod tests {
         assert_eq!(cfg.default_profile, GamingProfile::Pc);
         assert_eq!(cfg.monitors.primary, "DVI-D-1");
         assert_eq!(cfg.monitors.secondary, "HDMI-A-1");
+        assert!(!cfg.monitors.disable_secondary_on_tv_mobile);
         assert_eq!(cfg.paths.niri_active_mode, "~/.config/niri/active-mode.kdl");
         assert_eq!(
             cfg.paths.steam_libraries,
@@ -121,6 +143,8 @@ mod tests {
         assert_eq!(cfg.paths.epic_games_dir, "~/Games");
         assert_eq!(cfg.paths.pepomote_bin, "~/.local/bin/PepoMote");
         assert_eq!(cfg.paths.spotifast_bin, "/usr/bin/spotifast");
+        assert_eq!(cfg.paths.sanerec_bin, "sane-rec");
+        assert_eq!(cfg.paths.vesktop_bin, "/usr/bin/vesktop");
         assert_eq!(cfg.paths.web_browser_bin, "/usr/bin/zen-browser");
         assert_eq!(
             cfg.paths.vacuumtube_cmd,
@@ -133,13 +157,15 @@ mod tests {
             cfg.gamescope.extra_args,
             vec!["-f", "--force-grab-cursor"]
         );
-        assert_eq!(cfg.custom_games.len(), 1);
+        assert_eq!(cfg.custom_games.len(), 3);
         let game = &cfg.custom_games[0];
         assert_eq!(game.id, "custom:sonic-dream-team");
         assert_eq!(game.title, "Sonic Dream Team");
         assert_eq!(game.exec, "/home/sane/.local/bin/sonic-dream-team");
         assert!(game.args.is_empty());
         assert!(!game.use_gamescope);
+        assert_eq!(cfg.custom_games[1].id, "custom:modrinth");
+        assert_eq!(cfg.custom_games[2].id, "custom:nexus-launcher");
         assert!(cfg.app_overrides.is_empty());
     }
 
@@ -152,6 +178,10 @@ mod tests {
         assert_eq!(cfg.default_profile, defaults.default_profile);
         assert_eq!(cfg.monitors.primary, defaults.monitors.primary);
         assert_eq!(cfg.monitors.secondary, defaults.monitors.secondary);
+        assert_eq!(
+            cfg.monitors.disable_secondary_on_tv_mobile,
+            defaults.monitors.disable_secondary_on_tv_mobile
+        );
         assert_eq!(cfg.paths.niri_active_mode, defaults.paths.niri_active_mode);
         assert_eq!(cfg.paths.steam_libraries, defaults.paths.steam_libraries);
         assert_eq!(cfg.paths.dolphin_ini, defaults.paths.dolphin_ini);
@@ -159,6 +189,8 @@ mod tests {
         assert_eq!(cfg.paths.epic_games_dir, defaults.paths.epic_games_dir);
         assert_eq!(cfg.paths.pepomote_bin, defaults.paths.pepomote_bin);
         assert_eq!(cfg.paths.spotifast_bin, defaults.paths.spotifast_bin);
+        assert_eq!(cfg.paths.sanerec_bin, defaults.paths.sanerec_bin);
+        assert_eq!(cfg.paths.vesktop_bin, defaults.paths.vesktop_bin);
         assert_eq!(cfg.paths.web_browser_bin, defaults.paths.web_browser_bin);
         assert_eq!(cfg.paths.vacuumtube_cmd, defaults.paths.vacuumtube_cmd);
         assert_eq!(
@@ -171,9 +203,11 @@ mod tests {
         );
         assert_eq!(cfg.gamescope.refresh_hz, defaults.gamescope.refresh_hz);
         assert_eq!(cfg.gamescope.extra_args, defaults.gamescope.extra_args);
-        assert_eq!(cfg.custom_games.len(), 1);
+        assert_eq!(cfg.custom_games.len(), 3);
         assert_eq!(cfg.custom_games[0].id, defaults.custom_games[0].id);
         assert_eq!(cfg.custom_games[0].exec, defaults.custom_games[0].exec);
+        assert_eq!(cfg.custom_games[1].id, defaults.custom_games[1].id);
+        assert_eq!(cfg.custom_games[2].id, defaults.custom_games[2].id);
         assert!(cfg.app_overrides.is_empty());
     }
 
@@ -212,6 +246,9 @@ extra_args = []
         assert_eq!(cfg.paths.niri_active_mode, "/tmp/active-mode.kdl");
         assert!(cfg.custom_games.is_empty());
         assert!(cfg.app_overrides.is_empty());
+        assert!(!cfg.monitors.disable_secondary_on_tv_mobile);
+        assert_eq!(cfg.paths.sanerec_bin, "sane-rec");
+        assert_eq!(cfg.paths.vesktop_bin, "/usr/bin/vesktop");
     }
 
     #[test]

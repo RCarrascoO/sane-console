@@ -289,9 +289,10 @@ fn in_path(bin: &str) -> bool {
 }
 
 /// Construye el comando final envolviendo con `gamescope` si se pidió.
+/// En Steam nunca envolvemos `steam -applaunch` (Gamescope se inyecta en `LaunchOptions`).
 fn game_command(game: &GameEntry, cfg: &AppConfig, use_gamescope: bool) -> (String, Vec<String>) {
     let exec = expand_tilde(&game.exec);
-    if !(use_gamescope && in_path("gamescope")) {
+    if game.source == GameSource::Steam || !(use_gamescope && in_path("gamescope")) {
         return (exec, game.args.clone());
     }
 
@@ -365,6 +366,7 @@ mod tests {
             use_gamescope,
             app_id: None,
             rom_path: None,
+            last_played: None,
         }
     }
 
@@ -375,6 +377,7 @@ mod tests {
             monitors: MonitorsConfig {
                 primary: String::new(),
                 secondary: String::new(),
+                disable_secondary_on_tv_mobile: false,
             },
             paths: PathsConfig {
                 niri_active_mode: String::new(),
@@ -384,6 +387,8 @@ mod tests {
                 epic_games_dir: String::new(),
                 pepomote_bin: String::new(),
                 spotifast_bin: String::new(),
+                sanerec_bin: String::new(),
+                vesktop_bin: String::new(),
                 web_browser_bin: String::new(),
                 vacuumtube_cmd: Vec::new(),
             },
@@ -427,6 +432,16 @@ mod tests {
         let (exec, args) = game_command(&game("/bin/true", &["-a"], true), &config(), false);
         assert_eq!(exec, "/bin/true");
         assert_eq!(args, vec!["-a".to_string()]);
+
+        // Juegos de Steam nunca se envuelven en gamescope desde launcher.rs.
+        let mut steam_game = game("steam", &["-silent", "-applaunch", "584400"], true);
+        steam_game.source = GameSource::Steam;
+        let (exec, args) = game_command(&steam_game, &config(), true);
+        assert_eq!(exec, "steam");
+        assert_eq!(
+            args,
+            vec!["-silent".to_string(), "-applaunch".to_string(), "584400".to_string()]
+        );
     }
 
     #[tokio::test]

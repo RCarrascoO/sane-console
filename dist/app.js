@@ -8,7 +8,7 @@ const isTauri = Boolean(invoke);
 
 const imgUrl = (p) => {
   if (!p) return "";
-  if (/^(https?|file|data|asset):/.test(p)) return p;
+  if (/^(https?:|file:|data:|asset:|\.?\/assets\/)/.test(p)) return p;
   return convertFileSrc(p);
 };
 
@@ -17,19 +17,174 @@ const fmtTime = (sec) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
+const fmtBytes = (bytes) => {
+  const n = Number(bytes || 0);
+  if (n >= 1073741824) return `${(n / 1073741824).toFixed(2)} GB`;
+  if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
+};
+
+const fmtDate = (unix) => {
+  if (!unix) return "";
+  const d = new Date(unix * 1000);
+  return d.toLocaleString("es-CL", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+};
+
 const $ = (id) => document.getElementById(id);
+
+const PREVIEW_CLIPS = [
+  {
+    filename: "Replay_2026-12-24_22-41-10.mp4",
+    path: "/tmp/Replay_1.mp4",
+    discord_path: "/tmp/Replay_1_discord.mp4",
+    thumb_path: "",
+    size_bytes: 156300000,
+    discord_size_bytes: 16400000,
+    modified_unix: Math.floor(Date.now() / 1000) - 3600,
+    duration_sec: 30,
+    is_discord: false,
+    pair_path: "/tmp/Replay_1_discord.mp4",
+    pair_size_bytes: 16400000,
+  },
+  {
+    filename: "Replay_2026-12-24_22-41-10_discord.mp4",
+    path: "/tmp/Replay_1_discord.mp4",
+    discord_path: "/tmp/Replay_1_discord.mp4",
+    thumb_path: "",
+    size_bytes: 16400000,
+    discord_size_bytes: 16400000,
+    modified_unix: Math.floor(Date.now() / 1000) - 3599,
+    duration_sec: 30,
+    is_discord: true,
+    pair_path: "/tmp/Replay_1.mp4",
+    pair_size_bytes: 156300000,
+  },
+  {
+    filename: "Replay_2026-12-24_21-15-03.mp4",
+    path: "/tmp/Replay_2.mp4",
+    discord_path: null,
+    thumb_path: "",
+    size_bytes: 141300000,
+    discord_size_bytes: null,
+    modified_unix: Math.floor(Date.now() / 1000) - 9600,
+    duration_sec: 30,
+    is_discord: false,
+    pair_path: null,
+    pair_size_bytes: null,
+  },
+];
+
+const PREVIEW_VESKTOP = {
+  running: true,
+  bridge_prepared: true,
+  bridge_active_in_config: true,
+  bridge_connected: true,
+  in_voice: true,
+  channel_id: "1001",
+  channel_name: "Sala",
+  guild_name: "San mierdin FC",
+  self_mute: false,
+  self_deaf: false,
+  members: [
+    { id: "u1", name: "LSane", avatar_url: "", speaking: true, mute: false, deaf: false, volume: 100, is_self: true },
+    { id: "u2", name: "pepo", avatar_url: "", speaking: false, mute: true, deaf: false, volume: 85, is_self: false },
+  ],
+  voice_channels: [
+    {
+      id: "1001",
+      name: "Sala",
+      guild_id: "g1",
+      guild_name: "San mierdin FC",
+      member_count: 2,
+      members: [
+        { id: "u1", name: "LSane", avatar_url: "", speaking: true, mute: false, deaf: false, volume: 100, is_self: true },
+        { id: "u2", name: "pepo", avatar_url: "", speaking: false, mute: true, deaf: false, volume: 85, is_self: false },
+      ],
+    },
+    { id: "1002", name: "Juegos", guild_id: "g1", guild_name: "San mierdin FC", member_count: 0, members: [] },
+  ],
+  guilds: [
+    {
+      id: "g1",
+      name: "San mierdin FC",
+      acronym: "SmF",
+      icon_url: "",
+      active_voice_count: 2,
+      channels: [
+        {
+          id: "1001",
+          name: "Sala",
+          guild_id: "g1",
+          guild_name: "San mierdin FC",
+          member_count: 2,
+          members: [
+            { id: "u1", name: "LSane", avatar_url: "", speaking: true, mute: false, deaf: false, volume: 100, is_self: true },
+            { id: "u2", name: "pepo", avatar_url: "", speaking: false, mute: true, deaf: false, volume: 85, is_self: false },
+          ],
+        },
+        { id: "1002", name: "Juegos", guild_id: "g1", guild_name: "San mierdin FC", member_count: 0, members: [] },
+      ],
+    },
+    {
+      id: "g2",
+      name: "Japan Paw",
+      acronym: "JP",
+      icon_url: "",
+      active_voice_count: 0,
+      channels: [
+        { id: "2001", name: "Sala Pública #1", guild_id: "g2", guild_name: "Japan Paw", member_count: 0, members: [] },
+      ],
+    },
+  ],
+};
+
+const PREVIEW_UPDATES = {
+  total: 3,
+  pacman_count: 2,
+  aur_count: 1,
+  flatpak_count: 0,
+  last_checked: "2026-12-25 05:00:01",
+  last_run: "2026-12-23",
+  checking: false,
+  packages: [
+    { name: "antigravity", old_ver: "2.42.0-2", new_ver: "2.43.1-1", source: "pacman" },
+    { name: "mesa", old_ver: "26.1.0-1", new_ver: "26.1.1-1", source: "pacman" },
+    { name: "vesktop-bin", old_ver: "1.7.3-1", new_ver: "1.7.4-1", source: "aur" },
+  ],
+};
+
+const savedClipVol = (() => {
+  try {
+    const raw = parseFloat(localStorage.getItem("sane-clip-volume") || "");
+    if (Number.isFinite(raw)) return Math.max(0, Math.min(1, raw));
+  } catch {}
+  return 0.85;
+})();
 
 const state = {
   mode: "gaming",
   profile: "pc",
   tab: "games",
   filter: "all",
+  clipFilter: "normal",
+  clipVolume: savedClipVol,
+  clipMuted: false,
   games: [],
   media: [],
   protonTools: [{ id: "", label: "Auto" }],
   protonByApp: {},
+  gamescopeByApp: {},
   protonBusy: false,
   protonModalOpen: false,
+  clipModalOpen: false,
+  dlGameModalOpen: false,
+  activeDlGame: null,
+  updateModalOpen: false,
+  updating: false,
+  updateNeedsSudo: false,
+  updateNeedsReboot: false,
+  activeClip: null,
   selectedId: null,
   gamescope: false,
   cursor: false,
@@ -39,13 +194,64 @@ const state = {
   sfResults: [],
   sfResultsQuery: "",
   sfResultsLoaded: false,
+  rec: {
+    available: false,
+    is_running: false,
+    is_recording: false,
+    duration_secs: 30,
+    current_buffer_secs: 0,
+    recording_elapsed_secs: 0,
+    max_memory_mb: 150,
+    ram_usage_mb: 0,
+    active_profile: "",
+    output_dir: "",
+    capture_mic: false,
+  },
+  clips: [],
+  clipsLoaded: false,
+  vesktop: {
+    running: false,
+    bridge_prepared: false,
+    bridge_active_in_config: false,
+    bridge_connected: false,
+    bridge_version: "",
+    bridge_outdated: false,
+    in_voice: false,
+    channel_id: null,
+    channel_name: "",
+    guild_name: "",
+    self_mute: false,
+    self_deaf: false,
+    members: [],
+    voice_channels: [],
+    guilds: [],
+  },
+  selectedGuildId: null,
+  updates: {
+    total: 0,
+    pacman_count: 0,
+    aur_count: 0,
+    flatpak_count: 0,
+    last_checked: "",
+    last_run: "",
+    checking: false,
+    packages: [],
+  },
+  voiceHudEnabled: true,
   overlayOpen: false,
   inputLayout: "pc",
   downloads: { disks: [], items: [], loaded: false },
+  dlSource: "steam",
+  dlPrevBytes: {},
+  dlSpeedMap: {},
+  epicCatalog: [],
+  epicLoaded: false,
   steamCatalog: [],
   steamCatalogQuery: "",
   steamCatalogLoaded: false,
 };
+
+let dlPollTimer = null;
 
 let lastInputAt = 0;
 let launching = false;
@@ -97,11 +303,12 @@ function updateLaunchPhase(phaseText) {
 function hideLaunchScreen() {
   clearInterval(launchTimer);
   clearTimeout(launchHideTimer);
-  const el = $("launch-screen");
-  if (el) el.classList.add("hidden");
+  $("launch-screen")?.classList.add("hidden");
 }
+
 function toast(msg, ms = 2600) {
   const el = $("toast");
+  if (!el) return;
   el.textContent = msg;
   el.classList.remove("hidden");
   clearTimeout(toastTimer);
@@ -124,11 +331,33 @@ async function call(cmd, args = {}) {
 const osk = new OnScreenKeyboard({
   onEnter: (text) => {
     const value = text ? text.trim() : "";
-    if (osk.targetInput?.id === "dl-query") searchSteamCatalog(value, true);
-    else searchTracks(value, true);
+    if (osk.targetInput?.id === "upd-pass-input") {
+      $("upd-pass-input").value = text || "";
+      requestAnimationFrame(() => focusEl($("btn-upd-start")));
+    } else if (osk.targetInput?.id === "dl-query") {
+      if (state.dlSource === "epic") loadEpicCatalog(value);
+      else searchSteamCatalog(value, true);
+    } else {
+      searchTracks(value, true);
+    }
   },
   onClose: () => {},
 });
+
+function stopDownloadsPolling() {
+  if (dlPollTimer) {
+    clearInterval(dlPollTimer);
+    dlPollTimer = null;
+  }
+}
+
+function startDownloadsPolling() {
+  stopDownloadsPolling();
+  dlPollTimer = setInterval(() => {
+    if (state.tab !== "downloads" || state.overlayOpen || state.dlSource !== "steam") return;
+    loadDownloads(true);
+  }, 2000);
+}
 
 function setTab(tab) {
   const changed = state.tab !== tab;
@@ -143,15 +372,31 @@ function setTab(tab) {
   document.querySelectorAll(".view").forEach((v) => {
     v.classList.toggle("active", v.dataset.view === tab);
   });
+  if (tab === "clips") {
+    loadClips();
+    refreshSanerec();
+  }
+  if (tab === "voice") {
+    refreshVesktop();
+  }
+  if (tab === "system") {
+    refreshUpdates();
+  }
   if (tab === "music" && !state.sfResultsLoaded) {
     searchTracks("", false);
   }
   if (tab === "downloads") {
     loadDownloads();
-    if (!state.steamCatalogLoaded) {
+    if (state.dlSource === "epic") {
+      loadEpicCatalog($("dl-query")?.value.trim() || "");
+    } else if (!state.steamCatalogLoaded) {
       searchSteamCatalog($("dl-query")?.value.trim() || "");
     }
+    startDownloadsPolling();
+  } else {
+    stopDownloadsPolling();
   }
+  renderHomeWidgets();
   requestAnimationFrame(() => focusPrimaryForTab());
 }
 
@@ -163,22 +408,22 @@ function primaryForTab(tab = state.tab) {
       $("btn-play")
     );
   }
-  if (tab === "media") {
-    return document.querySelector("#view-media .media-tile") || document.querySelector("#media-grid button");
-  }
+  if (tab === "clips") return $("btn-rec-save");
+  if (tab === "voice") return $("btn-vk-mute");
+  if (tab === "media") return document.querySelector("#view-media .media-tile");
   if (tab === "music") return $("sf-play-btn");
-  if (tab === "modes") {
+  if (tab === "downloads") return $("btn-open-steam-dl");
+  if (tab === "system") {
     return (
-      document.querySelector("#view-modes .mode-tile.active") ||
-      document.querySelector("#view-modes .mode-tile")
+      document.querySelector("#view-system .mode-tile.active") ||
+      document.querySelector("#view-system .mode-tile")
     );
   }
-  if (tab === "downloads") return $("btn-open-steam-dl");
   return null;
 }
 
 function focusPrimaryForTab() {
-  if (state.overlayOpen) return;
+  if (state.overlayOpen || state.protonModalOpen || state.clipModalOpen || state.updateModalOpen || state.dlGameModalOpen) return;
   focusEl(primaryForTab());
 }
 
@@ -192,7 +437,7 @@ function syncOverlaySessionUi() {
   const inGame = Boolean(state.overlayOpen && state.session);
   document.body.classList.toggle("in-game-overlay", inGame);
   if (badge) badge.classList.toggle("hidden", !inGame);
-  if (titleEl && state.session) titleEl.textContent = state.session.title;
+  if (titleEl) titleEl.textContent = state.session ? state.session.title : "Menú rápido";
 }
 
 function setOverlay(open) {
@@ -213,16 +458,55 @@ function resumeFromOverlay() {
   if (state.session) call("focus_game");
 }
 
+const svgCircle = (text, fill, stroke, textColor = "#fff") =>
+  `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><text x="12" y="16" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11.5" font-weight="800" fill="${textColor}">${text}</text></svg>`;
+
+const svgBumper = (label) =>
+  `<svg class="g-svg wide" viewBox="0 0 38 24" aria-hidden="true"><rect x="1" y="3" width="36" height="18" rx="6" fill="#272430" stroke="#534C63" stroke-width="1.4"/><text x="19" y="15.8" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10.5" font-weight="800" fill="#F2EDE4">${label}</text></svg>`;
+
+const GLYPH_SVGS = {
+  ps: {
+    ok: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#1E1C24" stroke="#4D475C" stroke-width="1.4"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" stroke="#7EB6FF" stroke-width="2.3" stroke-linecap="round"/></svg>`,
+    back: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#1E1C24" stroke="#4D475C" stroke-width="1.4"/><circle cx="12" cy="12" r="4.6" fill="none" stroke="#F27D84" stroke-width="2.2"/></svg>`,
+    tab: `${svgBumper("L1")}<span class="g-sep">/</span>${svgBumper("R1")}`,
+    gs: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#1E1C24" stroke="#4D475C" stroke-width="1.4"/><rect x="7.8" y="7.8" width="8.4" height="8.4" rx="1.2" fill="none" stroke="#E599DC" stroke-width="2.1"/></svg>`,
+    clip: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="12" height="16" rx="5.5" fill="#1E1C24" stroke="#534C63" stroke-width="1.4"/><path d="M9.5 10l2.5-2.5L14.5 10M12 7.5v6" stroke="#C9A9F0" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="g-plus">+</span>${svgBumper("L1")}`,
+    menu: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#1E1C24" stroke="#6E3EA1" stroke-width="1.5"/><text x="12" y="15.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="8.8" font-weight="800" fill="#F2EDE4">PS</text></svg>`,
+  },
+  xbox: {
+    ok: svgCircle("A", "#214029", "#6BD47E", "#D6F6DC"),
+    back: svgCircle("B", "#472227", "#EB6B73", "#FDE0E3"),
+    tab: `${svgBumper("LB")}<span class="g-sep">/</span>${svgBumper("RB")}`,
+    gs: svgCircle("X", "#1D314B", "#68AEFF", "#DCEBFF"),
+    clip: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#1E1C24" stroke="#534C63" stroke-width="1.4"/><rect x="7" y="7.5" width="7" height="6" rx="1" fill="none" stroke="#F2EDE4" stroke-width="1.4"/><path d="M10 15.5h7v-6" fill="none" stroke="#F2EDE4" stroke-width="1.4" stroke-linecap="round"/></svg><span class="g-plus">+</span>${svgBumper("LB")}`,
+    menu: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#1E1C24" stroke="#6BD47E" stroke-width="1.5"/><path d="M8 7.5c2 1.8 4 4.2 4 9M16 7.5c-2 1.8-4 4.2-4 9" stroke="#F2EDE4" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>`,
+  },
+  switch: {
+    ok: svgCircle("A", "#2A2535", "#F2EDE4", "#F2EDE4"),
+    back: svgCircle("B", "#2A2535", "#B3ACBE", "#F2EDE4"),
+    tab: `${svgBumper("L")}<span class="g-sep">/</span>${svgBumper("R")}`,
+    gs: svgCircle("Y", "#2A2535", "#B3ACBE", "#F2EDE4"),
+    clip: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4" fill="#1E1C24" stroke="#534C63" stroke-width="1.5"/><circle cx="12" cy="12" r="4.5" fill="#B3ACBE"/></svg><span class="g-plus">+</span>${svgBumper("L")}`,
+    menu: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#1E1C24" stroke="#534C63" stroke-width="1.5"/><path d="M7.5 12.2L12 8.2l4.5 4V16h-9v-3.8z" fill="#F2EDE4"/></svg>`,
+  },
+  pc: {
+    ok: `<kbd class="g-key">Enter</kbd>`,
+    back: `<kbd class="g-key">Esc</kbd>`,
+    tab: `<kbd class="g-key">Tab</kbd>`,
+    gs: `<kbd class="g-key">X</kbd>`,
+    clip: `<kbd class="g-key">F10</kbd>`,
+    menu: `<kbd class="g-key">F12</kbd>`,
+  },
+};
+
 function updateGlyphs(layout) {
-  state.inputLayout = layout || "pc";
-  const map =
-    layout === "ps"
-      ? { ok: "✕", back: "○", tab: "L1 / R1", gs: "□", menu: "PS / Share+Options" }
-      : layout === "xbox"
-        ? { ok: "A", back: "B", tab: "LB / RB", gs: "X", menu: "Guide / View+Menu" }
-        : { ok: "Enter", back: "Esc", tab: "Tab", gs: "X", menu: "F10" };
+  const normalized = layout === "ps" || layout === "xbox" || layout === "switch" ? layout : "pc";
+  state.inputLayout = normalized;
+  document.body.dataset.input = normalized;
+  const map = GLYPH_SVGS[normalized];
   document.querySelectorAll("[data-g]").forEach((el) => {
-    el.textContent = map[el.dataset.g] || el.textContent;
+    const key = el.dataset.g;
+    if (map[key]) el.innerHTML = map[key];
   });
 }
 
@@ -238,25 +522,23 @@ function renderProfile() {
   document.documentElement.dataset.profile = p;
   document.body.dataset.profile = p;
   const label = p === "tv" ? "TV" : p === "mobile" ? "MÓVIL" : "PC";
-  const txt = $("txt-profile");
-  if (txt) txt.textContent = label;
-  const ico = $("ico-profile");
-  if (ico) ico.innerHTML = PROFILE_ICONS[p];
-  const ov = $("ov-profile");
-  if (ov) ov.textContent = label;
-  document.querySelectorAll("#view-modes [data-profile]").forEach((b) => {
+  if ($("txt-profile")) $("txt-profile").textContent = label;
+  if ($("ico-profile")) $("ico-profile").innerHTML = PROFILE_ICONS[p];
+  if ($("ov-profile")) $("ov-profile").textContent = label;
+  document.querySelectorAll("#view-system [data-profile]").forEach((b) => {
     b.classList.toggle("active", b.dataset.profile === p);
   });
 }
 
 function renderModes() {
-  document.querySelectorAll("#view-modes [data-mode]").forEach((b) => {
+  document.querySelectorAll("#view-system [data-mode]").forEach((b) => {
     b.classList.toggle("active", b.dataset.mode === state.mode);
   });
 }
 
 function renderControllers() {
   const dots = $("ctrl-dots");
+  if (!dots) return;
   dots.innerHTML = "";
   const count = state.controllers.length;
   for (let i = 0; i < 4; i++) {
@@ -291,6 +573,7 @@ function renderHero() {
     return;
   }
 
+  const isSteam = g.source === "steam" && Boolean(g.app_id);
   $("hero-source").textContent = g.source.toUpperCase();
   $("hero-state").textContent = g.installed ? "Instalado" : "No instalado";
   $("hero-state").classList.toggle("missing", !g.installed);
@@ -302,26 +585,61 @@ function renderHero() {
         ? `ROM · ${g.rom_path || ""}`
         : g.exec;
   $("btn-play").disabled = !g.installed;
-  $("txt-gs").textContent = state.gamescope ? "ON" : "OFF";
+
+  if (isSteam && isTauri) {
+    const gsCached = state.gamescopeByApp[g.app_id];
+    if (gsCached === undefined) {
+      $("txt-gs").textContent = "...";
+      refreshAppGamescope(g.app_id);
+    } else {
+      state.gamescope = Boolean(gsCached);
+      $("txt-gs").textContent = gsCached ? "ON" : "OFF";
+    }
+  } else {
+    $("txt-gs").textContent = state.gamescope ? "ON" : "OFF";
+  }
 
   const pBtn = $("btn-proton");
   const pTxt = $("txt-proton");
   if (pBtn && pTxt) {
-    const isSteam = g.source === "steam" && Boolean(g.app_id);
     pBtn.classList.toggle("hidden", !isSteam);
     if (isSteam) {
-      const curId = state.protonByApp[g.app_id];
-      if (curId === undefined) {
-        pTxt.textContent = "...";
-        refreshAppProton(g.app_id);
+      if (!isTauri) {
+        pTxt.textContent = "Auto";
       } else {
-        pTxt.textContent = protonLabelFor(curId);
+        const curId = state.protonByApp[g.app_id];
+        if (curId === undefined) {
+          pTxt.textContent = "...";
+          refreshAppProton(g.app_id);
+        } else {
+          pTxt.textContent = protonLabelFor(curId);
+        }
       }
     }
   }
 
   const art = imgUrl(g.hero || g.cover);
   bg.style.backgroundImage = art ? `url("${art}")` : "";
+}
+
+function updateShelfChrome() {
+  const shelf = $("games-shelf");
+  const frame = $("games-shelf-frame");
+  const counter = $("shelf-counter");
+  const list = state.games.filter((g) => state.filter === "all" || g.source === state.filter);
+  if (counter) {
+    if (list.length === 0) {
+      counter.textContent = "0 / 0";
+    } else {
+      const idx = list.findIndex((g) => g.id === state.selectedId);
+      counter.textContent = `${idx >= 0 ? idx + 1 : 1} / ${list.length}`;
+    }
+  }
+  if (shelf && frame) {
+    const maxScroll = Math.max(0, shelf.scrollWidth - shelf.clientWidth);
+    frame.classList.toggle("has-left", shelf.scrollLeft > 8);
+    frame.classList.toggle("has-right", maxScroll - shelf.scrollLeft > 8);
+  }
 }
 
 function renderShelf() {
@@ -331,9 +649,10 @@ function renderShelf() {
 
   if (list.length === 0) {
     const empty = document.createElement("div");
-    empty.style.cssText = "color: var(--muted); padding: 2rem 0.5rem;";
+    empty.style.cssText = "color: var(--text-muted); padding: 1.5rem 0.4rem;";
     empty.textContent = "No hay juegos en esta fuente.";
     shelf.appendChild(empty);
+    updateShelfChrome();
     return;
   }
 
@@ -384,6 +703,7 @@ function renderShelf() {
 
     shelf.appendChild(btn);
   }
+  requestAnimationFrame(updateShelfChrome);
 }
 
 function selectGame(id, scroll = false) {
@@ -392,7 +712,11 @@ function selectGame(id, scroll = false) {
   const changed = state.selectedId !== id;
   state.selectedId = id;
   if (changed) sfx.move();
-  state.gamescope = Boolean(g.use_gamescope);
+  if (g.source === "steam" && g.app_id && state.gamescopeByApp[g.app_id] !== undefined) {
+    state.gamescope = Boolean(state.gamescopeByApp[g.app_id]);
+  } else {
+    state.gamescope = Boolean(g.use_gamescope);
+  }
   renderHero();
   document.querySelectorAll(".game-tile").forEach((el) => {
     const sel = el.dataset.id === id;
@@ -400,8 +724,929 @@ function selectGame(id, scroll = false) {
     el.setAttribute("aria-selected", String(sel));
     if (sel && scroll) el.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
   });
+  updateShelfChrome();
 }
 
+async function refreshAppGamescope(appId) {
+  if (!isTauri || !appId) return;
+  const on = await call("get_app_gamescope", { appId });
+  state.gamescopeByApp[appId] = Boolean(on);
+  const g = selectedGame();
+  if (g && g.app_id === appId) {
+    state.gamescope = Boolean(on);
+    $("txt-gs").textContent = on ? "ON" : "OFF";
+  }
+}
+
+async function toggleGamescopeForSelected() {
+  const g = selectedGame();
+  if (!g) return;
+  const next = !state.gamescope;
+  if (g.source === "steam" && g.app_id) {
+    $("txt-gs").textContent = "...";
+    toast(`${next ? "Activando" : "Desactivando"} Gamescope en ${g.title}...`, 3200);
+    const applied = await call("set_app_gamescope", { appId: g.app_id, enable: next });
+    if (applied !== null) {
+      state.gamescopeByApp[g.app_id] = Boolean(applied);
+      state.gamescope = Boolean(applied);
+      $("txt-gs").textContent = applied ? "ON" : "OFF";
+      toast(`Gamescope en ${g.title}: ${applied ? "ON" : "OFF"} (Steam recargado)`);
+    } else {
+      $("txt-gs").textContent = state.gamescope ? "ON" : "OFF";
+    }
+    return;
+  }
+  state.gamescope = next;
+  g.use_gamescope = next;
+  $("txt-gs").textContent = next ? "ON" : "OFF";
+}
+
+// ── sane-rec (Clips) ─────────────────────────────────────────────────────────
+function renderSanerecStatus() {
+  const r = state.rec || {};
+  const pill = $("pill-rec");
+  const pillTxt = $("pill-rec-txt");
+  if (pill && pillTxt) {
+    pill.classList.toggle("rec", Boolean(r.is_recording));
+    pill.classList.toggle("live", Boolean(!r.is_recording && r.is_running));
+    pillTxt.textContent = r.is_recording
+      ? `REC ${fmtTime(r.recording_elapsed_secs)}`
+      : r.is_running
+        ? `Clips ${r.duration_secs}s`
+        : "Clips";
+  }
+
+  const dur = r.duration_secs || 30;
+  const buf = r.current_buffer_secs || 0;
+  const ram = Math.round(r.ram_usage_mb || 0);
+  const maxRam = r.max_memory_mb || 150;
+  const saveSecs = r.is_running && buf > 0 && buf < dur ? buf : dur;
+  if ($("txt-rec-save")) $("txt-rec-save").textContent = `Guardar ${saveSecs} s`;
+  if ($("txt-rec-record")) {
+    $("txt-rec-record").textContent = r.is_recording
+      ? `Parar (${fmtTime(r.recording_elapsed_secs)})`
+      : "Grabar";
+  }
+  if ($("ov-rec")) $("ov-rec").textContent = r.is_recording ? "Parar REC" : "Grabar";
+  if ($("txt-rec-replay")) {
+    $("txt-rec-replay").textContent = r.is_running ? `Búfer: ON (${buf}/${dur} s)` : "Búfer: OFF";
+  }
+  if ($("rec-summary")) {
+    const micTxt = `Mic clips: ${r.capture_mic ? "ON" : "OFF"}`;
+    const ramCapped = r.is_running && (r.ram_usage_mb || 0) >= maxRam * 0.88 && buf + 3 < dur;
+    if (!r.available) {
+      $("rec-summary").textContent = `sane-rec en espera · ${micTxt}. Pulsa «Búfer: ON» o «Grabar» para iniciarlo.`;
+    } else if (r.is_recording) {
+      $("rec-summary").textContent = `Grabando · ${fmtTime(r.recording_elapsed_secs)} · ${micTxt} · ${r.active_profile || "auto"}`;
+    } else if (ramCapped) {
+      $("rec-summary").textContent = `Tope RAM (${maxRam} MB) limita el búfer a ~${buf} s · ${ram}/${maxRam} MB · ${micTxt}`;
+    } else if (r.is_running) {
+      $("rec-summary").textContent = `Búfer: ${buf}/${dur} s · ${ram}/${maxRam} MB RAM · ${micTxt} · ${r.active_profile || "auto"}`;
+    } else {
+      $("rec-summary").textContent = `Búfer detenido · ${micTxt} · ${r.output_dir || "Replays"}`;
+    }
+  }
+  document.querySelectorAll(".dur-chip").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.recDur) === dur);
+  });
+}
+
+async function refreshSanerec() {
+  if (!isTauri) {
+    renderSanerecStatus();
+    return;
+  }
+  const st = await call("sanerec_status");
+  if (st) {
+    state.rec = st;
+    renderSanerecStatus();
+  }
+}
+
+function renderClips() {
+  const grid = $("clips-grid");
+  if (!grid) return;
+  grid.innerHTML = "";
+  const list = state.clips.filter((c) => {
+    if (state.clipFilter === "discord") return Boolean(c.is_discord);
+    if (state.clipFilter === "normal") return !c.is_discord;
+    return true;
+  });
+  if (!list.length) {
+    const empty = document.createElement("div");
+    empty.className = "dl-empty";
+    empty.textContent =
+      state.clipFilter === "discord"
+        ? "No hay clips comprimidos para Discord todavía."
+        : state.clipFilter === "normal"
+          ? "No hay clips originales en la carpeta de sane-rec."
+          : "Todavía no hay clips en la carpeta de sane-rec.";
+    grid.appendChild(empty);
+    return;
+  }
+
+  for (const clip of list) {
+    const btn = document.createElement("button");
+    btn.className = "clip-card";
+    const thumb = document.createElement("div");
+    thumb.className = "clip-thumb";
+    const src = imgUrl(clip.thumb_path);
+    if (src) {
+      const img = document.createElement("img");
+      img.src = src;
+      img.alt = clip.filename;
+      img.loading = "lazy";
+      thumb.appendChild(img);
+    } else {
+      const fb = document.createElement("div");
+      fb.className = "clip-thumb-fallback";
+      fb.textContent = "VIDEO MP4";
+      thumb.appendChild(fb);
+    }
+    if (clip.is_discord) {
+      const dBadge = document.createElement("span");
+      dBadge.className = "clip-discord-pill tabular-nums";
+      dBadge.textContent = `DISCORD · ${fmtBytes(clip.size_bytes)}`;
+      thumb.appendChild(dBadge);
+    }
+    if (clip.duration_sec) {
+      const dPill = document.createElement("span");
+      dPill.className = "clip-dur-pill tabular-nums";
+      dPill.textContent = fmtTime(clip.duration_sec);
+      thumb.appendChild(dPill);
+    }
+
+    const body = document.createElement("div");
+    body.className = "clip-body";
+    const name = document.createElement("div");
+    name.className = "clip-name";
+    name.textContent = clip.filename;
+    const meta = document.createElement("div");
+    meta.className = "clip-meta tabular-nums";
+    const twinNote =
+      !clip.is_discord && clip.discord_size_bytes
+        ? ` · + Discord ${fmtBytes(clip.discord_size_bytes)}`
+        : "";
+    meta.textContent = `${fmtDate(clip.modified_unix)} · ${fmtBytes(clip.size_bytes)}${twinNote}`;
+    body.append(name, meta);
+
+    btn.append(thumb, body);
+    btn.addEventListener("click", () => openClipModal(clip));
+    grid.appendChild(btn);
+  }
+}
+
+async function loadClips() {
+  const grid = $("clips-grid");
+  if (!grid) return;
+  if (!state.clipsLoaded) {
+    grid.innerHTML = '<div class="dl-empty">Cargando clips...</div>';
+  }
+  const res = isTauri ? await call("sanerec_list_clips", { limit: 96 }) : PREVIEW_CLIPS;
+  state.clips = Array.isArray(res) ? res : [];
+  state.clipsLoaded = true;
+  renderClips();
+}
+
+function renderClipVolume() {
+  const muted = Boolean(state.clipMuted || state.clipVolume <= 0.001);
+  const pct = muted ? 0 : Math.round(state.clipVolume * 100);
+  if ($("clip-vol-fill")) $("clip-vol-fill").style.width = `${pct}%`;
+  if ($("clip-vol-pct")) $("clip-vol-pct").textContent = `${pct}%`;
+  const muteBtn = $("clip-btn-mute");
+  if (muteBtn) {
+    muteBtn.innerHTML = muted ? SFX_ICON_OFF : SFX_ICON_ON;
+    muteBtn.title = muted ? "Activar audio" : "Silenciar";
+    muteBtn.setAttribute("aria-label", muted ? "Activar audio del clip" : "Silenciar clip");
+  }
+  const video = $("clip-video");
+  if (video) {
+    if (Math.abs(video.volume - state.clipVolume) > 0.005) video.volume = state.clipVolume;
+    if (video.muted !== state.clipMuted) video.muted = state.clipMuted;
+  }
+}
+
+function setClipVolume(nextVol, unmute = false) {
+  const clamped = Math.max(0, Math.min(1, Math.round(nextVol * 100) / 100));
+  state.clipVolume = clamped;
+  if (unmute && clamped > 0) state.clipMuted = false;
+  try { localStorage.setItem("sane-clip-volume", String(clamped)); } catch {}
+  renderClipVolume();
+}
+
+function toggleClipMute() {
+  state.clipMuted = !state.clipMuted;
+  renderClipVolume();
+}
+
+async function openClipModal(clip, preserveTime = false) {
+  if (!clip) return;
+  const video = $("clip-video");
+  const prevTime = preserveTime ? video.currentTime || 0 : 0;
+  state.activeClip = clip;
+  state.clipModalOpen = true;
+  $("clip-modal-title").textContent = clip.filename;
+  const parts = [fmtBytes(clip.size_bytes)];
+  if (clip.duration_sec) parts.push(fmtTime(clip.duration_sec));
+  if (clip.is_discord) {
+    parts.push("Versión Discord");
+  } else if (clip.discord_size_bytes) {
+    parts.push(`Discord: ${fmtBytes(clip.discord_size_bytes)}`);
+  }
+  $("clip-modal-meta").textContent = parts.join(" · ");
+
+  const varBtn = $("clip-btn-variant");
+  if (varBtn) {
+    if (clip.pair_path) {
+      const sz = clip.pair_size_bytes ? ` (${fmtBytes(clip.pair_size_bytes)})` : "";
+      varBtn.textContent = clip.is_discord ? `Ver Original${sz}` : `Ver Discord${sz}`;
+      varBtn.classList.remove("hidden");
+    } else {
+      varBtn.classList.add("hidden");
+    }
+  }
+
+  video.pause();
+  video.removeAttribute("src");
+  renderClipVolume();
+  $("clip-btn-play").textContent = "Pausar";
+  $("clip-modal").classList.remove("hidden");
+  if (!preserveTime) sfx.overlayOpen();
+  requestAnimationFrame(() => focusEl(preserveTime ? $("clip-btn-variant") : $("clip-btn-play")));
+
+  let src = imgUrl(clip.path);
+  if (isTauri) {
+    const streamUrl = await call("sanerec_clip_stream_url", { path: clip.path });
+    if (typeof streamUrl === "string" && streamUrl.startsWith("http://127.0.0.1:")) {
+      src = streamUrl;
+    }
+  }
+  if (!state.clipModalOpen || state.activeClip?.path !== clip.path) return;
+  video.src = src;
+  video.load();
+  if (prevTime > 0) {
+    video.addEventListener("loadedmetadata", () => {
+      try { video.currentTime = Math.min(prevTime, video.duration || prevTime); } catch {}
+    }, { once: true });
+  }
+  video.play().catch(() => {});
+}
+
+function switchClipVariant() {
+  const cur = state.activeClip;
+  if (!cur || !cur.pair_path) return;
+  const target = state.clips.find((c) => c.path === cur.pair_path);
+  if (target) {
+    openClipModal(target, true);
+    return;
+  }
+  const fname = cur.pair_path.split("/").pop() || "clip.mp4";
+  openClipModal(
+    {
+      filename: fname,
+      path: cur.pair_path,
+      discord_path: cur.is_discord ? cur.path : cur.pair_path,
+      size_bytes: cur.pair_size_bytes || 0,
+      discord_size_bytes: cur.is_discord ? cur.size_bytes : cur.pair_size_bytes,
+      duration_sec: cur.duration_sec,
+      is_discord: !cur.is_discord,
+      pair_path: cur.path,
+      pair_size_bytes: cur.size_bytes,
+    },
+    true
+  );
+}
+
+function closeClipModal(restoreFocus = true) {
+  if (!state.clipModalOpen) return;
+  const video = $("clip-video");
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  state.clipModalOpen = false;
+  state.activeClip = null;
+  $("clip-modal").classList.add("hidden");
+  sfx.overlayClose();
+  if (restoreFocus) requestAnimationFrame(() => focusPrimaryForTab());
+}
+
+function makeAvatarChip(member, small = false) {
+  const chip = document.createElement("span");
+  chip.className = `avatar-chip${small ? " sm" : ""}${member?.speaking ? " speaking" : ""}`;
+  chip.title = member?.name || "";
+  const url = String(member?.avatar_url || "");
+  if (/^https?:\/\//.test(url)) {
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = member?.name || "";
+    img.loading = "lazy";
+    img.addEventListener("error", () => {
+      chip.textContent = (member?.name || "?").slice(0, 1).toUpperCase();
+    });
+    chip.appendChild(img);
+  } else {
+    chip.textContent = (member?.name || "?").slice(0, 1).toUpperCase();
+  }
+  return chip;
+}
+
+function activeRemoteVoiceChannel() {
+  const v = state.vesktop || {};
+  const list = Array.isArray(v.voice_channels) ? v.voice_channels : [];
+  return list.find((c) => Number(c.member_count || 0) > 0 && c.id !== v.channel_id) || null;
+}
+
+function renderHomeWidgets() {
+  const sf = state.sf || {};
+  const musicWidget = $("widget-music");
+  const showMusicWidget = state.tab === "games" && Boolean(sf.available && sf.title);
+  if (musicWidget) {
+    musicWidget.classList.toggle("hidden", !showMusicWidget);
+    if (showMusicWidget) {
+      $("hw-sf-title").textContent = sf.title || "Sin reproducción";
+      $("hw-sf-artist").textContent = sf.artist || "Spotifast";
+      const dur = sf.duration_sec || 0;
+      const pos = sf.position_sec || 0;
+      $("hw-sf-fill").style.width = dur > 0 ? `${Math.min(100, (pos / dur) * 100)}%` : "0%";
+      const art = imgUrl(sf.art_url);
+      if (art) {
+        $("hw-sf-art").src = art;
+        $("hw-sf-art").classList.remove("hidden");
+        $("hw-sf-fb").classList.add("hidden");
+      } else {
+        $("hw-sf-art").classList.add("hidden");
+        $("hw-sf-fb").classList.remove("hidden");
+      }
+      $("hw-sf-play").innerHTML = sf.playing
+        ? '<svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'
+        : '<svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+    }
+  }
+
+  const mini = $("mini-music");
+  if (mini) {
+    const showMini = Boolean(sf.available && sf.title) && !showMusicWidget;
+    mini.classList.toggle("hidden", !showMini);
+    if (showMini) $("mini-text").textContent = `${sf.title}${sf.artist ? " · " + sf.artist : ""}`;
+  }
+
+  const v = state.vesktop || {};
+  const voiceWidget = $("widget-voice");
+  const liveCh = !v.in_voice ? activeRemoteVoiceChannel() : null;
+  const showVoiceWidget = state.tab === "games" && Boolean(v.in_voice || liveCh);
+  if (voiceWidget) {
+    voiceWidget.classList.toggle("hidden", !showVoiceWidget);
+    if (showVoiceWidget) {
+      const avBox = $("hw-voice-avatars");
+      avBox.innerHTML = "";
+      if (v.in_voice) {
+        $("hw-voice-title").textContent = v.channel_name || "En voz";
+        $("hw-voice-sub").textContent = v.guild_name || "Vesktop";
+        (v.members || []).slice(0, 4).forEach((m) => avBox.appendChild(makeAvatarChip(m, true)));
+        $("hw-vk-mute").classList.remove("hidden");
+        $("hw-vk-deaf").classList.remove("hidden");
+        $("hw-vk-mute").textContent = v.self_mute ? "Mute" : "Mic";
+        $("hw-vk-deaf").textContent = v.self_deaf ? "Deaf" : "Audio";
+        $("hw-vk-main").textContent = "Colgar";
+        $("hw-vk-main").className = "hw-btn danger";
+        $("hw-vk-main").dataset.ch = "";
+      } else if (liveCh) {
+        $("hw-voice-title").textContent = liveCh.name;
+        $("hw-voice-sub").textContent = `${liveCh.guild_name} · ${liveCh.member_count} en voz`;
+        (liveCh.members || []).slice(0, 4).forEach((m) => avBox.appendChild(makeAvatarChip(m, true)));
+        $("hw-vk-mute").classList.add("hidden");
+        $("hw-vk-deaf").classList.add("hidden");
+        $("hw-vk-main").textContent = "Unirse";
+        $("hw-vk-main").className = "hw-btn primary";
+        $("hw-vk-main").dataset.ch = liveCh.id;
+      }
+    }
+  }
+}
+
+// ── Vesktop (Voz estilo Xbox Discord) ────────────────────────────────────────
+function renderVesktop() {
+  const v = state.vesktop || {};
+  const connected = Boolean(v.bridge_connected);
+  const pill = $("pill-vesktop");
+  const pillTxt = $("pill-vesktop-txt");
+  if (pill && pillTxt) {
+    pill.classList.toggle("hidden", !v.in_voice);
+    pill.classList.toggle("live", Boolean(v.in_voice && !v.self_mute));
+    pill.classList.toggle("rec", Boolean(v.in_voice && v.self_mute));
+    pillTxt.textContent = v.in_voice
+      ? `${v.channel_name || "Voz"}${v.self_mute ? " · MUTE" : ""}`
+      : "Voz";
+  }
+
+  $("txt-voice-hud").textContent = state.voiceHudEnabled ? "ON" : "OFF";
+  if ($("ov-voice-hud")) $("ov-voice-hud").textContent = state.voiceHudEnabled ? "ON" : "OFF";
+  if ($("ov-vk-mute")) {
+    $("ov-vk-mute").textContent = connected
+      ? v.self_mute ? "Mic: MUTE" : "Mic: ON"
+      : "Vesktop Mic";
+  }
+  if ($("ov-vk-deaf")) {
+    $("ov-vk-deaf").textContent = connected
+      ? v.self_deaf ? "Audio: DEAF" : "Audio: ON"
+      : "Vesktop Audio";
+  }
+
+  $("btn-vk-mute").textContent = connected
+    ? v.self_mute ? "Micrófono: MUTE" : "Micrófono: ON"
+    : "Alternar micrófono";
+  $("btn-vk-deaf").textContent = connected
+    ? v.self_deaf ? "Audio: DEAF" : "Audio: ON"
+    : "Alternar audio";
+  $("btn-vk-disconnect").disabled = connected ? !v.in_voice : false;
+
+  $("voice-channel-title").textContent = v.in_voice
+    ? v.channel_name || "En llamada"
+    : v.running
+      ? "Sin llamada activa"
+      : "Vesktop cerrado";
+  $("voice-guild-sub").textContent = v.in_voice
+    ? v.guild_name || "Llamada directa"
+    : connected
+      ? "Elige un servidor y canal de voz a la derecha para entrar."
+      : "Funcionando con atajos nativos de Vesktop (--run-shortcut).";
+  $("voice-badge").textContent = v.in_voice ? "EN VOZ" : v.running ? "ACTIVO" : "OFF";
+
+  // Caja técnica visible si no está conectado o si Vesktop corre un puente antiguo.
+  const bridgeBox = $("voice-bridge-box");
+  const needsRestart = Boolean(v.bridge_outdated || (v.bridge_active_in_config && !connected));
+  if (bridgeBox) {
+    bridgeBox.classList.toggle("hidden", connected && !v.bridge_outdated);
+  }
+  const bridgeTag = $("bridge-status-tag");
+  const bridgeDesc = $("bridge-desc");
+  const restartBtn = $("btn-vesktop-restart");
+  const actBtn = $("btn-bridge-activate");
+  const deactBtn = $("btn-bridge-deactivate");
+  if (needsRestart) {
+    if (bridgeTag) bridgeTag.textContent = "REINICIO PENDIENTE";
+    if (bridgeDesc) bridgeDesc.textContent = "Vesktop está ejecutando una versión anterior del puente — reinícialo con un clic para ver tus servidores e iconos en orden.";
+    restartBtn?.classList.remove("hidden");
+    actBtn?.classList.add("hidden");
+    deactBtn?.classList.remove("hidden");
+  } else if (!connected) {
+    if (bridgeTag) bridgeTag.textContent = "SOLO ATAJOS";
+    if (bridgeDesc) bridgeDesc.textContent = "Activa el puente local (backup automático de state.json) para ver amigos, iconos y canales en orden.";
+    restartBtn?.classList.add("hidden");
+    actBtn?.classList.remove("hidden");
+    if (actBtn) actBtn.textContent = "Activar puente Vesktop";
+    deactBtn?.classList.add("hidden");
+  }
+  if ($("sys-bridge-sub")) {
+    $("sys-bridge-sub").textContent = connected && !v.bridge_outdated
+      ? `Conectado en tiempo real con Vesktop (v${v.bridge_version || "2.2.0"}).`
+      : needsRestart
+        ? "Puente actualizado — reinicia Vesktop para aplicar orden e iconos."
+        : "No activado (usando --run-shortcut).";
+  }
+
+  // Participantes de llamada actual con avatares circulares
+  const membersEl = $("voice-members");
+  if (membersEl) {
+    membersEl.innerHTML = "";
+    const members = Array.isArray(v.members) ? v.members : [];
+    if (!members.length) {
+      const empty = document.createElement("div");
+      empty.className = "dl-empty";
+      empty.textContent = connected
+        ? "No hay participantes en voz ahora mismo."
+        : "Activa el puente SaneConsoleBridge para ver quién habla en el canal.";
+      membersEl.appendChild(empty);
+    } else {
+      for (const m of members) {
+        const row = document.createElement("div");
+        row.className = `member-row${m.speaking ? " speaking" : ""}`;
+
+        const info = document.createElement("div");
+        info.className = "member-info";
+        info.appendChild(makeAvatarChip(m, false));
+        const nameEl = document.createElement("span");
+        nameEl.className = "member-name";
+        nameEl.textContent = m.is_self ? `${m.name} (tú)` : m.name;
+        info.appendChild(nameEl);
+
+        const right = document.createElement("div");
+        right.className = "member-tags";
+        if (m.mute) {
+          const t = document.createElement("span");
+          t.className = "dl-badge";
+          t.textContent = "MUTE";
+          right.appendChild(t);
+        }
+        if (m.deaf) {
+          const t = document.createElement("span");
+          t.className = "dl-badge";
+          t.textContent = "DEAF";
+          right.appendChild(t);
+        }
+        if (!m.is_self && connected) {
+          const volWrap = document.createElement("div");
+          volWrap.className = "member-vol";
+          const minus = document.createElement("button");
+          minus.className = "vol-mini";
+          minus.textContent = "−";
+          minus.addEventListener("click", () =>
+            vesktopCmd("set_user_volume", { userId: m.id, volume: Math.max(0, (m.volume || 100) - 10) })
+          );
+          const pct = document.createElement("span");
+          pct.className = "tabular-nums";
+          pct.style.fontSize = "0.74rem";
+          pct.textContent = `${Math.round(m.volume || 100)}%`;
+          const plus = document.createElement("button");
+          plus.className = "vol-mini";
+          plus.textContent = "+";
+          plus.addEventListener("click", () =>
+            vesktopCmd("set_user_volume", { userId: m.id, volume: Math.min(200, (m.volume || 100) + 10) })
+          );
+          volWrap.append(minus, pct, plus);
+          right.appendChild(volWrap);
+        }
+        row.append(info, right);
+        membersEl.appendChild(row);
+      }
+    }
+  }
+
+  // Bloque "En voz ahora" (canales con gente en cualquier servidor)
+  const liveSec = $("voice-live-section");
+  const liveList = $("voice-live-list");
+  const liveChannels = (Array.isArray(v.voice_channels) ? v.voice_channels : []).filter(
+    (c) => Number(c.member_count || 0) > 0 && c.id !== v.channel_id
+  );
+  if (liveSec && liveList) {
+    liveSec.classList.toggle("hidden", !liveChannels.length);
+    liveList.innerHTML = "";
+    for (const ch of liveChannels.slice(0, 6)) {
+      const btn = document.createElement("button");
+      btn.className = "channel-row";
+      const meta = document.createElement("div");
+      meta.className = "channel-meta";
+      const strong = document.createElement("strong");
+      strong.textContent = ch.name;
+      const sub = document.createElement("span");
+      sub.textContent = ch.guild_name || "Servidor";
+      meta.append(strong, sub);
+
+      const right = document.createElement("div");
+      right.className = "ch-right";
+      const avs = document.createElement("div");
+      avs.className = "ch-avatars";
+      (ch.members || []).slice(0, 4).forEach((m) => avs.appendChild(makeAvatarChip(m, true)));
+      const tag = document.createElement("span");
+      tag.className = "meta-live tabular-nums";
+      tag.textContent = `${ch.member_count}`;
+      right.append(avs, tag);
+
+      btn.append(meta, right);
+      btn.addEventListener("click", () => vesktopCmd("join_voice", { channelId: ch.id }));
+      liveList.appendChild(btn);
+    }
+  }
+
+  // Selector de servidores en orden real de Vesktop (SortedGuildStore)
+  const guildStrip = $("voice-guild-strip");
+  const chEl = $("voice-channels");
+  const chHead = $("voice-channels-head");
+  const guilds = Array.isArray(v.guilds) ? v.guilds : [];
+
+  if (guilds.length > 0) {
+    if (!state.selectedGuildId || !guilds.some((g) => g.id === state.selectedGuildId)) {
+      const activeGuild = guilds.find((g) => g.channels?.some((c) => c.id === v.channel_id));
+      state.selectedGuildId = activeGuild ? activeGuild.id : guilds[0].id;
+    }
+  }
+
+  if (guildStrip) {
+    guildStrip.innerHTML = "";
+    if (!guilds.length) {
+      const empty = document.createElement("div");
+      empty.className = "dl-empty";
+      empty.textContent = connected
+        ? "No se encontraron servidores con canales de voz."
+        : "Reinicia Vesktop tras actualizar el puente para ver tus servidores en orden.";
+      guildStrip.appendChild(empty);
+    } else {
+      for (const g of guilds) {
+        const pillBtn = document.createElement("button");
+        pillBtn.className = `guild-pill${g.id === state.selectedGuildId ? " active" : ""}`;
+        pillBtn.title = g.name;
+        pillBtn.setAttribute("role", "tab");
+        pillBtn.setAttribute("aria-selected", String(g.id === state.selectedGuildId));
+        if (g.icon_url) {
+          const img = document.createElement("img");
+          img.src = g.icon_url;
+          img.alt = g.name;
+          img.loading = "lazy";
+          img.addEventListener("error", () => { pillBtn.textContent = g.acronym || g.name.slice(0, 2); });
+          pillBtn.appendChild(img);
+        } else {
+          pillBtn.textContent = g.acronym || g.name.slice(0, 3);
+        }
+        if (Number(g.active_voice_count || 0) > 0) {
+          const dot = document.createElement("span");
+          dot.className = "guild-dot tabular-nums";
+          dot.textContent = String(g.active_voice_count);
+          pillBtn.appendChild(dot);
+        }
+        pillBtn.addEventListener("click", () => {
+          state.selectedGuildId = g.id;
+          renderVesktop();
+        });
+        guildStrip.appendChild(pillBtn);
+      }
+    }
+  }
+
+  if (chEl) {
+    chEl.innerHTML = "";
+    const curGuild = guilds.find((g) => g.id === state.selectedGuildId) || null;
+    const channelsToShow = curGuild
+      ? curGuild.channels || []
+      : Array.isArray(v.voice_channels) ? v.voice_channels : [];
+    if (chHead) {
+      chHead.textContent = curGuild
+        ? `Canales · ${curGuild.name}`
+        : "Canales de voz";
+    }
+    if (!channelsToShow.length) {
+      const empty = document.createElement("div");
+      empty.className = "dl-empty";
+      empty.textContent = connected
+        ? "Sin canales de voz en este servidor."
+        : "Disponible al activar el puente.";
+      chEl.appendChild(empty);
+    } else {
+      for (const ch of channelsToShow) {
+        const btn = document.createElement("button");
+        btn.className = `channel-row${v.channel_id === ch.id ? " active" : ""}`;
+        const meta = document.createElement("div");
+        meta.className = "channel-meta";
+        const strong = document.createElement("strong");
+        strong.textContent = ch.name;
+        const sub = document.createElement("span");
+        sub.textContent = ch.guild_name || curGuild?.name || "Servidor";
+        meta.append(strong, sub);
+
+        const right = document.createElement("div");
+        right.className = "ch-right";
+        if (Array.isArray(ch.members) && ch.members.length > 0) {
+          const avs = document.createElement("div");
+          avs.className = "ch-avatars";
+          ch.members.slice(0, 4).forEach((m) => avs.appendChild(makeAvatarChip(m, true)));
+          right.appendChild(avs);
+        }
+        const count = document.createElement("span");
+        count.className = `tabular-nums ${ch.member_count > 0 ? "meta-live" : "meta-state"}`;
+        count.textContent = ch.member_count > 0 ? `${ch.member_count} en voz` : "Vacío";
+        right.appendChild(count);
+
+        btn.append(meta, right);
+        btn.addEventListener("click", () => vesktopCmd("join_voice", { channelId: ch.id }));
+        chEl.appendChild(btn);
+      }
+    }
+  }
+
+  renderHomeWidgets();
+}
+
+// ── Actualizaciones Arch / CachyOS (cachy-update) ────────────────────────────
+const UPDATE_LOG_MAX_LINES = 180;
+
+function diskShortLabel(libPath) {
+  const s = String(libPath || "");
+  if (s.includes("/.local/share/Steam") || s.startsWith("/home/")) return "SSD";
+  const parts = s.split("/").filter(Boolean);
+  return parts[parts.length - 1] || "Disco";
+}
+
+function renderUpdates() {
+  const u = state.updates || {};
+  const total = Number(u.total || 0);
+  const pill = $("pill-updates");
+  const pillTxt = $("pill-updates-txt");
+  if (pill && pillTxt) {
+    pill.classList.toggle("hidden", total === 0);
+    pillTxt.textContent = total === 1 ? "1 act." : `${total} act.`;
+  }
+
+  const titleEl = $("upd-title");
+  const subEl = $("upd-sub");
+  const listEl = $("upd-list");
+  if (!titleEl || !subEl || !listEl) return;
+
+  titleEl.textContent =
+    total === 0
+      ? "Sistema al día"
+      : total === 1
+        ? "1 actualización pendiente"
+        : `${total} actualizaciones pendientes`;
+
+  const breakdown = [];
+  if (u.pacman_count) breakdown.push(`${u.pacman_count} pacman`);
+  if (u.aur_count) breakdown.push(`${u.aur_count} AUR`);
+  if (u.flatpak_count) breakdown.push(`${u.flatpak_count} Flatpak`);
+  const metaParts = [];
+  if (breakdown.length) metaParts.push(breakdown.join(" · "));
+  if (u.last_checked) metaParts.push(`Revisado: ${u.last_checked}`);
+  if (u.last_run) metaParts.push(`Última: ${u.last_run}`);
+  subEl.textContent = metaParts.join(" · ") || "Sin datos previos de cachy-update.";
+
+  listEl.innerHTML = "";
+  const pkgs = Array.isArray(u.packages) ? u.packages : [];
+  if (!pkgs.length) {
+    listEl.innerHTML = '<div class="dl-empty">No hay paquetes pendientes según cachy-update.</div>';
+    return;
+  }
+  for (const pkg of pkgs.slice(0, 60)) {
+    const row = document.createElement("div");
+    row.className = "upd-row";
+    const name = document.createElement("strong");
+    name.textContent = pkg.name;
+    const ver = document.createElement("span");
+    ver.className = "upd-ver tabular-nums";
+    ver.textContent = pkg.old_ver ? `${pkg.old_ver} → ${pkg.new_ver}` : pkg.new_ver;
+    const src = document.createElement("span");
+    src.className = "dl-badge";
+    src.textContent = String(pkg.source || "pacman").toUpperCase();
+    row.append(name, ver, src);
+    listEl.appendChild(row);
+  }
+}
+
+function packagesLookLikeReboot(pkgs) {
+  return (pkgs || []).some((p) => {
+    const n = String(p?.name || "").toLowerCase();
+    return (
+      n === "linux" ||
+      n.startsWith("linux-cachyos") ||
+      n.startsWith("linux-zen") ||
+      n.startsWith("linux-lts") ||
+      n === "systemd" ||
+      n.startsWith("systemd-boot") ||
+      n === "glibc" ||
+      n === "mesa" ||
+      n === "amd-ucode" ||
+      n === "intel-ucode"
+    );
+  });
+}
+
+function appendUpdateLog(line) {
+  const el = $("upd-log");
+  if (!el || !line) return;
+  const lines = el.textContent ? el.textContent.split("\n") : [];
+  lines.push(line);
+  if (lines.length > UPDATE_LOG_MAX_LINES) {
+    lines.splice(0, lines.length - UPDATE_LOG_MAX_LINES);
+  }
+  el.textContent = lines.join("\n");
+  el.scrollTop = el.scrollHeight;
+}
+
+async function openUpdateModal() {
+  const u = state.updates || {};
+  const pkgs = Array.isArray(u.packages) ? u.packages : [];
+  const total = Number(u.total || pkgs.length || 0);
+  const parts = [];
+  if (u.pacman_count) parts.push(`${u.pacman_count} pacman`);
+  if (u.aur_count) parts.push(`${u.aur_count} AUR`);
+  if (u.flatpak_count) parts.push(`${u.flatpak_count} Flatpak`);
+  $("upd-modal-title").textContent =
+    total > 0 ? `Actualizar ${total} paquete${total === 1 ? "" : "s"}` : "Actualizar CachyOS";
+  $("upd-modal-meta").textContent = parts.length ? parts.join(" · ") : "Sincronizar repositorios con pacman";
+
+  state.updateNeedsReboot = packagesLookLikeReboot(pkgs);
+  $("upd-reboot-banner").classList.toggle("hidden", !state.updateNeedsReboot);
+  $("btn-upd-reboot").classList.add("hidden");
+  $("upd-auth-error").classList.add("hidden");
+  $("upd-pass-input").value = "";
+  $("upd-stage").textContent = "Listo para iniciar";
+  $("upd-pct").textContent = "0%";
+  $("upd-progress-fill").style.width = "0%";
+  $("upd-log").textContent = "";
+  $("btn-upd-start").disabled = false;
+  $("btn-upd-close").disabled = false;
+  $("btn-upd-close-x").disabled = false;
+
+  const needSudo = isTauri ? Boolean(await call("updates_needs_sudo")) : true;
+  state.updateNeedsSudo = needSudo;
+  $("upd-auth-box").classList.toggle("hidden", !needSudo);
+
+  state.updateModalOpen = true;
+  $("update-modal").classList.remove("hidden");
+  sfx.overlayOpen();
+  requestAnimationFrame(() =>
+    focusEl(needSudo ? $("upd-pass-input") : $("btn-upd-start"))
+  );
+}
+
+function closeUpdateModal(restoreFocus = true) {
+  if (state.updating || !state.updateModalOpen) return;
+  state.updateModalOpen = false;
+  $("update-modal").classList.add("hidden");
+  sfx.overlayClose();
+  if (restoreFocus) requestAnimationFrame(() => focusEl($("btn-upd-launch")));
+}
+
+async function startNativeUpdate() {
+  if (state.updating) return;
+  const pw = $("upd-pass-input").value || "";
+  if (state.updateNeedsSudo && !pw) {
+    $("upd-auth-error").textContent = "Ingresa tu contraseña sudo (o pulsa Teclado en pantalla).";
+    $("upd-auth-error").classList.remove("hidden");
+    focusEl($("upd-pass-input"));
+    return;
+  }
+  $("upd-auth-error").classList.add("hidden");
+  state.updating = true;
+  $("btn-upd-start").disabled = true;
+  $("btn-upd-close").disabled = true;
+  $("btn-upd-close-x").disabled = true;
+  $("btn-upd-reboot").classList.add("hidden");
+  $("upd-stage").textContent = "Iniciando actualización…";
+  $("upd-pct").textContent = "2%";
+  $("upd-progress-fill").style.width = "2%";
+  $("upd-log").textContent = "";
+
+  if (!isTauri) {
+    appendUpdateLog("[preview] Simulando pacman -Syu…");
+    state.updating = false;
+    $("btn-upd-start").disabled = false;
+    $("btn-upd-close").disabled = false;
+    $("btn-upd-close-x").disabled = false;
+    $("upd-stage").textContent = "Listo (preview)";
+    $("upd-pct").textContent = "100%";
+    $("upd-progress-fill").style.width = "100%";
+    return;
+  }
+
+  try {
+    const res = await invoke("updates_run_native", {
+      password: state.updateNeedsSudo ? pw : null,
+    });
+    $("upd-pass-input").value = "";
+    if (res) {
+      state.updates = res;
+      renderUpdates();
+    }
+  } catch (err) {
+    const msg = String(err || "Error al actualizar");
+    appendUpdateLog(msg);
+    $("upd-stage").textContent = "Error";
+    if (msg.toLowerCase().includes("contraseña")) {
+      $("upd-auth-error").textContent = msg;
+      $("upd-auth-error").classList.remove("hidden");
+      $("upd-pass-input").value = "";
+    }
+  } finally {
+    state.updating = false;
+    $("btn-upd-start").disabled = false;
+    $("btn-upd-close").disabled = false;
+    $("btn-upd-close-x").disabled = false;
+  }
+}
+
+async function refreshUpdates() {
+  if (!isTauri) {
+    state.updates = PREVIEW_UPDATES;
+    renderUpdates();
+    return;
+  }
+  const st = await call("updates_status");
+  if (st) {
+    state.updates = st;
+    renderUpdates();
+  }
+}
+
+async function refreshVesktop() {
+  if (!isTauri) {
+    state.vesktop = PREVIEW_VESKTOP;
+    renderVesktop();
+    return;
+  }
+  const st = await call("vesktop_status");
+  if (st) {
+    state.vesktop = st;
+    renderVesktop();
+  }
+}
+
+async function vesktopCmd(action, extra = {}) {
+  const st = await call("vesktop_action", { action, ...extra });
+  if (st) {
+    state.vesktop = st;
+    renderVesktop();
+  }
+}
+
+// ── Media ────────────────────────────────────────────────────────────────────
 const MEDIA_EMBLEMS = {
   youtube: `
     <svg viewBox="0 0 96 96" fill="none" aria-hidden="true">
@@ -447,15 +1692,15 @@ function renderMedia() {
   }
 }
 
+// ── Downloads ────────────────────────────────────────────────────────────────
 const PREVIEW_DOWNLOADS = {
   disks: [
-    { label: "SSD Principal", mount: "/", free_gb: 312.4, total_gb: 1000 },
-    { label: "Biblioteca Juegos", mount: "/mnt/games", free_gb: 842.1, total_gb: 2000 },
+    { label: "SSD Principal", mount: "/", free_gb: 234, total_gb: 300 },
+    { label: "BigCabezon", mount: "/mnt/BigCabezon", free_gb: 409, total_gb: 458 },
   ],
   downloads: [
-    { name: "Hades II", app_id: "1145350", progress: 64, downloaded_gb: 8.4, total_gb: 13.0, state: "downloading" },
-    { name: "Balatro", app_id: "2379780", progress: 100, downloaded_gb: 0.3, total_gb: 0.3, state: "installed" },
     { name: "Cyberpunk 2077", app_id: "1091500", progress: 100, downloaded_gb: 72.9, total_gb: 72.9, state: "installed" },
+    { name: "Sonic Mania", app_id: "584400", progress: 100, downloaded_gb: 0.4, total_gb: 0.4, state: "installed" },
   ],
 };
 
@@ -475,10 +1720,7 @@ function normalizeDownloads(payload) {
       }
     }
   }
-  return {
-    disks: Array.isArray(disks) ? disks : [],
-    items: Array.isArray(items) ? items : [],
-  };
+  return { disks: Array.isArray(disks) ? disks : [], items: Array.isArray(items) ? items : [] };
 }
 
 function fmtGb(value) {
@@ -487,17 +1729,93 @@ function fmtGb(value) {
   return n >= 100 ? Math.round(n).toString() : n.toFixed(1).replace(/\.0$/, "");
 }
 
+function fmtEta(sec) {
+  if (!Number.isFinite(sec) || sec <= 0) return "";
+  if (sec < 60) return `~${Math.round(sec)} s`;
+  if (sec < 3600) return `~${Math.round(sec / 60)} min`;
+  return `~${(sec / 3600).toFixed(1)} h`;
+}
+
+function makeThumbEl(coverUrl, className, fallbackText) {
+  const box = document.createElement("div");
+  box.className = className;
+  const src = imgUrl(coverUrl || "");
+  if (src) {
+    const img = document.createElement("img");
+    img.src = src;
+    img.alt = "";
+    img.loading = "lazy";
+    img.addEventListener("error", () => { box.innerHTML = `<span>${fallbackText}</span>`; });
+    box.appendChild(img);
+  } else {
+    box.innerHTML = `<span>${fallbackText}</span>`;
+  }
+  return box;
+}
+
+function openDlGameModal(item) {
+  if (!item) return;
+  state.activeDlGame = item;
+  state.dlGameModalOpen = true;
+  $("dl-game-title").textContent = item.name || `App ${item.app_id}`;
+  const diskText = Number(item.size_on_disk || 0) > 0 ? fmtBytes(item.size_on_disk) : "—";
+  $("dl-game-meta").textContent = `Steam App ${item.app_id} · ${diskText} · ${diskShortLabel(item.library_path)}`;
+  $("dl-game-modal").classList.remove("hidden");
+  sfx.overlayOpen();
+  requestAnimationFrame(() => focusEl($("dl-game-play")));
+}
+
+function closeDlGameModal(restoreFocus = true) {
+  if (!state.dlGameModalOpen) return;
+  state.dlGameModalOpen = false;
+  state.activeDlGame = null;
+  $("dl-game-modal").classList.add("hidden");
+  sfx.overlayClose();
+  if (restoreFocus) requestAnimationFrame(() => focusPrimaryForTab());
+}
+
+function setDlSource(src) {
+  state.dlSource = src === "epic" ? "epic" : "steam";
+  document.querySelectorAll("[data-dl-source]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.dlSource === state.dlSource);
+  });
+  $("dl-steam-pane")?.classList.toggle("hidden", state.dlSource !== "steam");
+  $("dl-epic-pane")?.classList.toggle("hidden", state.dlSource !== "epic");
+  const q = $("dl-query");
+  if (q) {
+    q.placeholder =
+      state.dlSource === "epic"
+        ? "Buscar en tu biblioteca Epic Games..."
+        : "Buscar juego en tu biblioteca Steam...";
+  }
+  if ($("dl-live-hint")) {
+    $("dl-live-hint").classList.toggle("hidden", state.dlSource !== "steam");
+  }
+  if (state.dlSource === "epic") {
+    loadEpicCatalog(q?.value.trim() || "");
+  } else {
+    loadDownloads();
+  }
+}
+
+function steamActionToast(msg) {
+  const extra =
+    state.profile === "tv" || state.profile === "mobile"
+      ? " · cursor por mando activado para confirmar"
+      : "";
+  toast(`${msg}${extra}`, 3800);
+}
+
 function renderDownloads(disks, items) {
   const disksEl = $("dl-disks");
-  const listEl = $("dl-list");
-  if (!disksEl || !listEl) return;
+  const activeEl = $("dl-active-list");
+  const instEl = $("dl-installed-list");
+  if (!disksEl || !activeEl || !instEl) return;
 
+  const now = Date.now();
   disksEl.innerHTML = "";
   if (!disks.length) {
-    const empty = document.createElement("div");
-    empty.className = "dl-empty";
-    empty.textContent = "No se encontraron discos disponibles.";
-    disksEl.appendChild(empty);
+    disksEl.innerHTML = '<div class="dl-empty">No se encontraron discos disponibles.</div>';
   } else {
     for (const d of disks) {
       const total = Math.max(0, Number(d.total_gb ?? d.total ?? 0));
@@ -507,10 +1825,7 @@ function renderDownloads(disks, items) {
       const card = document.createElement("div");
       card.className = "dl-disk";
       card.innerHTML = `
-        <div class="dl-disk-top">
-          <span class="dl-disk-label"></span>
-          <span class="dl-disk-pct tabular-nums">${usedPct}% usado</span>
-        </div>
+        <div class="dl-disk-top"><span class="dl-disk-label"></span><span class="dl-disk-pct tabular-nums">${usedPct}% usado</span></div>
         <div class="dl-disk-meta tabular-nums"><strong>${fmtGb(free)} GB</strong> libres de ${fmtGb(total)} GB</div>
         <div class="dl-bar"><div class="dl-fill" style="width:${usedPct}%"></div></div>
       `;
@@ -519,84 +1834,200 @@ function renderDownloads(disks, items) {
     }
   }
 
-  listEl.innerHTML = "";
-  if (!items.length) {
-    const empty = document.createElement("div");
-    empty.className = "dl-empty";
-    empty.textContent = "No hay descargas activas ni juegos instalados.";
-    listEl.appendChild(empty);
-    return;
+  const activeItems = [];
+  const installedItems = [];
+  for (const it of items) {
+    const st = String(it.status ?? it.state ?? "").toLowerCase();
+    const isAct = st === "downloading" || st === "update_pending" || it.active === true;
+    if (isAct) activeItems.push(it);
+    else installedItems.push(it);
   }
 
-  for (const it of items) {
-    const stateText = String(it.state ?? it.status ?? "").toLowerCase();
-    const bytesTotal = Math.max(0, Number(it.bytes_to_download ?? 0) / 1073741824);
-    const bytesDone = Math.max(0, Number(it.bytes_downloaded ?? 0) / 1073741824);
-    const explicitInstalled =
-      it.installed === true ||
-      it.downloading === false ||
-      /install|complete|ready|instalad/.test(stateText);
-    const explicitlyActive =
-      it.active === true ||
-      it.downloading === true ||
-      /download|descarg|paus|queue|verif/.test(stateText);
-    const installed = explicitlyActive ? false : explicitInstalled || it.active === false;
-    const total = Math.max(0, Number(it.total_gb ?? it.size_gb ?? it.total ?? bytesTotal) || 0);
-    const rawDownloaded = Number(it.downloaded_gb ?? it.download_gb ?? it.downloaded ?? bytesDone);
-    const downloaded = Math.max(
-      0,
-      Number.isFinite(rawDownloaded) ? rawDownloaded : installed ? total : 0
-    );
-    let progress = Number(it.progress ?? it.percent ?? it.pct ?? it.progress_pct);
-    if (!Number.isFinite(progress)) {
-      progress = total > 0 ? (downloaded / total) * 100 : 0;
-    }
-    progress = Math.max(0, Math.min(100, installed ? Math.max(progress, 100) : progress));
-    const shownDownloaded = installed ? total : downloaded;
+  activeEl.innerHTML = "";
+  if (!activeItems.length) {
+    activeEl.innerHTML = '<div class="dl-active-empty">Sin descargas activas en Steam</div>';
+  } else {
+    for (const it of activeItems) {
+      const aid = String(it.app_id ?? "");
+      const rawTotal = Math.max(0, Number(it.bytes_to_download ?? 0));
+      const rawDone = Math.max(0, Number(it.bytes_downloaded ?? 0));
+      const bytesTotal = rawTotal / 1073741824;
+      const bytesDone = rawDone / 1073741824;
+      let progress = Number(it.progress_pct ?? it.progress ?? 0);
+      if (!Number.isFinite(progress)) progress = rawTotal > 0 ? (rawDone / rawTotal) * 100 : 0;
+      progress = Math.max(0, Math.min(100, progress));
+      const pending = String(it.status || "") === "update_pending";
 
-    const row = document.createElement("div");
-    row.className = "dl-item";
-    row.innerHTML = `
-      <div class="dl-item-main">
-        <div class="dl-item-name"></div>
-        <div class="dl-item-id tabular-nums"></div>
-      </div>
-      <div class="dl-item-progress">
-        <div class="dl-bar"><div class="dl-fill${installed ? " installed" : ""}" style="width:${progress}%"></div></div>
-        <div class="dl-item-progress-row tabular-nums">
-          <span class="dl-pct">${Math.round(progress)}%</span>
-          <span class="dl-gb">${fmtGb(shownDownloaded)} / ${fmtGb(total)} GB</span>
-        </div>
-      </div>
-      <span class="dl-status${installed ? " installed" : ""}"></span>
-    `;
-    row.querySelector(".dl-item-name").textContent = it.name || it.title || "Juego";
-    row.querySelector(".dl-item-id").textContent = `App ID ${it.app_id ?? it.appid ?? it.id ?? "—"}`;
-    row.querySelector(".dl-status").textContent = installed ? "Instalado" : "Descargando";
-    listEl.appendChild(row);
+      let speedTxt = "";
+      if (!pending && aid && rawDone >= 0) {
+        const prev = state.dlPrevBytes[aid];
+        if (prev && now > prev.ts + 300) {
+          const dt = (now - prev.ts) / 1000;
+          const db = rawDone - prev.bytes;
+          if (db > 0) {
+            const bps = db / dt;
+            state.dlSpeedMap[aid] = bps;
+          }
+        }
+        state.dlPrevBytes[aid] = { bytes: rawDone, ts: now };
+        const bps = state.dlSpeedMap[aid] || 0;
+        if (bps > 1024) {
+          const mbps = (bps / 1048576).toFixed(1);
+          const eta = rawTotal > rawDone ? fmtEta((rawTotal - rawDone) / bps) : "";
+          speedTxt = ` · ${mbps} MB/s${eta ? " · " + eta : ""}`;
+        }
+      }
+
+      const row = document.createElement("div");
+      row.className = "dl-item";
+      row.appendChild(makeThumbEl(it.cover_url, "dl-active-cover", "STEAM"));
+
+      const main = document.createElement("div");
+      main.className = "dl-item-main";
+      main.innerHTML = `<div class="dl-item-name"></div><div class="dl-item-id tabular-nums"></div>`;
+      main.querySelector(".dl-item-name").textContent = it.name || it.title || "Juego";
+      main.querySelector(".dl-item-id").textContent = `App ID ${aid || "—"}`;
+
+      const prog = document.createElement("div");
+      prog.className = "dl-item-progress";
+      prog.innerHTML = `
+        <div class="dl-bar"><div class="dl-fill" style="width:${progress}%"></div></div>
+        <div class="dl-item-progress-row tabular-nums"><span class="dl-pct">${Math.round(progress)}%${speedTxt}</span><span class="dl-gb">${fmtGb(bytesDone)} / ${fmtGb(bytesTotal)} GB</span></div>
+      `;
+
+      const status = document.createElement("span");
+      status.className = "dl-status";
+      status.textContent = pending ? "Actualización" : "Descargando";
+
+      row.append(main, prog, status);
+      activeEl.appendChild(row);
+    }
+  }
+
+  instEl.innerHTML = "";
+  if (!installedItems.length) {
+    instEl.innerHTML = '<div class="dl-empty">No hay juegos instalados detectados.</div>';
+  } else {
+    for (const it of installedItems) {
+      const diskBytes = Number(it.size_on_disk ?? 0);
+      const fallbackGb = Number(it.total_gb ?? 0);
+      const sizeText = diskBytes > 0 ? fmtBytes(diskBytes) : fallbackGb > 0 ? `${fmtGb(fallbackGb)} GB` : "—";
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "dl-inst-card";
+      const left = document.createElement("div");
+      left.className = "dl-inst-left";
+      left.appendChild(makeThumbEl(it.cover_url, "dl-inst-cover", "STEAM"));
+      const main = document.createElement("div");
+      main.className = "dl-inst-main";
+      main.innerHTML = `<strong></strong><span class="tabular-nums"></span>`;
+      main.querySelector("strong").textContent = it.name || it.title || "Juego";
+      main.querySelector("span").textContent = `${sizeText} · App ${it.app_id ?? "—"}`;
+      left.appendChild(main);
+
+      const side = document.createElement("div");
+      side.className = "dl-inst-side";
+      side.innerHTML = `<span class="dl-badge"></span><span class="dl-badge installed">LISTO</span>`;
+      side.querySelector(".dl-badge").textContent = diskShortLabel(it.library_path);
+
+      card.append(left, side);
+      card.addEventListener("click", () => openDlGameModal(it));
+      instEl.appendChild(card);
+    }
   }
 }
 
 const PREVIEW_CATALOG = [
   { app_id: "1145350", name: "Hades II", cover_url: "", installed: false, in_library: true },
-  { app_id: "1245620", name: "ELDEN RING", cover_url: "", installed: false, in_library: true },
   { app_id: "1091500", name: "Cyberpunk 2077", cover_url: "", installed: true, in_library: true },
-  { app_id: "413150", name: "Stardew Valley", cover_url: "", installed: false, in_library: false },
 ];
 
-async function loadDownloads() {
-  const listEl = $("dl-list");
+const PREVIEW_EPIC = [
+  { item_id: "fn1", app_name: "Fortnite", title: "Fortnite", cover_url: "", installed: true, install_dir: "/home/sane/Games/Fortnite" },
+  { item_id: "aw1", app_name: "Heron", title: "Alan Wake", cover_url: "", installed: false, install_dir: null },
+];
+
+async function loadDownloads(silent = false) {
+  const activeEl = $("dl-active-list");
   const disksEl = $("dl-disks");
-  if (!listEl || !disksEl) return;
-  if (!state.downloads.loaded) {
-    listEl.innerHTML = '<div class="dl-empty">Cargando descargas de Steam...</div>';
+  const instEl = $("dl-installed-list");
+  if (!activeEl || !disksEl || !instEl) return;
+  if (!silent && !state.downloads.loaded) {
+    activeEl.innerHTML = '<div class="dl-empty">Cargando descargas de Steam...</div>';
     disksEl.innerHTML = "";
+    instEl.innerHTML = "";
   }
-  const res = await call("list_steam_downloads");
-  const payload = isTauri ? res : PREVIEW_DOWNLOADS;
-  const { disks, items } = normalizeDownloads(payload);
+  const res = isTauri ? await call("list_steam_downloads") : PREVIEW_DOWNLOADS;
+  const { disks, items } = normalizeDownloads(res);
   state.downloads = { disks, items, loaded: true };
   renderDownloads(disks, items);
+}
+
+function renderEpicCatalog(items, query = "") {
+  const el = $("dl-epic-grid");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "dl-empty";
+    empty.textContent = query
+      ? `Sin coincidencias en Epic para «${query}».`
+      : "No se encontraron juegos en el caché local de EpicGamesLauncher.";
+    el.appendChild(empty);
+    return;
+  }
+  for (const it of items) {
+    const card = document.createElement("div");
+    card.className = "dl-cat-card";
+    card.appendChild(makeThumbEl(it.cover_url, "dl-cat-cover", "EPIC"));
+    const meta = document.createElement("div");
+    meta.className = "dl-cat-meta";
+    const name = document.createElement("strong");
+    name.textContent = it.title || it.app_name;
+    const badges = document.createElement("div");
+    badges.className = "dl-cat-badges";
+    const b = document.createElement("span");
+    b.className = `dl-badge ${it.installed ? "installed" : "owned"}`;
+    b.textContent = it.installed ? "INSTALADO" : "BIBLIOTECA";
+    badges.appendChild(b);
+    meta.append(name, badges);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cta-primary dl-cat-install";
+    btn.textContent = it.installed ? "Jugar" : "Abrir en Epic";
+    btn.addEventListener("click", () => {
+      const target = state.games.find((g) => g.source === "epic" && (g.title.toLowerCase() === it.title.toLowerCase() || g.id === `epic:${it.app_name}`));
+      if (it.installed && target) {
+        state.selectedId = target.id;
+        launchSelected();
+      } else {
+        const launcher = state.games.find((g) => g.id === "epic:launcher");
+        if (launcher) {
+          state.selectedId = launcher.id;
+          launchSelected();
+        } else {
+          toast("Abre Epic Games Launcher desde Juegos → Epic.");
+        }
+      }
+    });
+    card.append(meta, btn);
+    el.appendChild(card);
+  }
+}
+
+async function loadEpicCatalog(query = "") {
+  const el = $("dl-epic-grid");
+  if (!el) return;
+  const q = (query || "").trim();
+  if (!state.epicLoaded) el.innerHTML = '<div class="dl-empty">Leyendo biblioteca de Epic…</div>';
+  const res = isTauri ? await call("list_epic_catalog", { query: q }) : PREVIEW_EPIC.filter((it) => !q || it.title.toLowerCase().includes(q.toLowerCase()));
+  state.epicCatalog = Array.isArray(res) ? res : [];
+  state.epicLoaded = true;
+  if (!q && $("dl-epic-count")) {
+    $("dl-epic-count").textContent = state.epicCatalog.length ? `(${state.epicCatalog.length}${state.epicCatalog.length === 24 ? "+" : ""})` : "";
+  }
+  renderEpicCatalog(state.epicCatalog, q);
 }
 
 function renderSteamCatalog(items, query = "") {
@@ -607,7 +2038,7 @@ function renderSteamCatalog(items, query = "") {
     const empty = document.createElement("div");
     empty.className = "dl-empty";
     empty.textContent = query
-      ? `Sin resultados en Steam para «${query}».`
+      ? `Sin resultados en tu biblioteca para «${query}».`
       : "No hay juegos de Steam pendientes de instalar.";
     el.appendChild(empty);
     return;
@@ -615,13 +2046,10 @@ function renderSteamCatalog(items, query = "") {
   for (const it of items) {
     const card = document.createElement("div");
     card.className = "dl-cat-card";
-
     const cover = document.createElement("div");
     cover.className = "dl-cat-cover";
     const coverSrc = imgUrl(it.cover_url || it.header_url || it.cover || "");
-    const showFallback = () => {
-      cover.innerHTML = "<span>STEAM</span>";
-    };
+    const showFallback = () => { cover.innerHTML = "<span>STEAM</span>"; };
     if (coverSrc) {
       const img = document.createElement("img");
       img.src = coverSrc;
@@ -629,37 +2057,25 @@ function renderSteamCatalog(items, query = "") {
       img.loading = "lazy";
       img.addEventListener("error", showFallback);
       cover.appendChild(img);
-    } else {
-      showFallback();
-    }
+    } else showFallback();
 
     const meta = document.createElement("div");
     meta.className = "dl-cat-meta";
     const name = document.createElement("strong");
     name.textContent = it.name || `App ${it.app_id ?? ""}`;
-    name.title = name.textContent;
     meta.appendChild(name);
-
     const badges = document.createElement("div");
     badges.className = "dl-cat-badges";
-    const installed = Boolean(it.installed);
-    const owned = Boolean(it.in_library ?? it.owned);
-    if (owned) {
+    if (it.in_library ?? it.owned) {
       const b = document.createElement("span");
       b.className = "dl-badge owned";
-      b.textContent = "EN TU BIBLIOTECA";
+      b.textContent = "BIBLIOTECA";
       badges.appendChild(b);
     }
-    if (installed) {
+    if (it.installed) {
       const b = document.createElement("span");
       b.className = "dl-badge installed";
       b.textContent = "INSTALADO";
-      badges.appendChild(b);
-    }
-    if (!owned && !installed) {
-      const b = document.createElement("span");
-      b.className = "dl-badge";
-      b.textContent = "CATÁLOGO STEAM";
       badges.appendChild(b);
     }
     meta.appendChild(badges);
@@ -667,10 +2083,13 @@ function renderSteamCatalog(items, query = "") {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "cta-primary dl-cat-install";
-    btn.textContent = installed ? "Instalado" : "Instalar";
-    btn.disabled = installed;
-    btn.addEventListener("click", () => triggerSteamInstall(it));
-
+    btn.textContent = it.installed ? "Instalado" : "Instalar";
+    btn.disabled = Boolean(it.installed);
+    btn.addEventListener("click", () => {
+      if (it.installed) return;
+      steamActionToast(`Abriendo instalador de Steam para ${it.name}`);
+      call("trigger_steam_install", { appId: String(it.app_id) });
+    });
     card.append(cover, meta, btn);
     el.appendChild(card);
   }
@@ -683,9 +2102,9 @@ async function searchSteamCatalog(query = "", focusFirst = false) {
   state.steamCatalogQuery = q;
   state.steamCatalogLoaded = true;
   el.innerHTML = '<div class="dl-empty">Buscando en Steam...</div>';
-  const res = await call("search_steam_catalog", { query: q });
   let items = [];
   if (isTauri) {
+    const res = await call("search_steam_catalog", { query: q });
     if (res === null) {
       el.innerHTML = '<div class="dl-empty">No se pudo consultar el catálogo de Steam.</div>';
       return;
@@ -693,10 +2112,7 @@ async function searchSteamCatalog(query = "", focusFirst = false) {
     items = Array.isArray(res) ? res : [];
   } else {
     const ql = q.toLowerCase();
-    items = PREVIEW_CATALOG.filter((it) => {
-      if (!q) return !it.installed;
-      return it.name.toLowerCase().includes(ql);
-    });
+    items = PREVIEW_CATALOG.filter((it) => (!q ? !it.installed : it.name.toLowerCase().includes(ql)));
   }
   state.steamCatalog = items;
   renderSteamCatalog(items, q);
@@ -708,12 +2124,7 @@ async function searchSteamCatalog(query = "", focusFirst = false) {
   }
 }
 
-async function triggerSteamInstall(item) {
-  if (!item || item.installed) return;
-  toast(`Abriendo instalador de Steam para ${item.name}...`, 3200);
-  await call("trigger_steam_install", { appId: String(item.app_id) });
-}
-
+// ── Spotifast ────────────────────────────────────────────────────────────────
 function renderSpotifast() {
   const sf = state.sf || {};
   $("sf-badge").textContent = sf.available ? (sf.playing ? "REPRODUCIENDO" : "PAUSADO") : "SPOTIFAST CERRADO";
@@ -743,21 +2154,97 @@ function renderSpotifast() {
   $("sf-fill").style.width = dur > 0 ? `${Math.min(100, (pos / dur) * 100)}%` : "0%";
 
   const volPct = Math.round(Math.max(0, Math.min(1, Number(sf.volume ?? 0))) * 100);
-  const volFill = $("sf-vol-fill");
-  const volLabel = $("sf-vol-pct");
-  if (volFill) volFill.style.width = `${volPct}%`;
-  if (volLabel) volLabel.textContent = `${volPct}%`;
+  if ($("sf-vol-fill")) $("sf-vol-fill").style.width = `${volPct}%`;
+  if ($("sf-vol-pct")) $("sf-vol-pct").textContent = `${volPct}%`;
 
-  const mini = $("mini-music");
-  if (sf.available && sf.title) {
-    mini.classList.remove("hidden");
-    $("mini-text").textContent = `${sf.title}${sf.artist ? " · " + sf.artist : ""}`;
-  } else {
-    mini.classList.add("hidden");
+  renderHomeWidgets();
+}
+
+async function sfCmd(action, value) {
+  const args = value !== undefined ? { action, value: String(value) } : { action };
+  const np = await call("spotifast_cmd", args);
+  if (np) { state.sf = np; renderSpotifast(); }
+  if (action === "volume-up" || action === "volume-down" || action === "mute") {
+    setTimeout(async () => {
+      const fresh = await call("spotifast_status");
+      if (fresh) { state.sf = fresh; renderSpotifast(); }
+    }, 250);
   }
 }
 
-// Actions
+function renderResults() {
+  const grid = $("sf-results");
+  const label = $("sf-results-label");
+  if (!grid || !label) return;
+  const q = state.sfResultsQuery;
+  label.textContent = q ? `Resultados para «${q}»` : "Escuchado recientemente";
+  grid.innerHTML = "";
+  if (!state.sfResults.length) {
+    const empty = document.createElement("div");
+    empty.className = "results-empty";
+    empty.textContent = q
+      ? "Sin coincidencias. Prueba otro término o abre Spotifast."
+      : "No hay historial todavía. Usa el buscador para encontrar canciones.";
+    grid.appendChild(empty);
+    return;
+  }
+  for (const item of state.sfResults) {
+    const btn = document.createElement("button");
+    btn.className = "result-card";
+    btn.setAttribute("role", "listitem");
+    const artSrc = imgUrl(item.art_url);
+    const artEl = document.createElement(artSrc ? "img" : "div");
+    artEl.className = "result-art";
+    if (artSrc) { artEl.src = artSrc; artEl.alt = ""; artEl.loading = "lazy"; }
+    const meta = document.createElement("div");
+    meta.className = "result-meta";
+    meta.innerHTML = "<strong></strong><span></span>";
+    meta.querySelector("strong").textContent = item.title;
+    meta.querySelector("span").textContent = (item.album ? `${item.artist} · ${item.album}` : item.artist) || "Spotifast";
+    const side = document.createElement("div");
+    side.className = "result-side";
+    side.innerHTML = `<small class="tabular-nums">${fmtTime(item.duration_sec)}</small><span class="result-badge">${item.source === "historial" ? "HISTORIAL" : "CATÁLOGO"}</span>`;
+    btn.append(artEl, meta, side);
+    btn.addEventListener("click", () => playCandidate(item));
+    grid.appendChild(btn);
+  }
+}
+
+async function searchTracks(query, focusFirst = true) {
+  const q = (query || "").trim();
+  state.sfResultsQuery = q;
+  state.sfResultsLoaded = true;
+  if ($("sf-results-label") && q) $("sf-results-label").textContent = `Buscando «${q}»...`;
+  const results = await call("spotifast_search", { query: q, limit: 8 });
+  state.sfResults = Array.isArray(results) ? results : [];
+  renderResults();
+  if (focusFirst && state.tab === "music" && !state.overlayOpen) {
+    requestAnimationFrame(() => {
+      const first = document.querySelector("#sf-results .result-card");
+      if (first) focusEl(first);
+    });
+  }
+}
+
+async function playCandidate(item) {
+  if (!item) return;
+  toast(`Reproduciendo: ${item.title}`);
+  const np = item.uri
+    ? await call("spotifast_play_uri", { uri: item.uri })
+    : await call("spotifast_play_search", {
+        query: `${item.artist ? item.artist + " " : ""}${item.title}`.trim(),
+        kind: "track",
+      });
+  if (np) { state.sf = np; renderSpotifast(); }
+  for (const ms of [400, 1200]) {
+    setTimeout(async () => {
+      const fresh = await call("spotifast_status");
+      if (fresh) { state.sf = fresh; renderSpotifast(); }
+    }, ms);
+  }
+}
+
+// ── Proton ───────────────────────────────────────────────────────────────────
 function protonLabelFor(toolId) {
   if (!toolId) return "Auto";
   const found = state.protonTools.find((t) => t.id === toolId);
@@ -841,6 +2328,17 @@ async function selectProton(tool) {
   }
 }
 
+function sortGamesList(list) {
+  list.sort((a, b) => {
+    const diff = (Number(b.last_played) || 0) - (Number(a.last_played) || 0);
+    if (diff !== 0) return diff;
+    const titleCmp = String(a.title || "").toLowerCase().localeCompare(String(b.title || "").toLowerCase());
+    if (titleCmp !== 0) return titleCmp;
+    return String(a.id || "").localeCompare(String(b.id || ""));
+  });
+}
+
+// ── Launch / Modes / Navigation ──────────────────────────────────────────────
 async function launchSelected() {
   const g = selectedGame();
   if (!g || !g.installed || launching || state.overlayOpen || state.session) {
@@ -851,14 +2349,21 @@ async function launchSelected() {
   launching = true;
   showLaunchScreen(g.title, g.cover || g.hero, "Iniciando proceso...");
   try {
-    const session = await call("launch_game", { id: g.id, gamescope: state.gamescope });
+    const session = await call("launch_game", { id: g.id, gamescope: g.source === "steam" ? false : state.gamescope });
     if (session) {
+      const maxPlayed = state.games.reduce((m, item) => Math.max(m, Number(item.last_played) || 0), 0);
+      g.last_played = Math.max(Math.floor(Date.now() / 1000), maxPlayed + 1);
+      sortGamesList(state.games);
+      state.selectedId = g.id;
+      renderShelf();
+      renderHero();
+      const shelf = $("games-shelf");
+      if (shelf) shelf.scrollLeft = 0;
+      updateShelfChrome();
       state.session = session;
       renderSession();
       updateLaunchPhase("Esperando ventana del juego...");
-    } else {
-      hideLaunchScreen();
-    }
+    } else hideLaunchScreen();
   } finally {
     setTimeout(() => { launching = false; }, 800);
   }
@@ -872,9 +2377,7 @@ async function launchMedia(id, title) {
     state.session = session;
     renderSession();
     updateLaunchPhase("Esperando ventana...");
-  } else {
-    hideLaunchScreen();
-  }
+  } else hideLaunchScreen();
 }
 
 async function closeSession() {
@@ -901,10 +2404,7 @@ async function changeProfile(profile) {
   state.profile = profile;
   renderProfile();
   const res = await call("set_gaming_profile", { profile });
-  if (res?.profile) {
-    state.profile = res.profile;
-    renderProfile();
-  }
+  if (res?.profile) { state.profile = res.profile; renderProfile(); }
   const label = state.profile === "tv" ? "TV" : state.profile === "mobile" ? "MÓVIL" : "PC";
   toast(`Perfil: ${label}`);
 }
@@ -914,115 +2414,24 @@ function cycleProfile() {
   changeProfile(order[(order.indexOf(state.profile) + 1) % order.length]);
 }
 
-async function sfCmd(action, value) {
-  const args = value !== undefined ? { action, value: String(value) } : { action };
-  const np = await call("spotifast_cmd", args);
-  if (np) {
-    state.sf = np;
-    renderSpotifast();
-  }
-  if (action === "volume-up" || action === "volume-down" || action === "mute") {
-    setTimeout(async () => {
-      const fresh = await call("spotifast_status");
-      if (fresh) { state.sf = fresh; renderSpotifast(); }
-    }, 250);
-  }
-}
-
-function renderResults() {
-  const grid = $("sf-results");
-  const label = $("sf-results-label");
-  if (!grid || !label) return;
-  const q = state.sfResultsQuery;
-  label.textContent = q ? `Resultados para «${q}»` : "Escuchado recientemente";
-  grid.innerHTML = "";
-  if (!state.sfResults.length) {
-    const empty = document.createElement("div");
-    empty.className = "results-empty";
-    empty.textContent = q
-      ? "Sin coincidencias. Prueba otro término o abre Spotifast."
-      : "No hay historial todavía. Usa el buscador para encontrar canciones.";
-    grid.appendChild(empty);
-    return;
-  }
-  for (const item of state.sfResults) {
-    const btn = document.createElement("button");
-    btn.className = "result-card";
-    btn.setAttribute("role", "listitem");
-    const artSrc = imgUrl(item.art_url);
-    const artEl = document.createElement(artSrc ? "img" : "div");
-    artEl.className = "result-art";
-    if (artSrc) {
-      artEl.src = artSrc;
-      artEl.alt = "";
-      artEl.loading = "lazy";
-    }
-    const sub = item.album ? `${item.artist} · ${item.album}` : item.artist;
-    const badge = item.source === "historial" ? "HISTORIAL" : "CATÁLOGO";
-    btn.appendChild(artEl);
-    const meta = document.createElement("div");
-    meta.className = "result-meta";
-    meta.innerHTML = "<strong></strong><span></span>";
-    meta.querySelector("strong").textContent = item.title;
-    meta.querySelector("span").textContent = sub || "Spotifast";
-    btn.appendChild(meta);
-    const side = document.createElement("div");
-    side.className = "result-side";
-    side.innerHTML = `<small class="tabular-nums">${fmtTime(item.duration_sec)}</small><span class="result-badge">${badge}</span>`;
-    btn.appendChild(side);
-    btn.addEventListener("click", () => playCandidate(item));
-    grid.appendChild(btn);
-  }
-}
-
-async function searchTracks(query, focusFirst = true) {
-  const q = (query || "").trim();
-  state.sfResultsQuery = q;
-  state.sfResultsLoaded = true;
-  const label = $("sf-results-label");
-  if (label && q) label.textContent = `Buscando «${q}»...`;
-  const results = await call("spotifast_search", { query: q, limit: 8 });
-  state.sfResults = Array.isArray(results) ? results : [];
-  renderResults();
-  if (focusFirst && state.tab === "music" && !state.overlayOpen) {
-    requestAnimationFrame(() => {
-      const first = document.querySelector("#sf-results .result-card");
-      if (first) focusEl(first);
-    });
-  }
-}
-
-async function playCandidate(item) {
-  if (!item) return;
-  toast(`Reproduciendo: ${item.title}`);
-  const np = item.uri
-    ? await call("spotifast_play_uri", { uri: item.uri })
-    : await call("spotifast_play_search", {
-        query: `${item.artist ? item.artist + " " : ""}${item.title}`.trim(),
-        kind: "track",
-      });
-  if (np) {
-    state.sf = np;
-    renderSpotifast();
-  }
-  for (const ms of [400, 1200]) {
-    setTimeout(async () => {
-      const fresh = await call("spotifast_status");
-      if (fresh) { state.sf = fresh; renderSpotifast(); }
-    }, ms);
-  }
-}
-
 async function toggleCursor() {
   const next = !state.cursor;
   const res = await call("set_cursor_mode", { enabled: next });
   state.cursor = res !== null ? Boolean(res) : next;
-  $("ov-cursor").textContent = state.cursor ? "ON" : "OFF";
+  if ($("ov-cursor")) $("ov-cursor").textContent = state.cursor ? "ON" : "OFF";
   toast(`Cursor mando: ${state.cursor ? "ON" : "OFF"}`);
 }
 
+async function toggleVoiceHud() {
+  const next = !state.voiceHudEnabled;
+  const res = isTauri ? await call("set_voice_hud_enabled", { enabled: next }) : next;
+  state.voiceHudEnabled = res !== null ? Boolean(res) : next;
+  renderVesktop();
+  toast(`Overlay de voz: ${state.voiceHudEnabled ? "ON" : "OFF"}`);
+}
+
 function cycleTab(delta) {
-  const tabs = ["games", "media", "music", "modes", "downloads"];
+  const tabs = ["games", "clips", "voice", "media", "music", "downloads", "system"];
   const i = tabs.indexOf(state.tab);
   setTab(tabs[(i + delta + tabs.length) % tabs.length]);
 }
@@ -1031,15 +2440,20 @@ function focusEl(el) {
   if (!el) return;
   document.querySelectorAll(".is-focused").forEach((x) => x.classList.remove("is-focused"));
   el.classList.add("is-focused");
-  try {
-    el.focus({ preventScroll: true });
-  } catch {
-    el.focus();
-  }
+  try { el.focus({ preventScroll: true }); } catch { el.focus(); }
   el.scrollIntoView({ block: "nearest", inline: "nearest" });
   if (el.classList.contains("game-tile") && el.dataset.id) {
-    selectGame(el.dataset.id, false);
+    selectGame(el.dataset.id, true);
   }
+}
+
+function activeRoot() {
+  if (state.updateModalOpen) return $("update-modal");
+  if (state.dlGameModalOpen) return $("dl-game-modal");
+  if (state.clipModalOpen) return $("clip-modal");
+  if (state.protonModalOpen) return $("proton-modal");
+  if (state.overlayOpen) return $("overlay");
+  return document.querySelector(".view.active");
 }
 
 function spatialCandidates(root) {
@@ -1053,34 +2467,96 @@ function spatialCandidates(root) {
   );
 }
 
+function groupVisualRows(items) {
+  const rows = [];
+  const entries = items
+    .map((el) => ({ el, r: el.getBoundingClientRect() }))
+    .filter(({ r }) => r.width > 0 && r.height > 0)
+    .sort((a, b) => a.r.top - b.r.top || a.r.left - b.r.left);
+  for (const entry of entries) {
+    const lastRow = rows[rows.length - 1];
+    if (lastRow && Math.abs(lastRow[0].r.top - entry.r.top) < 12) {
+      lastRow.push(entry);
+    } else {
+      rows.push([entry]);
+    }
+  }
+  return rows;
+}
+
+function moveOverlayRows(root, items, cur, dir) {
+  const rows = groupVisualRows(items);
+  if (!rows.length) return;
+  let rIdx = -1;
+  let cIdx = -1;
+  for (let i = 0; i < rows.length; i++) {
+    const j = rows[i].findIndex((e) => e.el === cur);
+    if (j >= 0) { rIdx = i; cIdx = j; break; }
+  }
+  if (rIdx < 0) {
+    sfx.move();
+    focusEl(rows[0][0].el);
+    return;
+  }
+  const curRow = rows[rIdx];
+  let target = null;
+  if (dir === "left" && cIdx > 0) {
+    target = curRow[cIdx - 1].el;
+  } else if (dir === "right" && cIdx + 1 < curRow.length) {
+    target = curRow[cIdx + 1].el;
+  } else if (dir === "down" && rIdx + 1 < rows.length) {
+    const nextRow = rows[rIdx + 1];
+    target = nextRow[Math.min(cIdx, nextRow.length - 1)].el;
+  } else if (dir === "up" && rIdx > 0) {
+    const prevRow = rows[rIdx - 1];
+    target = prevRow[Math.min(cIdx, prevRow.length - 1)].el;
+  }
+  if (target && target !== cur) {
+    sfx.move();
+    focusEl(target);
+  }
+}
+
+function intervalGap(aStart, aEnd, bStart, bEnd) {
+  return Math.max(0, Math.max(aStart, bStart) - Math.min(aEnd, bEnd));
+}
+
 function moveSpatial(dir) {
-  const root = state.protonModalOpen
-    ? $("proton-modal")
-    : state.overlayOpen
-      ? $("overlay")
-      : document.querySelector(".view.active");
+  const root = activeRoot();
   if (!root) return;
   const items = spatialCandidates(root);
-  if (items.length === 0) return;
+  if (!items.length) return;
 
   const cur = document.activeElement;
   if (!cur || !items.includes(cur)) {
-    const primary = state.protonModalOpen
-      ? root.querySelector(".proton-opt")
-      : state.overlayOpen
-        ? root.querySelector(".ov-item")
-        : primaryForTab();
+    const primary = state.updateModalOpen
+      ? (state.updateNeedsSudo ? $("upd-pass-input") : $("btn-upd-start"))
+      : state.dlGameModalOpen
+        ? $("dl-game-play")
+        : state.clipModalOpen
+          ? $("clip-btn-play")
+          : state.protonModalOpen
+            ? root.querySelector(".proton-opt")
+            : state.overlayOpen
+              ? root.querySelector(".ov-item")
+              : primaryForTab();
     const target = items.includes(primary) ? primary : items[0];
-    if (target && target !== cur) {
-      sfx.move();
-      focusEl(target);
-    }
+    if (target && target !== cur) { sfx.move(); focusEl(target); }
+    return;
+  }
+
+  // En el menú rápido usamos navegación estricta por filas visuales (sin saltos).
+  if (root.id === "overlay") {
+    moveOverlayRows(root, items, cur, dir);
     return;
   }
 
   const cr = cur.getBoundingClientRect();
   const cx = cr.left + cr.width / 2;
   const cy = cr.top + cr.height / 2;
+  const isHoriz = dir === "left" || dir === "right";
+
+  // Pasada 1: candidatos que comparten banda (solapamiento en el eje perpendicular).
   let best = null;
   let bestScore = Infinity;
 
@@ -1090,52 +2566,79 @@ function moveSpatial(dir) {
     if (r.width === 0 && r.height === 0) continue;
     const dx = r.left + r.width / 2 - cx;
     const dy = r.top + r.height / 2 - cy;
-    let primaryDist;
-    let secondaryDist;
-    if (dir === "up") {
-      if (dy > -6) continue;
-      primaryDist = -dy;
-      secondaryDist = Math.abs(dx);
-    } else if (dir === "down") {
-      if (dy < 6) continue;
-      primaryDist = dy;
-      secondaryDist = Math.abs(dx);
-    } else if (dir === "left") {
-      if (dx > -6) continue;
-      primaryDist = -dx;
-      secondaryDist = Math.abs(dy);
-    } else if (dir === "right") {
-      if (dx < 6) continue;
-      primaryDist = dx;
-      secondaryDist = Math.abs(dy);
-    } else continue;
 
-    const score = primaryDist + 2.8 * secondaryDist;
-    if (score < bestScore) {
-      bestScore = score;
-      best = el;
+    if (isHoriz) {
+      if (intervalGap(cr.top, cr.bottom, r.top, r.bottom) > 0) continue;
+      if (dir === "right" && !(r.left >= cr.right - 8 || dx > 6)) continue;
+      if (dir === "left" && !(r.right <= cr.left + 8 || dx < -6)) continue;
+      const edgeDist = dir === "right" ? Math.max(0, r.left - cr.right) : Math.max(0, cr.left - r.right);
+      const score = edgeDist + 0.25 * Math.abs(dy);
+      if (score < bestScore) { bestScore = score; best = el; }
+    } else {
+      if (intervalGap(cr.left, cr.right, r.left, r.right) > 0) continue;
+      if (dir === "down" && !(r.top >= cr.bottom - 8 || dy > 6)) continue;
+      if (dir === "up" && !(r.bottom <= cr.top + 8 || dy < -6)) continue;
+      const edgeDist = dir === "down" ? Math.max(0, r.top - cr.bottom) : Math.max(0, cr.top - r.bottom);
+      const score = edgeDist + 0.25 * Math.abs(dx);
+      if (score < bestScore) { bestScore = score; best = el; }
     }
   }
 
-  if (best && best !== cur) {
-    sfx.move();
-    focusEl(best);
+  // Pasada 2: fallback cónico cuando no existe elemento en la misma banda.
+  if (!best) {
+    bestScore = Infinity;
+    for (const el of items) {
+      if (el === cur) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      const dx = r.left + r.width / 2 - cx;
+      const dy = r.top + r.height / 2 - cy;
+      let score;
+      if (dir === "right") {
+        if (dx <= 6) continue;
+        const gapY = intervalGap(cr.top, cr.bottom, r.top, r.bottom);
+        if (gapY > dx * 0.75) continue;
+        score = dx + gapY * 2.0;
+      } else if (dir === "left") {
+        if (dx >= -6) continue;
+        const gapY = intervalGap(cr.top, cr.bottom, r.top, r.bottom);
+        if (gapY > -dx * 0.75) continue;
+        score = -dx + gapY * 2.0;
+      } else if (dir === "down") {
+        if (dy <= 6) continue;
+        const gapX = intervalGap(cr.left, cr.right, r.left, r.right);
+        score = dy * 2.2 + gapX;
+      } else {
+        if (dy >= -6) continue;
+        const gapX = intervalGap(cr.left, cr.right, r.left, r.right);
+        score = -dy * 2.2 + gapX;
+      }
+      if (score < bestScore) { bestScore = score; best = el; }
+    }
   }
+
+  if (best && best !== cur) { sfx.move(); focusEl(best); }
 }
 
 function resetFilter() {
   state.filter = "all";
-  document.querySelectorAll(".filter-row .chip").forEach((x) => {
+  document.querySelectorAll("#view-games .filter-row .chip").forEach((x) => {
     x.classList.toggle("active", x.dataset.filter === "all");
   });
   renderShelf();
-  const first = state.games.find((g) => state.filter === "all" || g.source === state.filter);
+  const first = state.games[0];
   if (first) selectGame(first.id, false);
   requestAnimationFrame(() => focusPrimaryForTab());
 }
 
 function goBack() {
   sfx.back();
+  if (state.updateModalOpen) {
+    if (!state.updating) closeUpdateModal(true);
+    return;
+  }
+  if (state.dlGameModalOpen) { closeDlGameModal(true); return; }
+  if (state.clipModalOpen) { closeClipModal(true); return; }
   if (state.protonModalOpen) { closeProtonModal(true); return; }
   if (state.overlayOpen) { resumeFromOverlay(); return; }
   if (state.tab !== "games") { setTab("games"); return; }
@@ -1158,61 +2661,268 @@ function renderSfxButton() {
 
 function bindEvents() {
   document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
-  $("brand-btn").addEventListener("click", () => setTab("modes"));
+  $("brand-btn").addEventListener("click", () => setTab("system"));
+  $("pill-updates")?.addEventListener("click", () => {
+    setTab("system");
+    requestAnimationFrame(() => focusEl($("btn-upd-launch")));
+  });
+  $("pill-vesktop").addEventListener("click", () => setTab("voice"));
+  $("pill-rec").addEventListener("click", () => setTab("clips"));
+  document.querySelector('[data-action="open-voice"]')?.addEventListener("click", () => setTab("voice"));
+  document.querySelector('[data-action="open-music"]')?.addEventListener("click", () => setTab("music"));
+  document.querySelectorAll("[data-hw-sf]").forEach((b) =>
+    b.addEventListener("click", (e) => { e.stopPropagation(); sfCmd(b.dataset.hwSf); })
+  );
+  $("hw-vk-mute")?.addEventListener("click", (e) => { e.stopPropagation(); vesktopCmd("toggle_mute"); });
+  $("hw-vk-deaf")?.addEventListener("click", (e) => { e.stopPropagation(); vesktopCmd("toggle_deafen"); });
+  $("hw-vk-main")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const ch = e.currentTarget.dataset.ch;
+    if (ch) vesktopCmd("join_voice", { channelId: ch });
+    else vesktopCmd("disconnect");
+  });
+  $("btn-upd-check")?.addEventListener("click", async () => {
+    toast("Comprobando actualizaciones con cachy-update…", 3500);
+    const st = await call("updates_check_now");
+    if (st) {
+      state.updates = st;
+      renderUpdates();
+      toast(st.total ? `${st.total} actualizaciones disponibles.` : "Sistema al día.");
+    }
+  });
+  $("btn-upd-launch")?.addEventListener("click", () => openUpdateModal());
+  $("btn-upd-start")?.addEventListener("click", () => startNativeUpdate());
+  $("btn-upd-osk")?.addEventListener("click", () =>
+    osk.show($("upd-pass-input"), $("upd-pass-input").value, { mask: true, submitLabel: "Confirmar" })
+  );
+  $("upd-pass-input")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); startNativeUpdate(); }
+  });
+  $("btn-upd-reboot")?.addEventListener("click", () => call("power_action", { action: "reboot" }));
+  $("btn-upd-terminal")?.addEventListener("click", () => {
+    toast("Abriendo cachy-update en kitty…");
+    call("updates_launch_terminal");
+  });
+  document.querySelectorAll('[data-action="close-update"]').forEach((el) =>
+    el.addEventListener("click", () => closeUpdateModal(true))
+  );
+  $("btn-vesktop-restart")?.addEventListener("click", async () => {
+    toast("Reiniciando Vesktop…", 3500);
+    const msg = await call("vesktop_restart");
+    if (msg) toast(msg, 4000);
+    setTimeout(refreshVesktop, 2500);
+  });
+  $("btn-sys-vesktop-restart")?.addEventListener("click", async () => {
+    toast("Reiniciando Vesktop…", 3500);
+    const msg = await call("vesktop_restart");
+    if (msg) toast(msg, 4000);
+    setTimeout(refreshVesktop, 2500);
+  });
+  $("btn-sys-bridge-update")?.addEventListener("click", async () => {
+    const msg = await call("vesktop_activate_bridge");
+    if (msg) { toast(msg, 4500); refreshVesktop(); }
+  });
+  $("btn-sys-bridge-reset")?.addEventListener("click", async () => {
+    const msg = await call("vesktop_deactivate_bridge");
+    if (msg) { toast(msg, 4500); refreshVesktop(); }
+  });
   $("btn-profile").addEventListener("click", cycleProfile);
-  $("btn-pepomote").addEventListener("click", () => {
+  $("btn-pepomote")?.addEventListener("click", () => {
     toast("Abriendo PepoMote...");
     call("launch_pepomote");
   });
   $("btn-sfx")?.addEventListener("click", () => {
     const muted = sfx.toggleMute();
     renderSfxButton();
+    if (isTauri) call("sfx_set_muted", { muted });
     toast(`Sonidos: ${muted ? "OFF" : "ON"}`);
   });
-  $("btn-open-steam-dl")?.addEventListener("click", () => call("open_steam_downloads"));
-  $("btn-refresh-dl")?.addEventListener("click", () => {
-    loadDownloads();
-    searchSteamCatalog($("dl-query")?.value.trim() || "");
-  });
-  $("dl-search-btn")?.addEventListener("click", () => searchSteamCatalog($("dl-query").value, true));
-  $("dl-query")?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      searchSteamCatalog($("dl-query").value, true);
-    }
-  });
-  $("dl-osk-btn")?.addEventListener("click", () => osk.show($("dl-query"), $("dl-query").value));
   $("btn-menu").addEventListener("click", () => setOverlay(!state.overlayOpen));
   $("mini-music").addEventListener("click", () => setTab("music"));
   $("launch-hide-btn")?.addEventListener("click", () => hideLaunchScreen());
   $("launch-cancel-btn")?.addEventListener("click", () => closeSession());
 
+  $("games-shelf")?.addEventListener("scroll", updateShelfChrome, { passive: true });
+  window.addEventListener("resize", updateShelfChrome, { passive: true });
+
+  // Juegos
   $("btn-play").addEventListener("click", launchSelected);
-  $("btn-gamescope").addEventListener("click", () => {
-    state.gamescope = !state.gamescope;
-    const g = selectedGame();
-    if (g) g.use_gamescope = state.gamescope;
-    $("txt-gs").textContent = state.gamescope ? "ON" : "OFF";
-  });
-  $("btn-proton")?.addEventListener("click", () => {
-    sfx.confirm();
-    openProtonModal();
-  });
+  $("btn-gamescope").addEventListener("click", toggleGamescopeForSelected);
+  $("btn-proton")?.addEventListener("click", () => { sfx.confirm(); openProtonModal(); });
   document.querySelectorAll('[data-action="close-proton"]').forEach((el) =>
     el.addEventListener("click", () => closeProtonModal(true))
   );
   $("btn-close-session").addEventListener("click", closeSession);
-
-  document.querySelectorAll(".filter-row .chip").forEach((c) => {
+  document.querySelectorAll("#view-games .filter-row .chip").forEach((c) => {
     c.addEventListener("click", () => {
       state.filter = c.dataset.filter;
-      document.querySelectorAll(".filter-row .chip").forEach((x) => x.classList.toggle("active", x === c));
+      document.querySelectorAll("#view-games .filter-row .chip").forEach((x) => x.classList.toggle("active", x === c));
       renderShelf();
       const first = state.games.find((g) => state.filter === "all" || g.source === state.filter);
       if (first) selectGame(first.id, true);
     });
   });
 
+  // Clips (sane-rec)
+  $("btn-rec-save")?.addEventListener("click", async () => {
+    await call("sanerec_save_clip");
+    setTimeout(loadClips, 900);
+  });
+  $("btn-rec-record")?.addEventListener("click", async () => {
+    const res = await call("sanerec_toggle_record");
+    if (res?.status) { state.rec = res.status; renderSanerecStatus(); }
+    if (res && !res.status.is_recording) setTimeout(loadClips, 800);
+  });
+  $("btn-rec-replay")?.addEventListener("click", async () => {
+    const res = await call("sanerec_toggle_replay");
+    if (res?.status) { state.rec = res.status; renderSanerecStatus(); toast(res.message); }
+  });
+  $("btn-rec-open")?.addEventListener("click", () => call("sanerec_open_app"));
+  document.querySelectorAll("[data-clip-filter]").forEach((c) => {
+    c.addEventListener("click", () => {
+      state.clipFilter = c.dataset.clipFilter;
+      document.querySelectorAll("[data-clip-filter]").forEach((x) => x.classList.toggle("active", x === c));
+      renderClips();
+    });
+  });
+  document.querySelectorAll("[data-rec-dur]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const secs = Number(b.dataset.recDur);
+      const res = await call("sanerec_set_duration", { secs });
+      if (res?.status) { state.rec = res.status; renderSanerecStatus(); toast(`Búfer: ${secs} s`); }
+    });
+  });
+
+  // Modal Clip Player
+  document.querySelectorAll('[data-action="close-clip"]').forEach((el) =>
+    el.addEventListener("click", () => closeClipModal(true))
+  );
+  $("clip-btn-play")?.addEventListener("click", () => {
+    const v = $("clip-video");
+    if (v.paused) { v.play().catch(() => {}); $("clip-btn-play").textContent = "Pausar"; }
+    else { v.pause(); $("clip-btn-play").textContent = "Reproducir"; }
+  });
+  $("clip-btn-back5")?.addEventListener("click", () => { const v = $("clip-video"); v.currentTime = Math.max(0, v.currentTime - 5); });
+  $("clip-btn-fwd5")?.addEventListener("click", () => { const v = $("clip-video"); v.currentTime = Math.min(v.duration || 9999, v.currentTime + 5); });
+  $("clip-btn-mute")?.addEventListener("click", () => toggleClipMute());
+  $("clip-btn-vol-down")?.addEventListener("click", () => setClipVolume(state.clipVolume - 0.1, true));
+  $("clip-btn-vol-up")?.addEventListener("click", () => setClipVolume(state.clipVolume + 0.1, true));
+  $("clip-btn-variant")?.addEventListener("click", () => switchClipVariant());
+  $("clip-video")?.addEventListener("volumechange", () => {
+    const v = $("clip-video");
+    if (!v) return;
+    state.clipVolume = Math.max(0, Math.min(1, v.volume));
+    state.clipMuted = Boolean(v.muted);
+    try { localStorage.setItem("sane-clip-volume", String(state.clipVolume)); } catch {}
+    renderClipVolume();
+  });
+  $("clip-btn-share")?.addEventListener("click", async () => {
+    if (!state.activeClip) return;
+    const useDiscord = Boolean(state.activeClip.discord_path);
+    const p = state.activeClip.discord_path || state.activeClip.path;
+    const sz = state.activeClip.discord_size_bytes || state.activeClip.size_bytes;
+    const res = await call("vesktop_share_clip", { path: p });
+    if (res !== null) {
+      toast(
+        useDiscord
+          ? `Clip Discord (${fmtBytes(sz)}) copiado. Pega con Ctrl+V en Vesktop.`
+          : "Clip copiado. Pega con Ctrl+V en Vesktop.",
+        3600
+      );
+    }
+  });
+  $("clip-btn-external")?.addEventListener("click", async () => {
+    if (!state.activeClip) return;
+    await call("sanerec_open_external", { path: state.activeClip.path });
+    toast("Abriendo clip en mpv…");
+  });
+  $("clip-btn-copy")?.addEventListener("click", async () => {
+    if (!state.activeClip) return;
+    const p = state.activeClip.discord_path || state.activeClip.path;
+    const res = await call("sanerec_copy_clip", { path: p });
+    if (res !== null) toast("Clip copiado al portapapeles.");
+  });
+  $("clip-btn-delete")?.addEventListener("click", async () => {
+    if (!state.activeClip) return;
+    const p = state.activeClip.path;
+    const ok = await call("sanerec_delete_clip", { path: p });
+    if (ok !== null || !isTauri) {
+      toast("Clip eliminado");
+      closeClipModal(true);
+      loadClips();
+    }
+  });
+
+  // Voz (Vesktop)
+  $("btn-voice-hud")?.addEventListener("click", toggleVoiceHud);
+  $("btn-vesktop-focus")?.addEventListener("click", () => vesktopCmd("focus_vesktop"));
+  $("btn-vk-mute")?.addEventListener("click", () => vesktopCmd("toggle_mute"));
+  $("btn-vk-deaf")?.addEventListener("click", () => vesktopCmd("toggle_deafen"));
+  $("btn-vk-disconnect")?.addEventListener("click", () => vesktopCmd("disconnect"));
+  $("btn-bridge-activate")?.addEventListener("click", async () => {
+    const msg = await call("vesktop_activate_bridge");
+    if (msg) { toast(msg, 4500); refreshVesktop(); }
+  });
+  $("btn-bridge-deactivate")?.addEventListener("click", async () => {
+    const msg = await call("vesktop_deactivate_bridge");
+    if (msg) { toast(msg, 4500); refreshVesktop(); }
+  });
+
+  // Descargas
+  document.querySelectorAll("[data-dl-source]").forEach((b) =>
+    b.addEventListener("click", () => setDlSource(b.dataset.dlSource))
+  );
+  $("btn-open-steam-dl")?.addEventListener("click", () => call("open_steam_downloads"));
+  $("btn-refresh-dl")?.addEventListener("click", () => {
+    loadDownloads();
+    const q = $("dl-query")?.value.trim() || "";
+    if (state.dlSource === "epic") loadEpicCatalog(q);
+    else searchSteamCatalog(q);
+  });
+  $("dl-search-btn")?.addEventListener("click", () => {
+    const q = $("dl-query").value;
+    if (state.dlSource === "epic") loadEpicCatalog(q);
+    else searchSteamCatalog(q, true);
+  });
+  $("dl-query")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (state.dlSource === "epic") loadEpicCatalog($("dl-query").value);
+      else searchSteamCatalog($("dl-query").value, true);
+    }
+  });
+  $("dl-osk-btn")?.addEventListener("click", () => osk.show($("dl-query"), $("dl-query").value));
+  document.querySelectorAll('[data-action="close-dl-game"]').forEach((el) =>
+    el.addEventListener("click", () => closeDlGameModal(true))
+  );
+  $("dl-game-play")?.addEventListener("click", () => {
+    const g = state.activeDlGame;
+    closeDlGameModal(false);
+    if (!g) return;
+    const found = state.games.find((x) => x.app_id === String(g.app_id));
+    if (found) {
+      state.selectedId = found.id;
+      launchSelected();
+    } else {
+      toast("No se encontró el ejecutable del juego en la biblioteca.");
+    }
+  });
+  $("dl-game-validate")?.addEventListener("click", () => {
+    const g = state.activeDlGame;
+    closeDlGameModal(true);
+    if (!g) return;
+    steamActionToast(`Verificando ${g.name} en Steam`);
+    call("trigger_steam_validate", { appId: String(g.app_id) });
+  });
+  $("dl-game-uninstall")?.addEventListener("click", () => {
+    const g = state.activeDlGame;
+    closeDlGameModal(true);
+    if (!g) return;
+    steamActionToast(`Abriendo desinstalación de ${g.name} en Steam`);
+    call("trigger_steam_uninstall", { appId: String(g.app_id) });
+  });
+
+  // Música
   document.querySelectorAll("[data-sf]").forEach((b) =>
     b.addEventListener("click", () => {
       const action = b.dataset.sf;
@@ -1226,10 +2936,12 @@ function bindEvents() {
   });
   $("sf-osk-btn").addEventListener("click", () => osk.show($("sf-query"), $("sf-query").value));
 
-  document.querySelectorAll("#view-modes [data-mode]").forEach((b) => b.addEventListener("click", () => changeMode(b.dataset.mode)));
-  document.querySelectorAll("#view-modes [data-profile]").forEach((b) => b.addEventListener("click", () => changeProfile(b.dataset.profile)));
-  document.querySelectorAll("#view-modes [data-power]").forEach((b) => b.addEventListener("click", () => call("power_action", { action: b.dataset.power })));
+  // Sistema
+  document.querySelectorAll("#view-system [data-mode]").forEach((b) => b.addEventListener("click", () => changeMode(b.dataset.mode)));
+  document.querySelectorAll("#view-system [data-profile]").forEach((b) => b.addEventListener("click", () => changeProfile(b.dataset.profile)));
+  document.querySelectorAll("#view-system [data-power]").forEach((b) => b.addEventListener("click", () => call("power_action", { action: b.dataset.power })));
 
+  // Overlay fallback
   document.querySelectorAll('[data-action="close-overlay"]').forEach((el) => el.addEventListener("click", () => setOverlay(false)));
   document.querySelectorAll("[data-ov]").forEach((b) => {
     b.addEventListener("click", () => {
@@ -1237,14 +2949,17 @@ function bindEvents() {
       if (a === "resume") { resumeFromOverlay(); return; }
       if (a === "sf-vol-down") { sfCmd("volume-down", "5"); return; }
       if (a === "sf-vol-up") { sfCmd("volume-up", "5"); return; }
+      if (a === "rec-save") { call("sanerec_save_clip"); setOverlay(false); return; }
+      if (a === "rec-toggle") { call("sanerec_toggle_record"); return; }
+      if (a === "vk-mute") { vesktopCmd("toggle_mute"); return; }
+      if (a === "vk-deaf") { vesktopCmd("toggle_deafen"); return; }
+      if (a === "voice-hud") { toggleVoiceHud(); return; }
       setOverlay(false);
       if (a === "sf-toggle") sfCmd("play-pause");
       else if (a === "sf-next") sfCmd("next");
       else if (a === "profile") cycleProfile();
       else if (a === "cursor") toggleCursor();
-      else if (a === "pepomote") call("launch_pepomote");
       else if (a === "close-session") closeSession();
-      else if (a === "mode-trabajo") changeMode("trabajo");
       else if (a === "mode-all") changeMode("all");
       else if (a === "reboot" || a === "poweroff" || a === "quit") call("power_action", { action: a });
     });
@@ -1253,16 +2968,14 @@ function bindEvents() {
   document.addEventListener("click", (e) => {
     const btn = e.target instanceof Element ? e.target.closest("button") : null;
     if (!btn) return;
-    if (btn.matches('.tab, #btn-sfx, [data-action="close-overlay"], .media-tile')) return;
+    if (btn.matches('.tab, #btn-sfx, [data-action="close-overlay"], [data-action="close-clip"], .media-tile')) return;
     playConfirm();
   });
 
   window.addEventListener("focusin", (e) => {
     const t = e.target;
     if (t && (t.tagName === "BUTTON" || t.tagName === "INPUT")) {
-      document.querySelectorAll(".is-focused").forEach((x) => {
-        if (x !== t) x.classList.remove("is-focused");
-      });
+      document.querySelectorAll(".is-focused").forEach((x) => { if (x !== t) x.classList.remove("is-focused"); });
       t.classList.add("is-focused");
     }
   });
@@ -1275,23 +2988,29 @@ function bindEvents() {
       return;
     }
     const inInput = e.target.tagName === "INPUT";
-    if (inInput && e.key !== "Escape" && e.key !== "Tab" && e.key !== "F10" && e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    if (inInput && !["Escape", "Tab", "F12", "ArrowUp", "ArrowDown"].includes(e.key)) return;
 
     updateGlyphs("pc");
-    if (e.key === "F10") { e.preventDefault(); lastInputAt = Date.now(); setOverlay(!state.overlayOpen); return; }
+    if (e.key === "F12") { e.preventDefault(); lastInputAt = Date.now(); setOverlay(!state.overlayOpen); return; }
+    if (e.key === "F10" && isTauri) { e.preventDefault(); call("sanerec_save_clip"); return; }
     if (e.key === "Escape") { e.preventDefault(); lastInputAt = Date.now(); goBack(); return; }
-    if (e.key === "Tab" && !state.overlayOpen) { e.preventDefault(); lastInputAt = Date.now(); cycleTab(e.shiftKey ? -1 : 1); return; }
-    if ((e.key === "x" || e.key === "X") && state.tab === "games" && !state.overlayOpen) {
+    if (e.key === "Tab" && !state.overlayOpen && !state.clipModalOpen && !state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen) {
+      e.preventDefault();
+      lastInputAt = Date.now();
+      cycleTab(e.shiftKey ? -1 : 1);
+      return;
+    }
+    if ((e.key === "x" || e.key === "X") && state.tab === "games" && !state.overlayOpen && !state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen) {
       $("btn-gamescope").click();
       return;
     }
-    if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) {
       e.preventDefault();
       lastInputAt = Date.now();
       moveSpatial(e.key.slice(5).toLowerCase());
       return;
     }
-    if (!state.overlayOpen && state.tab === "games" && e.key === "Enter" && document.activeElement === document.body) {
+    if (!state.overlayOpen && !state.clipModalOpen && state.tab === "games" && e.key === "Enter" && document.activeElement === document.body) {
       launchSelected();
     }
   });
@@ -1304,32 +3023,44 @@ function bindTauriEvents() {
     if (layout) updateGlyphs(layout);
     if (osk.isOpen) { osk.handleGamepadNav(action); return; }
     if (action === "overlay") { lastInputAt = Date.now(); setOverlay(!state.overlayOpen); return; }
-    if (action === "up" || action === "down" || action === "left" || action === "right") {
+    if (["up", "down", "left", "right"].includes(action)) {
       lastInputAt = Date.now();
       moveSpatial(action);
       return;
     }
-    if (action === "lb") { if (!state.protonModalOpen) { lastInputAt = Date.now(); cycleTab(-1); } return; }
-    if (action === "rb") { if (!state.protonModalOpen) { lastInputAt = Date.now(); cycleTab(1); } return; }
-    if (action === "x" && state.tab === "games" && !state.overlayOpen && !state.protonModalOpen) {
+    if (action === "lb") {
+      if (state.clipModalOpen) {
+        sfx.move();
+        setClipVolume(state.clipVolume - 0.1, true);
+        return;
+      }
+      if (!state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen) { lastInputAt = Date.now(); cycleTab(-1); }
+      return;
+    }
+    if (action === "rb") {
+      if (state.clipModalOpen) {
+        sfx.move();
+        setClipVolume(state.clipVolume + 0.1, true);
+        return;
+      }
+      if (!state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen) { lastInputAt = Date.now(); cycleTab(1); }
+      return;
+    }
+    if (action === "x" && state.tab === "games" && !state.overlayOpen && !state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen) {
       $("btn-gamescope").click();
       return;
     }
     if (action === "confirm") {
       lastInputAt = Date.now();
       playConfirm();
-      const root = state.protonModalOpen
-        ? $("proton-modal")
-        : state.overlayOpen
-          ? $("overlay")
-          : document.querySelector(".view.active");
+      const root = activeRoot();
       const el = document.activeElement;
-      if (!root || !el || !root.contains(el)) {
-        return;
-      }
+      if (!root || !el || !root.contains(el)) return;
       if (el.classList.contains("game-tile")) {
         if (el.dataset.id === state.selectedId) launchSelected();
         else el.click();
+      } else if (el.id === "upd-pass-input") {
+        osk.show(el, el.value, { mask: true, submitLabel: "Confirmar" });
       } else if (el.id === "sf-query" || el.id === "dl-query") {
         osk.show(el, el.value);
       } else if (el.tagName === "BUTTON" || el.tagName === "INPUT") {
@@ -1337,18 +3068,10 @@ function bindTauriEvents() {
       }
       return;
     }
-    if (action === "back") {
-      lastInputAt = Date.now();
-      goBack();
-    }
+    if (action === "back") { lastInputAt = Date.now(); goBack(); }
   });
-  listen("input-device", ({ payload }) => {
-    if (payload?.layout) updateGlyphs(payload.layout);
-  });
-  listen("controllers-changed", ({ payload }) => {
-    state.controllers = Array.isArray(payload) ? payload : [];
-    renderControllers();
-  });
+  listen("input-device", ({ payload }) => { if (payload?.layout) updateGlyphs(payload.layout); });
+  listen("controllers-changed", ({ payload }) => { state.controllers = Array.isArray(payload) ? payload : []; renderControllers(); });
   listen("session-changed", ({ payload }) => {
     state.session = payload || null;
     if (!state.session) hideLaunchScreen();
@@ -1357,15 +3080,13 @@ function bindTauriEvents() {
   });
   listen("launch-status", ({ payload }) => {
     const phase = payload?.phase;
-    if (phase === "waiting") {
-      updateLaunchPhase("Esperando ventana del juego...");
-    } else if (phase === "focused") {
+    if (phase === "waiting") updateLaunchPhase("Esperando ventana del juego...");
+    else if (phase === "focused") {
       updateLaunchPhase("Ventana detectada — cambiando a pantalla completa...");
       clearTimeout(launchHideTimer);
       launchHideTimer = setTimeout(() => hideLaunchScreen(), 1800);
-    } else if (phase === "ready" || phase === "closed") {
-      hideLaunchScreen();
-    } else if (phase === "timeout") {
+    } else if (phase === "ready" || phase === "closed") hideLaunchScreen();
+    else if (phase === "timeout") {
       hideLaunchScreen();
       toast("No se detectó ventana; puedes abrir Steam o reintentar.", 4500);
     }
@@ -1377,10 +3098,47 @@ function bindTauriEvents() {
     renderProfile();
   });
   listen("spotifast-changed", ({ payload }) => {
-    if (payload) {
-      state.sf = payload;
-      renderSpotifast();
+    if (payload) { state.sf = payload; renderSpotifast(); }
+  });
+  listen("sanerec-changed", ({ payload }) => {
+    if (payload) { state.rec = payload; renderSanerecStatus(); }
+  });
+  listen("vesktop-changed", ({ payload }) => {
+    if (payload) { state.vesktop = payload; renderVesktop(); }
+  });
+  listen("updates-changed", ({ payload }) => {
+    if (payload) { state.updates = payload; renderUpdates(); }
+  });
+  listen("update-progress", ({ payload }) => {
+    if (!payload) return;
+    if (payload.stage) $("upd-stage").textContent = payload.stage;
+    if (typeof payload.percent === "number") {
+      const pct = Math.max(0, Math.min(100, payload.percent));
+      $("upd-pct").textContent = `${pct}%`;
+      $("upd-progress-fill").style.width = `${pct}%`;
     }
+    if (payload.line) appendUpdateLog(payload.line);
+    if (payload.invalid_password) {
+      $("upd-auth-error").textContent = payload.error || "Contraseña incorrecta.";
+      $("upd-auth-error").classList.remove("hidden");
+      $("upd-pass-input").value = "";
+    }
+    if (payload.done) {
+      state.updating = false;
+      $("btn-upd-start").disabled = false;
+      $("btn-upd-close").disabled = false;
+      $("btn-upd-close-x").disabled = false;
+      if (payload.ok && payload.needs_reboot) {
+        state.updateNeedsReboot = true;
+        $("btn-upd-reboot").classList.remove("hidden");
+        requestAnimationFrame(() => focusEl($("btn-upd-reboot")));
+      }
+    }
+  });
+  listen("capture-toast", ({ payload }) => {
+    if (!payload) return;
+    toast(`${payload.title}${payload.subtitle ? " · " + payload.subtitle : ""}`, payload.tone === "saving" ? 1800 : 3200);
+    if (payload.tone === "saved" && state.tab === "clips") loadClips();
   });
 }
 
@@ -1396,16 +3154,18 @@ async function init() {
   bindTauriEvents();
 
   if (isTauri) {
-    const [st, games, media, sf, protons] = await Promise.all([
+    const [st, games, media, sf, protons, rec, vk, hudOn, upd] = await Promise.all([
       call("get_state"),
       call("list_games"),
       call("list_media_apps"),
       call("spotifast_status"),
       call("list_proton_tools"),
+      call("sanerec_status"),
+      call("vesktop_status"),
+      call("get_voice_hud_enabled"),
+      call("updates_status"),
     ]);
-    if (Array.isArray(protons) && protons.length > 0) {
-      state.protonTools = protons;
-    }
+    if (Array.isArray(protons) && protons.length > 0) state.protonTools = protons;
     if (st) {
       state.mode = st.mode;
       state.profile = st.profile;
@@ -1415,6 +3175,10 @@ async function init() {
     state.games = Array.isArray(games) ? games : [];
     state.media = Array.isArray(media) ? media : [];
     if (sf) state.sf = sf;
+    if (rec) state.rec = rec;
+    if (vk) state.vesktop = vk;
+    if (typeof hudOn === "boolean") state.voiceHudEnabled = hudOn;
+    if (upd) state.updates = upd;
   } else {
     state.games = [
       { id: "steam:1091500", title: "Cyberpunk 2077", source: "steam", exec: "steam", installed: true, use_gamescope: false, app_id: "1091500" },
@@ -1426,9 +3190,16 @@ async function init() {
       { id: "crunchyroll", title: "Crunchyroll", kind: "web", exec: "zen-browser" },
       { id: "netflix", title: "Netflix", kind: "web", exec: "zen-browser" },
     ];
+    state.sf = { available: true, playing: true, title: "Dedicated", artist: "Sweet Trip", position_sec: 74, duration_sec: 221, volume: 0.72 };
+    state.rec = { available: true, is_running: true, is_recording: false, duration_secs: 30, current_buffer_secs: 30, recording_elapsed_secs: 0, max_memory_mb: 150, ram_usage_mb: 68, active_profile: "amd-vaapi", output_dir: "/mnt/Files/Videos/Replays", capture_mic: false };
+    state.vesktop = PREVIEW_VESKTOP;
+    state.updates = PREVIEW_UPDATES;
   }
 
   if (state.games.length > 0) state.selectedId = state.games[0].id;
+  if (state.controllers.length > 0 && state.controllers[0]?.layout) {
+    updateGlyphs(state.controllers[0].layout);
+  }
   renderProfile();
   renderModes();
   renderControllers();
@@ -1437,7 +3208,12 @@ async function init() {
   renderShelf();
   renderMedia();
   renderSpotifast();
+  renderSanerecStatus();
+  renderVesktop();
+  renderUpdates();
   renderSfxButton();
+  renderClipVolume();
+  if (isTauri) call("sfx_set_muted", { muted: sfx.isMuted() });
   requestAnimationFrame(() => focusPrimaryForTab());
 }
 

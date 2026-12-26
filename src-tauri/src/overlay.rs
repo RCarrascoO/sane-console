@@ -6,6 +6,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
 const ACTION_PREFIX: &str = "SANE_QAM_ACTION:";
+const SFX_PREFIX: &str = "SANE_QAM_SFX:";
 const STATE_OPEN: &str = "SANE_QAM_STATE:OPEN";
 const STATE_CLOSED: &str = "SANE_QAM_STATE:CLOSED";
 
@@ -61,6 +62,16 @@ pub fn parse_action_line(line: &str) -> Option<&str> {
         None
     } else {
         Some(action)
+    }
+}
+
+pub fn parse_sfx_line(line: &str) -> Option<&str> {
+    let idx = line.find(SFX_PREFIX)?;
+    let kind = line[idx + SFX_PREFIX.len()..].trim();
+    if kind.is_empty() {
+        None
+    } else {
+        Some(kind)
     }
 }
 
@@ -153,8 +164,12 @@ impl QamOverlay {
                     while let Ok(Some(line)) = lines.next_line().await {
                         if line.contains(STATE_OPEN) {
                             of.store(true, Ordering::SeqCst);
+                            crate::sfx::play("open");
                         } else if line.contains(STATE_CLOSED) {
                             of.store(false, Ordering::SeqCst);
+                            crate::sfx::play("close");
+                        } else if let Some(kind) = parse_sfx_line(&line) {
+                            crate::sfx::play(kind);
                         } else if let Some(action) = parse_action_line(&line) {
                             cb(action.to_string());
                         }
@@ -170,8 +185,12 @@ impl QamOverlay {
                     while let Ok(Some(line)) = lines.next_line().await {
                         if line.contains(STATE_OPEN) {
                             of.store(true, Ordering::SeqCst);
+                            crate::sfx::play("open");
                         } else if line.contains(STATE_CLOSED) {
                             of.store(false, Ordering::SeqCst);
+                            crate::sfx::play("close");
+                        } else if let Some(kind) = parse_sfx_line(&line) {
+                            crate::sfx::play(kind);
                         } else if let Some(action) = parse_action_line(&line) {
                             cb(action.to_string());
                         }
@@ -233,6 +252,14 @@ impl QamOverlay {
         }
     }
 
+    pub async fn show_toast(&self, title: &str, subtitle: &str, tone: &str) {
+        let _ = self.ipc(&["showToast", title, subtitle, tone]).await;
+    }
+
+    pub async fn set_hud(&self, hud_json: &str) {
+        let _ = self.ipc(&["setHud", hud_json]).await;
+    }
+
     pub fn stop(&self) {
         self.resume_game_input();
         let pid = self.pid.swap(0, Ordering::SeqCst);
@@ -264,5 +291,16 @@ mod tests {
         );
         assert_eq!(parse_action_line("INFO: Configuration Loaded"), None);
         assert_eq!(parse_action_line("SANE_QAM_ACTION:   "), None);
+    }
+
+    #[test]
+    fn parses_quickshell_sfx_lines() {
+        assert_eq!(
+            parse_sfx_line(" DEBUG qml: SANE_QAM_SFX:move"),
+            Some("move")
+        );
+        assert_eq!(parse_sfx_line("SANE_QAM_SFX:confirm\n"), Some("confirm"));
+        assert_eq!(parse_sfx_line("SANE_QAM_SFX:   "), None);
+        assert_eq!(parse_sfx_line("SANE_QAM_ACTION:resume"), None);
     }
 }

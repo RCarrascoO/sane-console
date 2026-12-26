@@ -1,10 +1,19 @@
 use crate::config::expand_tilde;
+use crate::library::is_steam_tool;
 use crate::types::AppConfig;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::collections::{HashMap, HashSet};
+
+const FLAG_UPDATE_REQUIRED: u32 = 2;
+const FLAG_FULLY_INSTALLED: u32 = 4;
+const FLAG_STAGING: u32 = 256;
+const FLAG_UPDATE_PAUSED: u32 = 512;
+const FLAG_UPDATE_RUNNING: u32 = 1024;
+const FLAG_PREALLOCATING: u32 = 2048;
+const FLAG_VALIDATING: u32 = 65536;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct SteamDownload {
@@ -13,9 +22,64 @@ pub struct SteamDownload {
     pub state_flags: u32,
     pub bytes_downloaded: u64,
     pub bytes_to_download: u64,
+    pub size_on_disk: u64,
     pub progress_pct: f64,
     pub active: bool,
+    pub status: String, // "downloading" | "update_pending" | "installed"
     pub library_path: String,
+    #[serde(default)]
+    pub cover_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct EpicCatalogItem {
+    pub item_id: String,
+    pub app_name: String,
+    pub title: String,
+    pub cover_url: Option<String>,
+    pub installed: bool,
+    pub install_dir: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct CachedSteamMeta {
+    name: String,
+    cover_url: Option<String>,
+    app_type: String,
+    ok: bool,
+}
+
+fn classify_steam_state(
+    state_flags: u32,
+    bytes_downloaded: u64,
+    bytes_to_download: u64,
+) -> (bool, &'static str, f64) {
+    if state_flags == FLAG_FULLY_INSTALLED {
+        return (false, "installed", 100.0);
+    }
+    let is_downloading = (state_flags
+        & (FLAG_UPDATE_RUNNING | FLAG_STAGING | FLAG_PREALLOCATING | FLAG_VALIDATING))
+        != 0;
+    let is_update_pending =
+        !is_downloading && (state_flags & (FLAG_UPDATE_REQUIRED | FLAG_UPDATE_PAUSED)) != 0;
+    let active = is_downloading || is_update_pending;
+    let status = if is_downloading {
+        "downloading"
+    } else if is_update_pending {
+        "update_pending"
+    } else {
+        "installed"
+    };
+    let progress_pct = if !active && (state_flags & FLAG_FULLY_INSTALLED) != 0 {
+        100.0
+    } else if bytes_to_download > 0 {
+        (bytes_downloaded as f64 / bytes_to_download as f64 * 100.0).clamp(0.0, 100.0)
+    } else if (state_flags & FLAG_FULLY_INSTALLED) != 0 {
+        100.0
+    } else {
+        0.0
+    };
+    (active, status, progress_pct)
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -162,6 +226,13 @@ pub fn scan_steam_downloads(cfg: &AppConfig) -> DownloadsSnapshot {
         }
     }
 
+    let cover_root = configured
+        .iter()
+        .find(|p| p.is_dir())
+        .or_else(|| libraries.iter().find(|p| p.is_dir()))
+        .cloned()
+        .unwrap_or_default();
+
     let mut downloads = Vec::new();
     for library in &libraries {
         let steamapps = library.join("steamapps");
@@ -184,6 +255,9 @@ pub fn scan_steam_downloads(cfg: &AppConfig) -> DownloadsSnapshot {
                     continue;
                 }
                 let name = parse_acf_field(&content, "name").unwrap_or_else(|| format!("App {}", app_id));
+                if is_steam_tool(&name, &app_id) {
+                    continue;
+                }
                 let state_flags = parse_acf_field(&content, "stateflags")
                     .or_else(|| parse_acf_field(&content, "StateFlags"))
                     .and_then(|s| s.parse::<u32>().ok())
@@ -196,18 +270,18 @@ pub fn scan_steam_downloads(cfg: &AppConfig) -> DownloadsSnapshot {
                     .or_else(|| parse_acf_field(&content, "BytesToDownload"))
                     .and_then(|s| s.parse::<u64>().ok())
                     .unwrap_or(0);
+                let size_on_disk = parse_acf_field(&content, "sizeondisk")
+                    .or_else(|| parse_acf_field(&content, "SizeOnDisk"))
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
 
-                let active = (state_flags & 1024) != 0
-                    || (state_flags & 2) != 0
-                    || (bytes_to_download > 0 && bytes_downloaded < bytes_to_download);
+                let (active, status, progress_pct) =
+                    classify_steam_state(state_flags, bytes_downloaded, bytes_to_download);
 
-                let progress_pct = if bytes_to_download > 0 {
-                    (bytes_downloaded as f64 / bytes_to_download as f64 * 100.0).clamp(0.0, 100.0)
-                } else if state_flags == 4 {
-                    100.0
-                } else {
-                    0.0
-                };
+                let (mut cover_url, _) = crate::library::find_steam_cover(library, &app_id);
+                if cover_url.is_none() && !cover_root.as_os_str().is_empty() {
+                    cover_url = crate::library::find_steam_cover(&cover_root, &app_id).0;
+                }
 
                 downloads.push(SteamDownload {
                     app_id,
@@ -215,9 +289,12 @@ pub fn scan_steam_downloads(cfg: &AppConfig) -> DownloadsSnapshot {
                     state_flags,
                     bytes_downloaded,
                     bytes_to_download,
+                    size_on_disk,
                     progress_pct,
                     active,
+                    status: status.to_string(),
                     library_path: lib_path_str.clone(),
+                    cover_url,
                 });
             }
         }
@@ -313,27 +390,220 @@ pub async fn trigger_steam_install(app_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub async fn trigger_steam_uninstall(app_id: &str) -> Result<(), String> {
+    if app_id.trim().is_empty() || !app_id.chars().all(|c| c.is_ascii_digit()) {
+        return Err(format!("app_id inválido: '{}'", app_id));
+    }
+    let url = format!("steam://uninstall/{}", app_id);
+    tokio::process::Command::new("steam")
+        .arg(&url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    tokio::spawn(focus_steam_window());
+    Ok(())
+}
+
+pub async fn trigger_steam_validate(app_id: &str) -> Result<(), String> {
+    if app_id.trim().is_empty() || !app_id.chars().all(|c| c.is_ascii_digit()) {
+        return Err(format!("app_id inválido: '{}'", app_id));
+    }
+    let url = format!("steam://validate/{}", app_id);
+    tokio::process::Command::new("steam")
+        .arg(&url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    tokio::spawn(focus_steam_window());
+    Ok(())
+}
+
+fn pick_epic_cover(key_images: &[serde_json::Value]) -> Option<String> {
+    for want in [
+        "DieselGameBox",
+        "OfferImageWide",
+        "DieselStoreFrontWide",
+        "DieselGameBoxTall",
+        "OfferImageTall",
+        "Featured",
+        "Thumbnail",
+    ] {
+        for img in key_images {
+            if img.get("type").and_then(|v| v.as_str()) == Some(want) {
+                if let Some(url) = img
+                    .get("url")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    return Some(url.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Lee los juegos propios de Epic Games desde el caché local de EGLv2 (sin red ni CLI externo).
+pub fn list_epic_catalog_from(eglv2_dir: &Path, query: &str) -> Vec<EpicCatalogItem> {
+    let mut installed_map: HashMap<String, (bool, Option<String>)> = HashMap::new();
+    if let Ok(raw) = fs::read_to_string(eglv2_dir.join("installations.jsonl")) {
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+                continue;
+            };
+            let Some(item_id) = val
+                .get("itemId")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let complete = val.get("complete").and_then(|v| v.as_bool()).unwrap_or(false);
+            let dir_opt = val
+                .get("dir")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            let dir_exists = dir_opt
+                .as_deref()
+                .map(|d| Path::new(d).is_dir())
+                .unwrap_or(false);
+            installed_map.insert(item_id.to_string(), (complete || dir_exists, dir_opt));
+        }
+    }
+
+    let mut catalog_meta: HashMap<String, (String, Option<String>)> = HashMap::new();
+    if let Ok(raw) = fs::read_to_string(eglv2_dir.join("cache/prod/catalog-cache.json")) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(items) = val.get("items").and_then(|v| v.as_object()) {
+                for (item_id, entry) in items {
+                    let Some(item) = entry.get("item") else {
+                        continue;
+                    };
+                    let title = item
+                        .get("title")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let cover = item
+                        .get("keyImages")
+                        .and_then(|v| v.as_array())
+                        .and_then(|arr| pick_epic_cover(arr));
+                    catalog_meta.insert(item_id.clone(), (title, cover));
+                }
+            }
+        }
+    }
+
+    let mut items: Vec<EpicCatalogItem> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let q = query.trim().to_ascii_lowercase();
+
+    let account_dir = eglv2_dir.join("cache/prod/account");
+    if let Ok(entries) = fs::read_dir(&account_dir) {
+        for entry in entries.filter_map(Result::ok) {
+            let lib_path = entry.path().join("library-cache.json");
+            let Ok(raw) = fs::read_to_string(&lib_path) else {
+                continue;
+            };
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                continue;
+            };
+            let Some(arr) = val.get("items").and_then(|v| v.as_array()) else {
+                continue;
+            };
+            for rec in arr {
+                let rec_type = rec.get("recordType").and_then(|v| v.as_str()).unwrap_or("");
+                if !rec_type.eq_ignore_ascii_case("APPLICATION") {
+                    continue;
+                }
+                let Some(app_id) = rec.get("appId") else {
+                    continue;
+                };
+                let Some(item_id) = app_id
+                    .get("itemId")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                if !seen.insert(item_id.to_string()) {
+                    continue;
+                }
+                let app_name = app_id
+                    .get("appName")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(item_id)
+                    .to_string();
+                let (cat_title, cover_url) = catalog_meta
+                    .get(item_id)
+                    .cloned()
+                    .unwrap_or((String::new(), None));
+                let title = if cat_title.is_empty() {
+                    app_name.clone()
+                } else {
+                    cat_title
+                };
+                if !q.is_empty()
+                    && !title.to_ascii_lowercase().contains(&q)
+                    && !app_name.to_ascii_lowercase().contains(&q)
+                {
+                    continue;
+                }
+                let (installed, install_dir) = installed_map
+                    .get(item_id)
+                    .cloned()
+                    .unwrap_or((false, None));
+                items.push(EpicCatalogItem {
+                    item_id: item_id.to_string(),
+                    app_name,
+                    title,
+                    cover_url,
+                    installed,
+                    install_dir,
+                });
+            }
+        }
+    }
+
+    items.sort_by(|a, b| {
+        b.installed
+            .cmp(&a.installed)
+            .then_with(|| a.title.to_ascii_lowercase().cmp(&b.title.to_ascii_lowercase()))
+    });
+    if q.is_empty() {
+        items.truncate(24);
+    }
+    items
+}
+
+pub fn list_epic_catalog(query: &str, _cfg: &AppConfig) -> Vec<EpicCatalogItem> {
+    let dir = expand_tilde("~/.local/share/com.epicgames.eglv2");
+    list_epic_catalog_from(&dir, query)
+}
+
 fn get_installed_app_ids(cfg: &AppConfig) -> HashSet<String> {
     let snapshot = scan_steam_downloads(cfg);
     snapshot.downloads.into_iter().map(|d| d.app_id).collect()
 }
 
-fn parse_localconfig_vdf_entries(content: &str) -> Vec<(String, u64)> {
-    // Extrae app_id numéricos seguidos de '{' que contengan LastPlayed o Playtime o cloud
-    // Analizamos el contenido buscando bloques tipo: "app_id" { ... } o id { ... }
+fn parse_localconfig_vdf_entries(content: &str) -> Vec<(String, u64, u64)> {
+    // Extrae (app_id, LastPlayed, Playtime) desde los bloques numéricos de localconfig.vdf.
     let mut results = Vec::new();
     let bytes = content.as_bytes();
     let len = bytes.len();
     let mut i = 0;
 
-    // Helper to find token/key before '{'
     while i < len {
-        // Look for something like "12345" or 12345 followed by optional whitespace and '{'
-        // Or scan line by line / token by token.
-        // Let's implement a robust scanner for VDF:
-        // Find '{'
         if bytes[i] == b'{' {
-            // Find what precedes '{'. Scan backwards for token / number / quoted string.
             let mut j = i;
             while j > 0 && (bytes[j - 1] == b' ' || bytes[j - 1] == b'\t' || bytes[j - 1] == b'\r' || bytes[j - 1] == b'\n' || bytes[j - 1] == b'"') {
                 j -= 1;
@@ -348,7 +618,6 @@ fn parse_localconfig_vdf_entries(content: &str) -> Vec<(String, u64)> {
                     .trim_matches('"')
                     .to_string();
                 if !candidate.is_empty() && candidate.chars().all(|c| c.is_ascii_digit()) {
-                    // Extract block content up to matching '}'
                     let block_start = i;
                     let mut depth = 1;
                     let mut k = i + 1;
@@ -362,14 +631,16 @@ fn parse_localconfig_vdf_entries(content: &str) -> Vec<(String, u64)> {
                     }
                     let block_content = &content[block_start..k];
                     let upper = block_content.to_ascii_lowercase();
-                    if upper.contains("lastplayed") || upper.contains("playtime") || upper.contains("cloud") || upper.contains("clienticont") || upper.contains("appinstall") {
-                        // Extract LastPlayed value if present
-                        let mut last_played = 0u64;
-                        if let Some(lp_str) = parse_acf_field(block_content, "LastPlayed")
-                            .or_else(|| parse_acf_field(block_content, "lastplayed")) {
-                            last_played = lp_str.parse::<u64>().unwrap_or(0);
-                        }
-                        results.push((candidate, last_played));
+                    if upper.contains("lastplayed") || upper.contains("playtime") || upper.contains("cloud") {
+                        let last_played = parse_acf_field(block_content, "LastPlayed")
+                            .or_else(|| parse_acf_field(block_content, "lastplayed"))
+                            .and_then(|s| s.parse::<u64>().ok())
+                            .unwrap_or(0);
+                        let playtime = parse_acf_field(block_content, "Playtime")
+                            .or_else(|| parse_acf_field(block_content, "playtime"))
+                            .and_then(|s| s.parse::<u64>().ok())
+                            .unwrap_or(0);
+                        results.push((candidate, last_played, playtime));
                     }
                 }
             }
@@ -379,43 +650,49 @@ fn parse_localconfig_vdf_entries(content: &str) -> Vec<(String, u64)> {
     results
 }
 
-fn get_user_library_app_ids() -> Vec<(String, u64)> {
-    let mut map: HashMap<String, u64> = HashMap::new();
+fn get_user_library_app_ids(include_librarycache: bool) -> Vec<(String, u64, u64)> {
+    let mut map: HashMap<String, (u64, u64)> = HashMap::new();
     let base = expand_tilde("~/.local/share/Steam/userdata");
     if let Ok(entries) = fs::read_dir(base) {
         for entry in entries.filter_map(|e| e.ok()) {
             let user_cfg = entry.path().join("config");
-            // 1) Todos los juegos de la cuenta presentes en userdata/<uid>/config/librarycache/<appid>.json
-            if let Ok(lc_entries) = fs::read_dir(user_cfg.join("librarycache")) {
-                for lc in lc_entries.filter_map(|e| e.ok()) {
-                    if let Some(stem) = lc
-                        .path()
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .filter(|s| !s.is_empty() && *s != "0" && s.chars().all(|c| c.is_ascii_digit()))
-                    {
-                        map.entry(stem.to_string()).or_insert(0);
+            if include_librarycache {
+                if let Ok(lc_entries) = fs::read_dir(user_cfg.join("librarycache")) {
+                    for lc in lc_entries.filter_map(|e| e.ok()) {
+                        if let Some(stem) = lc
+                            .path()
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .filter(|s| !s.is_empty() && *s != "0" && s.chars().all(|c| c.is_ascii_digit()))
+                        {
+                            map.entry(stem.to_string()).or_insert((0, 0));
+                        }
                     }
                 }
             }
-            // 2) Enriquecer con LastPlayed desde localconfig.vdf
             let localconfig = user_cfg.join("localconfig.vdf");
             if let Ok(content) = fs::read_to_string(localconfig) {
-                for (id, lp) in parse_localconfig_vdf_entries(&content) {
-                    let entry_lp = map.entry(id).or_insert(0);
-                    if lp > *entry_lp {
-                        *entry_lp = lp;
+                for (id, lp, pt) in parse_localconfig_vdf_entries(&content) {
+                    let entry = map.entry(id).or_insert((0, 0));
+                    if lp > entry.0 {
+                        entry.0 = lp;
+                    }
+                    if pt > entry.1 {
+                        entry.1 = pt;
                     }
                 }
             }
         }
     }
-    let mut vec: Vec<(String, u64)> = map.into_iter().collect();
-    vec.sort_by(|a, b| b.1.cmp(&a.1));
+    let mut vec: Vec<(String, u64, u64)> = map
+        .into_iter()
+        .map(|(id, (lp, pt))| (id, lp, pt))
+        .collect();
+    vec.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.cmp(&a.2)));
     vec
 }
 
-async fn fetch_single_steam_name(id: String) -> Option<(String, (String, Option<String>))> {
+async fn fetch_single_steam_name(id: String) -> (String, CachedSteamMeta) {
     let url = format!(
         "https://store.steampowered.com/api/appdetails?appids={}&filters=basic",
         id
@@ -426,42 +703,77 @@ async fn fetch_single_steam_name(id: String) -> Option<(String, (String, Option<
             .args(["-fsS", "--max-time", "4", &url])
             .output(),
     )
-    .await
-    .ok()?
-    .ok()?;
-    if !output.status.success() {
-        return None;
+    .await;
+    if let Ok(Ok(out)) = output {
+        if out.status.success() {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(&stdout) {
+                if let Some(app_obj) = json_val.get(&id) {
+                    if app_obj.get("success").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        if let Some(data) = app_obj.get("data") {
+                            let name = data
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let app_type = data
+                                .get("type")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_ascii_lowercase();
+                            let cover_url = data
+                                .get("header_image")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            if !name.is_empty() {
+                                return (
+                                    id,
+                                    CachedSteamMeta {
+                                        name,
+                                        cover_url,
+                                        app_type,
+                                        ok: true,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    // La API respondió explícitamente success=false (app retirada / no válida).
+                    return (
+                        id,
+                        CachedSteamMeta {
+                            name: String::new(),
+                            cover_url: None,
+                            app_type: String::new(),
+                            ok: false,
+                        },
+                    );
+                }
+            }
+        }
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let json_val: serde_json::Value = serde_json::from_str(&stdout).ok()?;
-    let app_obj = json_val.get(&id)?;
-    if !app_obj.get("success").and_then(|v| v.as_bool()).unwrap_or(false) {
-        return None;
-    }
-    let data = app_obj.get("data")?;
-    let name = data
-        .get("name")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())?
-        .to_string();
-    let cover_url = data
-        .get("header_image")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-    Some((id, (name, cover_url)))
+    (
+        id,
+        CachedSteamMeta {
+            name: String::new(),
+            cover_url: None,
+            app_type: String::new(),
+            ok: false,
+        },
+    )
 }
 
-async fn get_cached_steam_names(app_ids: &[String]) -> HashMap<String, (String, Option<String>)> {
+async fn get_cached_steam_names(app_ids: &[String]) -> HashMap<String, CachedSteamMeta> {
     let mut result = HashMap::new();
     if app_ids.is_empty() {
         return result;
     }
 
     let cache_dir = expand_tilde("~/.cache/sane-console");
-    let cache_file = cache_dir.join("steam-names.json");
-    let mut cache_map: HashMap<String, (String, Option<String>)> = HashMap::new();
+    let cache_file = cache_dir.join("steam-names-v2.json");
+    let mut cache_map: HashMap<String, CachedSteamMeta> = HashMap::new();
     if let Ok(content) = fs::read_to_string(&cache_file) {
-        if let Ok(parsed) = serde_json::from_str::<HashMap<String, (String, Option<String>)>>(&content) {
+        if let Ok(parsed) = serde_json::from_str::<HashMap<String, CachedSteamMeta>>(&content) {
             cache_map = parsed;
         }
     }
@@ -481,34 +793,13 @@ async fn get_cached_steam_names(app_ids: &[String]) -> HashMap<String, (String, 
             handles.push(tokio::spawn(fetch_single_steam_name(id)));
         }
         for h in handles {
-            if let Ok(Some((id, tuple))) = h.await {
-                cache_map.insert(id.clone(), tuple.clone());
-                result.insert(id, tuple);
+            if let Ok((id, meta)) = h.await {
+                cache_map.insert(id.clone(), meta.clone());
+                result.insert(id, meta);
             }
         }
         let _ = fs::create_dir_all(&cache_dir);
         let _ = fs::write(&cache_file, serde_json::to_string(&cache_map).unwrap_or_default());
-    }
-
-    // Fallback for any still missing (offline / failed API)
-    for id in app_ids {
-        if !result.contains_key(id) {
-            let local_cover_dir = expand_tilde(&format!("~/.local/share/Steam/appcache/librarycache/{}", id));
-            let mut cover_url = None;
-            if let Ok(entries) = fs::read_dir(local_cover_dir) {
-                for entry in entries.filter_map(|e| e.ok()) {
-                    let p = entry.path();
-                    if let Some(s) = p.to_str() {
-                        if s.ends_with("_library_600x900.jpg") || s.ends_with("_header.jpg") {
-                            cover_url = Some(s.to_string());
-                            break;
-                        }
-                    }
-                }
-            }
-            let tuple = (format!("Steam App {}", id), cover_url);
-            result.insert(id.clone(), tuple);
-        }
     }
 
     result
@@ -516,18 +807,20 @@ async fn get_cached_steam_names(app_ids: &[String]) -> HashMap<String, (String, 
 
 pub async fn search_steam_catalog(query: &str, cfg: &AppConfig) -> Vec<SteamCatalogItem> {
     let installed_set = get_installed_app_ids(cfg);
-    let library_pairs = get_user_library_app_ids();
-    let library_map: HashMap<String, u64> = library_pairs.into_iter().collect();
 
     let trimmed = query.trim();
     if !trimmed.is_empty() {
-        // Solo mostrar juegos que pertenecen a la biblioteca del usuario (cero catálogo de tienda).
+        let library_pairs = get_user_library_app_ids(true);
+        let library_set: HashSet<String> = library_pairs.into_iter().map(|(id, _, _)| id).collect();
         let mut items = Vec::new();
         let client = reqwest_or_curl_search(trimmed).await;
         for raw in client {
             let app_id = raw.id;
+            if is_steam_tool(&raw.name, &app_id) {
+                continue;
+            }
             let installed = installed_set.contains(&app_id);
-            let in_library = library_map.contains_key(&app_id) || installed;
+            let in_library = library_set.contains(&app_id) || installed;
             if !in_library {
                 continue;
             }
@@ -539,7 +832,6 @@ pub async fn search_steam_catalog(query: &str, cfg: &AppConfig) -> Vec<SteamCata
                 in_library: true,
             });
         }
-        // Priorizar no instalados primero, luego alfabético.
         items.sort_by(|a, b| {
             a.installed
                 .cmp(&b.installed)
@@ -547,27 +839,38 @@ pub async fn search_steam_catalog(query: &str, cfg: &AppConfig) -> Vec<SteamCata
         });
         items
     } else {
-        // Query empty: up to 8 app_id from localconfig.vdf not installed, highest LastPlayed
-        let mut not_installed: Vec<(String, u64)> = library_map
+        // Solo apps reales jugadas/con tiempo en localconfig.vdf (sin ruido de librarycache).
+        let mut not_installed: Vec<(String, u64, u64)> = get_user_library_app_ids(false)
             .into_iter()
-            .filter(|(id, _)| !installed_set.contains(id))
+            .filter(|(id, lp, pt)| !installed_set.contains(id) && (*lp > 0 || *pt > 0))
             .collect();
-        not_installed.sort_by(|a, b| b.1.cmp(&a.1));
-        not_installed.truncate(8);
+        not_installed.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.cmp(&a.2)));
+        not_installed.truncate(24);
 
-        let ids: Vec<String> = not_installed.into_iter().map(|(id, _)| id).collect();
-        let names_covers = get_cached_steam_names(&ids).await;
+        let ids: Vec<String> = not_installed.into_iter().map(|(id, _, _)| id).collect();
+        let meta_map = get_cached_steam_names(&ids).await;
 
         let mut items = Vec::new();
         for id in ids {
-            let (name, cover_url) = names_covers.get(&id).cloned().unwrap_or((format!("Steam App {}", id), None));
+            let Some(meta) = meta_map.get(&id) else {
+                continue;
+            };
+            if !meta.ok || meta.app_type != "game" {
+                continue;
+            }
+            if is_steam_tool(&meta.name, &id) || meta.name.to_ascii_lowercase().contains("playtest") {
+                continue;
+            }
             items.push(SteamCatalogItem {
                 app_id: id,
-                name,
-                cover_url,
+                name: meta.name.clone(),
+                cover_url: meta.cover_url.clone(),
                 installed: false,
                 in_library: true,
             });
+            if items.len() >= 8 {
+                break;
+            }
         }
         items
     }
@@ -699,7 +1002,11 @@ mod tests {
         let cfg = AppConfig {
             default_mode: Mode::Gaming,
             default_profile: GamingProfile::Pc,
-            monitors: MonitorsConfig { primary: String::new(), secondary: String::new() },
+            monitors: MonitorsConfig {
+                primary: String::new(),
+                secondary: String::new(),
+                disable_secondary_on_tv_mobile: false,
+            },
             paths: PathsConfig {
                 niri_active_mode: String::new(),
                 steam_libraries: vec![root.to_string_lossy().into_owned()],
@@ -708,6 +1015,8 @@ mod tests {
                 epic_games_dir: String::new(),
                 pepomote_bin: String::new(),
                 spotifast_bin: String::new(),
+                sanerec_bin: String::new(),
+                vesktop_bin: String::new(),
                 web_browser_bin: String::new(),
                 vacuumtube_cmd: Vec::new(),
             },
@@ -770,7 +1079,116 @@ mod tests {
         "#;
         let entries = parse_localconfig_vdf_entries(vdf_data);
         assert!(!entries.is_empty());
-        let ids: HashSet<String> = entries.into_iter().map(|(id, _)| id).collect();
+        let ids: HashSet<String> = entries.into_iter().map(|(id, _, _)| id).collect();
         assert!(ids.contains("730") || ids.contains("10"));
+    }
+
+    #[test]
+    fn installed_flag_4_ignores_stale_bytes_and_excludes_tools() {
+        let (active, status, pct) = classify_steam_state(4, 0, 5_357_488);
+        assert!(!active);
+        assert_eq!(status, "installed");
+        assert_eq!(pct, 100.0);
+
+        let (dl_active, dl_status, dl_pct) = classify_steam_state(1024, 500, 1000);
+        assert!(dl_active);
+        assert_eq!(dl_status, "downloading");
+        assert_eq!(dl_pct, 50.0);
+
+        let root = temp_dir("steam-filter-tools");
+        fs::create_dir_all(root.join("steamapps")).unwrap();
+        fs::write(
+            root.join("steamapps/appmanifest_1628350.acf"),
+            "\"AppState\"\n{\n  \"appid\" \"1628350\"\n  \"name\" \"Steam Linux Runtime 3.0 (sniper)\"\n  \"StateFlags\" \"4\"\n  \"BytesToDownload\" \"5357488\"\n  \"BytesDownloaded\" \"0\"\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("steamapps/appmanifest_228980.acf"),
+            "\"AppState\"\n{\n  \"appid\" \"228980\"\n  \"name\" \"Steamworks Common Redistributables\"\n  \"StateFlags\" \"4\"\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("steamapps/appmanifest_1091500.acf"),
+            "\"AppState\"\n{\n  \"appid\" \"1091500\"\n  \"name\" \"Cyberpunk 2077\"\n  \"StateFlags\" \"4\"\n  \"SizeOnDisk\" \"72409757261\"\n  \"BytesToDownload\" \"68816643840\"\n  \"BytesDownloaded\" \"0\"\n}\n",
+        )
+        .unwrap();
+
+        let cfg = AppConfig {
+            default_mode: Mode::Gaming,
+            default_profile: GamingProfile::Pc,
+            monitors: MonitorsConfig {
+                primary: String::new(),
+                secondary: String::new(),
+                disable_secondary_on_tv_mobile: false,
+            },
+            paths: PathsConfig {
+                niri_active_mode: String::new(),
+                steam_libraries: vec![root.to_string_lossy().into_owned()],
+                dolphin_ini: String::new(),
+                epic_appimage: String::new(),
+                epic_games_dir: String::new(),
+                pepomote_bin: String::new(),
+                spotifast_bin: String::new(),
+                sanerec_bin: String::new(),
+                vesktop_bin: String::new(),
+                web_browser_bin: String::new(),
+                vacuumtube_cmd: Vec::new(),
+            },
+            gamescope: GamescopeConfig { default_width: 0, default_height: 0, refresh_hz: 0, extra_args: Vec::new() },
+            custom_games: Vec::new(),
+            app_overrides: HashMap::new(),
+        };
+
+        let snapshot = scan_steam_downloads(&cfg);
+        assert_eq!(snapshot.downloads.len(), 1);
+        assert_eq!(snapshot.downloads[0].app_id, "1091500");
+        assert!(!snapshot.downloads[0].active);
+        assert_eq!(snapshot.downloads[0].status, "installed");
+        assert_eq!(snapshot.downloads[0].progress_pct, 100.0);
+        assert_eq!(snapshot.downloads[0].size_on_disk, 72_409_757_261);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reads_epic_catalog_from_eglv2_cache() {
+        let root = temp_dir("epic-cat");
+        let acc = root.join("cache/prod/account/u1");
+        let fn_dir = root.join("Fortnite");
+        fs::create_dir_all(&acc).unwrap();
+        fs::create_dir_all(&fn_dir).unwrap();
+
+        fs::write(
+            root.join("installations.jsonl"),
+            format!(
+                "{{\"itemId\":\"fn1\",\"complete\":true,\"dir\":\"{}\"}}\n",
+                fn_dir.to_string_lossy()
+            ),
+        )
+        .unwrap();
+        fs::write(
+            root.join("cache/prod/catalog-cache.json"),
+            r#"{"items":{"fn1":{"item":{"title":"Fortnite","keyImages":[{"type":"DieselGameBox","url":"https://cdn.example/fn.jpg"}]}},"aw1":{"item":{"title":"Alan Wake","keyImages":[{"type":"DieselGameBoxTall","url":"https://cdn.example/aw.jpg"}]}}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            acc.join("library-cache.json"),
+            r#"{"items":[{"recordType":"APPLICATION","appId":{"itemId":"aw1","appName":"Heron"}},{"recordType":"APPLICATION","appId":{"itemId":"fn1","appName":"Fortnite"}},{"recordType":"DLC","appId":{"itemId":"dlc1","appName":"Extra"}}]}"#,
+        )
+        .unwrap();
+
+        let all = list_epic_catalog_from(&root, "");
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].title, "Fortnite");
+        assert!(all[0].installed);
+        assert_eq!(all[0].cover_url.as_deref(), Some("https://cdn.example/fn.jpg"));
+        assert_eq!(all[1].title, "Alan Wake");
+        assert!(!all[1].installed);
+
+        let filtered = list_epic_catalog_from(&root, "wake");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].item_id, "aw1");
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

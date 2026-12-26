@@ -5,6 +5,8 @@ default_profile = "pc"
 [monitors]
 primary = "DVI-D-1"
 secondary = "HDMI-A-1"
+# Mantener false en RX 570 (Polaris 10) para evitar corrupción de scanout en HDMI-A-1 rotado 90°
+disable_secondary_on_tv_mobile = false
 
 [paths]
 niri_active_mode = "~/.config/niri/active-mode.kdl"
@@ -17,6 +19,8 @@ epic_appimage = "~/Applications/EpicGamesLauncher-x86_64.AppImage"
 epic_games_dir = "~/Games"
 pepomote_bin = "~/.local/bin/PepoMote"
 spotifast_bin = "/usr/bin/spotifast"
+sanerec_bin = "sane-rec"
+vesktop_bin = "/usr/bin/vesktop"
 web_browser_bin = "/usr/bin/zen-browser"
 vacuumtube_cmd = ["flatpak", "run", "rocks.shy.VacuumTube"]
 
@@ -31,4 +35,20 @@ id = "custom:sonic-dream-team"
 title = "Sonic Dream Team"
 exec = "/home/sane/.local/bin/sonic-dream-team"
 args = []
+use_gamescope = false
+
+[[custom_games]]
+id = "custom:modrinth"
+title = "Modrinth (Minecraft)"
+exec = "/usr/bin/modrinth-app"
+args = []
+cover = "./assets/modrinth-cover.png"
+use_gamescope = false
+
+[[custom_games]]
+id = "custom:nexus-launcher"
+title = "Nexus Launcher"
+exec = "/home/sane/.local/bin/nexus_launcher"
+args = []
+cover = "./assets/nexus-cover.png"
 use_gamescope = false

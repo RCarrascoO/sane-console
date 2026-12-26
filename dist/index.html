@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>sane-console</title>
+    <link rel="icon" type="image/svg+xml" href="./assets/sane-console-logo.svg" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body data-profile="pc" data-input="pc" data-tab="games">
@@ -12,34 +13,45 @@
     <div class="hero-scrim" aria-hidden="true"></div>
 
     <div class="shell">
-      <!-- Minimal PS5-style top bar -->
       <header class="topbar">
         <div class="topbar-left">
-          <button id="brand-btn" class="brand" data-action="go-selector" title="Selector de modos">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <button id="brand-btn" class="brand" data-action="go-system" title="Sistema y modos">
+            <img class="brand-logo" src="./assets/sane-console-logo.svg" alt="" />
             <span>sane</span>
           </button>
 
           <nav class="tabs" role="tablist" aria-label="Secciones">
             <button class="tab active" role="tab" aria-selected="true" data-tab="games">Juegos</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="clips">Clips</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="voice">Voz</button>
             <button class="tab" role="tab" aria-selected="false" data-tab="media">Media</button>
             <button class="tab" role="tab" aria-selected="false" data-tab="music">Música</button>
-            <button class="tab" role="tab" aria-selected="false" data-tab="modes">Modos</button>
             <button class="tab" role="tab" aria-selected="false" data-tab="downloads">Descargas <span class="tab-exp">EXP</span></button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="system">Sistema</button>
           </nav>
         </div>
 
         <div class="topbar-right">
+          <button id="pill-updates" class="status-pill warn hidden" title="Actualizaciones pendientes (cachy-update)">
+            <span class="pill-dot"></span>
+            <span id="pill-updates-txt">0 act.</span>
+          </button>
+
+          <button id="pill-vesktop" class="status-pill hidden" title="Ir a Voz (Vesktop)">
+            <span class="pill-dot"></span>
+            <span id="pill-vesktop-txt">Voz</span>
+          </button>
+
+          <button id="pill-rec" class="status-pill" title="Ir a Clips (sane-rec)">
+            <span class="pill-dot"></span>
+            <span id="pill-rec-txt">Clips</span>
+          </button>
+
           <button id="btn-profile" class="pill-btn" title="Cambiar perfil (PC / TV / Móvil)">
             <span id="ico-profile" class="ico-profile" aria-hidden="true">
               <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
             </span>
             <span id="txt-profile">PC</span>
-          </button>
-
-          <button id="btn-pepomote" class="pill-btn" title="Abrir PepoMote">
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-            <span>PepoMote</span>
           </button>
 
           <div id="ctrl-status" class="ctrl-status" title="Mandos conectados">
@@ -53,52 +65,208 @@
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
           </button>
 
-          <button id="btn-menu" class="icon-btn" title="Menú rápido (F10 / Select+Start)" aria-label="Abrir menú rápido">
+          <button id="btn-menu" class="icon-btn" title="Menú rápido (F12 / PS / Share+Options)" aria-label="Abrir menú rápido">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
           </button>
         </div>
       </header>
 
-      <!-- Views -->
       <main class="stage">
-        <!-- GAMES (PS5 Interactive UI layout) -->
+        <!-- JUEGOS -->
         <section id="view-games" class="view active" data-view="games">
           <div class="shelf-wrap">
-            <div class="filter-row" role="toolbar" aria-label="Filtrar por fuente">
-              <button class="chip active" data-filter="all">Todos</button>
-              <button class="chip" data-filter="steam">Steam</button>
-              <button class="chip" data-filter="dolphin">Dolphin</button>
-              <button class="chip" data-filter="epic">Epic</button>
-              <button class="chip" data-filter="custom">Custom</button>
+            <div class="shelf-top">
+              <div class="filter-row" role="toolbar" aria-label="Filtrar por fuente">
+                <button class="chip active" data-filter="all">Todos</button>
+                <button class="chip" data-filter="steam">Steam</button>
+                <button class="chip" data-filter="dolphin">Dolphin</button>
+                <button class="chip" data-filter="epic">Epic</button>
+                <button class="chip" data-filter="custom">Custom</button>
+              </div>
+              <span id="shelf-counter" class="shelf-counter tabular-nums"></span>
             </div>
-            <div id="games-shelf" class="games-shelf" role="listbox" aria-label="Juegos"></div>
+            <div id="games-shelf-frame" class="games-shelf-frame">
+              <div id="games-shelf" class="games-shelf" role="listbox" aria-label="Juegos"></div>
+            </div>
           </div>
 
-          <div class="hero-copy">
-            <div class="hero-meta">
-              <span id="hero-source" class="meta-tag">STEAM</span>
-              <span id="hero-state" class="meta-state">Instalado</span>
-              <span id="hero-session" class="meta-live hidden">En ejecución</span>
+          <div class="games-bottom">
+            <div class="hero-copy">
+              <h1 id="hero-title" class="hero-title">Biblioteca</h1>
+              <div class="hero-meta">
+                <span id="hero-source" class="meta-tag">STEAM</span>
+                <span id="hero-state" class="meta-state">Instalado</span>
+                <span id="hero-session" class="meta-live hidden">En ejecución</span>
+                <span id="hero-sub" class="hero-sub-inline">Elige un juego con ratón, teclado o mando.</span>
+              </div>
+              <div class="hero-actions">
+                <button id="btn-play" class="cta-primary" disabled>
+                  <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                  <span>Jugar</span>
+                </button>
+                <button id="btn-gamescope" class="cta-ghost">
+                  <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M3 9h18"/></svg>
+                  <span>Gamescope: <strong id="txt-gs">OFF</strong></span>
+                </button>
+                <button id="btn-proton" class="cta-ghost hidden" title="Cambiar versión de Proton (reinicia Steam en segundo plano)">
+                  <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"/></svg>
+                  <span>Proton: <strong id="txt-proton">Auto</strong></span>
+                </button>
+                <button id="btn-close-session" class="cta-danger hidden">
+                  <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+                  <span>Cerrar sesión</span>
+                </button>
+              </div>
             </div>
-            <h1 id="hero-title" class="hero-title">Biblioteca</h1>
-            <p id="hero-sub" class="hero-sub">Elige un juego con ratón, teclado o mando.</p>
-            <div class="hero-actions">
-              <button id="btn-play" class="cta-primary" disabled>
-                <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-                <span>Jugar</span>
+
+            <div class="home-widgets" aria-label="Actividad rápida">
+              <div id="widget-voice" class="home-widget hidden">
+                <div class="hw-top" data-action="open-voice">
+                  <div class="hw-meta">
+                    <strong id="hw-voice-title">Sin llamada</strong>
+                    <span id="hw-voice-sub">Vesktop</span>
+                  </div>
+                  <div id="hw-voice-avatars" class="hw-avatars"></div>
+                </div>
+                <div class="hw-actions">
+                  <button id="hw-vk-mute" class="hw-btn">Mic</button>
+                  <button id="hw-vk-deaf" class="hw-btn">Audio</button>
+                  <button id="hw-vk-main" class="hw-btn danger">Colgar</button>
+                </div>
+              </div>
+
+              <div id="widget-music" class="home-widget hidden">
+                <div class="hw-top" data-action="open-music">
+                  <div class="hw-art-wrap">
+                    <img id="hw-sf-art" class="hw-art hidden" alt="" />
+                    <div id="hw-sf-fb" class="hw-art-fb">♪</div>
+                  </div>
+                  <div class="hw-meta">
+                    <strong id="hw-sf-title">Sin reproducción</strong>
+                    <span id="hw-sf-artist">Spotifast</span>
+                    <div class="hw-prog"><div id="hw-sf-fill" class="hw-prog-fill"></div></div>
+                  </div>
+                </div>
+                <div class="hw-actions">
+                  <button class="hw-btn" data-hw-sf="previous" aria-label="Anterior">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><rect x="5" y="5" width="2.5" height="14" rx="1"/></svg>
+                  </button>
+                  <button id="hw-sf-play" class="hw-btn primary" data-hw-sf="play-pause" aria-label="Reproducir o pausar">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                  </button>
+                  <button class="hw-btn" data-hw-sf="next" aria-label="Siguiente">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><rect x="16.5" y="5" width="2.5" height="14" rx="1"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- CLIPS (sane-rec) -->
+        <section id="view-clips" class="view" data-view="clips">
+          <div class="section-head">
+            <div class="page-head">
+              <h1>Clips</h1>
+              <p id="rec-summary">Álbum de repeticiones y grabaciones de sane-rec.</p>
+            </div>
+            <div class="head-actions">
+              <button id="btn-rec-save" class="cta-primary">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
+                <span id="txt-rec-save">Guardar 30 s</span>
               </button>
-              <button id="btn-gamescope" class="cta-ghost">
-                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M3 9h18"/></svg>
-                <span>Gamescope: <strong id="txt-gs">OFF</strong></span>
+              <button id="btn-rec-record" class="cta-ghost">
+                <span id="txt-rec-record">Grabar</span>
               </button>
-              <button id="btn-proton" class="cta-ghost hidden" title="Cambiar versión de Proton (reinicia Steam en segundo plano)">
-                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"/></svg>
-                <span>Proton: <strong id="txt-proton">Auto</strong></span>
+              <button id="btn-rec-replay" class="cta-ghost">
+                <span id="txt-rec-replay">Búfer: OFF</span>
               </button>
-              <button id="btn-close-session" class="cta-danger hidden">
-                <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
-                <span>Cerrar sesión</span>
-              </button>
+              <button id="btn-rec-open" class="cta-ghost">Abrir sane-rec</button>
+            </div>
+          </div>
+
+          <div class="clips-toolbar">
+            <div class="filter-row" role="toolbar" aria-label="Filtrar clips">
+              <button class="chip active" data-clip-filter="normal">Normales</button>
+              <button class="chip" data-clip-filter="discord">Discord (&lt;20 MB)</button>
+              <button class="chip" data-clip-filter="all">Todos</button>
+            </div>
+            <div class="dur-row" role="group" aria-label="Duración del búfer">
+              <span class="dur-label">Búfer:</span>
+              <button class="chip dur-chip" data-rec-dur="15">15 s</button>
+              <button class="chip dur-chip active" data-rec-dur="30">30 s</button>
+              <button class="chip dur-chip" data-rec-dur="60">60 s</button>
+              <button class="chip dur-chip" data-rec-dur="120">2 min</button>
+            </div>
+          </div>
+
+          <div id="clips-grid" class="clips-grid" aria-live="polite"></div>
+        </section>
+
+        <!-- VOZ (Vesktop) -->
+        <section id="view-voice" class="view" data-view="voice">
+          <div class="section-head">
+            <div class="page-head">
+              <h1>Voz</h1>
+              <p id="voice-summary">Controles en vivo de Vesktop para juego con mando.</p>
+            </div>
+            <div class="head-actions">
+              <button id="btn-voice-hud" class="cta-ghost">Overlay voz: <strong id="txt-voice-hud">ON</strong></button>
+              <button id="btn-vesktop-focus" class="cta-ghost">Abrir Vesktop</button>
+            </div>
+          </div>
+
+          <div class="voice-layout">
+            <div class="voice-main">
+              <div class="voice-card">
+                <div class="voice-card-head">
+                  <div>
+                    <h2 id="voice-channel-title">Sin llamada activa</h2>
+                    <p id="voice-guild-sub" class="voice-sub">Vesktop listo para atajos rápidos o puente en tiempo real.</p>
+                  </div>
+                  <span id="voice-badge" class="meta-tag">LISTO</span>
+                </div>
+                <div class="voice-controls">
+                  <button id="btn-vk-mute" class="cta-primary">Micrófono: ON</button>
+                  <button id="btn-vk-deaf" class="cta-ghost">Audio: ON</button>
+                  <button id="btn-vk-disconnect" class="cta-danger" disabled>Colgar</button>
+                </div>
+              </div>
+
+              <div class="voice-section">
+                <h3>Participantes</h3>
+                <div id="voice-members" class="voice-members"></div>
+              </div>
+
+              <div id="voice-live-section" class="voice-section hidden">
+                <h3>En voz ahora</h3>
+                <div id="voice-live-list" class="voice-live-list"></div>
+              </div>
+
+              <div id="voice-bridge-box" class="voice-bridge-box hidden">
+                <div class="bridge-head">
+                  <strong>Puente SaneConsoleBridge</strong>
+                  <span id="bridge-status-tag" class="meta-tag">ATAJOS</span>
+                </div>
+                <p id="bridge-desc">Activa el puente local para ver amigos, iconos y cambiar de canal desde el mando.</p>
+                <div class="bridge-actions">
+                  <button id="btn-vesktop-restart" class="cta-primary hidden">Reiniciar Vesktop ahora</button>
+                  <button id="btn-bridge-activate" class="cta-primary">Activar puente Vesktop</button>
+                  <button id="btn-bridge-deactivate" class="cta-ghost hidden">Restaurar stock</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="voice-side">
+              <div class="voice-section">
+                <h3>Servidores</h3>
+                <div id="voice-guild-strip" class="guild-strip" role="tablist" aria-label="Servidores de Vesktop"></div>
+              </div>
+
+              <div class="voice-section">
+                <h3 id="voice-channels-head">Canales de voz</h3>
+                <div id="voice-channels" class="voice-channels"></div>
+              </div>
             </div>
           </div>
         </section>
@@ -123,8 +291,10 @@
                 </div>
               </div>
               <div class="now-meta">
-                <span id="sf-badge" class="meta-tag">SPOTIFAST</span>
-                <h1 id="sf-title" class="music-title">Sin reproducción</h1>
+                <div class="now-title-row">
+                  <h1 id="sf-title" class="music-title">Sin reproducción</h1>
+                  <span id="sf-badge" class="meta-tag">SPOTIFAST</span>
+                </div>
                 <p id="sf-artist" class="music-artist">Abre Spotifast o busca una canción abajo.</p>
                 <div class="progress-row">
                   <span id="sf-cur" class="tabular-nums">0:00</span>
@@ -177,28 +347,82 @@
           </div>
         </section>
 
-        <!-- MODES / SELECTOR -->
-        <section id="view-modes" class="view" data-view="modes">
-          <div class="page-head">
-            <h1>Modos de sistema</h1>
-            <p>Cambia de entorno en caliente sin cortar Sunshine / Moonlight.</p>
+        <!-- DOWNLOADS (Steam experimental) -->
+        <section id="view-downloads" class="view" data-view="downloads">
+          <div class="section-head">
+            <div class="page-head">
+              <h1>Descargas <span class="dl-exp">EXP</span></h1>
+              <p>Descargas activas, juegos instalados y espacio libre en tus discos.</p>
+            </div>
+            <div class="head-actions">
+              <button id="btn-open-steam-dl" class="cta-primary">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+                <span>Abrir en Steam</span>
+              </button>
+              <button id="btn-refresh-dl" class="cta-ghost">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                <span>Actualizar</span>
+              </button>
+            </div>
+          </div>
+          <div class="dl-toolbar">
+            <div class="filter-row" role="toolbar" aria-label="Fuente de descargas">
+              <button class="chip active" data-dl-source="steam">Steam</button>
+              <button class="chip" data-dl-source="epic">Epic <span id="dl-epic-count"></span></button>
+            </div>
+            <span id="dl-live-hint" class="dl-live-hint">Actualización en vivo cada 2 s</span>
+          </div>
+          <div class="dl-section-title">Almacenamiento</div>
+          <div id="dl-disks" class="dl-disks" aria-label="Discos"></div>
+          <div class="search-bar dl-search-bar">
+            <input id="dl-query" type="text" placeholder="Buscar juego en tu biblioteca Steam..." aria-label="Buscar juego para instalar" />
+            <button id="dl-search-btn" class="cta-primary">Buscar</button>
+            <button id="dl-osk-btn" class="cta-ghost" title="Teclado en pantalla">Teclado</button>
+          </div>
+          <div id="dl-steam-pane">
+            <div class="dl-section-title">Descargas activas</div>
+            <div id="dl-active-list" class="dl-list" aria-live="polite"></div>
+            <div class="dl-section-title">Biblioteca lista para instalar</div>
+            <div id="dl-catalog" class="dl-catalog" aria-live="polite"></div>
+            <div class="dl-section-title">Juegos instalados</div>
+            <div id="dl-installed-list" class="dl-installed-grid" aria-live="polite"></div>
+          </div>
+          <div id="dl-epic-pane" class="hidden">
+            <div class="dl-section-title">Biblioteca Epic Games</div>
+            <div id="dl-epic-grid" class="dl-catalog" aria-live="polite"></div>
+          </div>
+        </section>
+
+        <!-- SISTEMA (antes Modos) -->
+        <section id="view-system" class="view" data-view="system">
+          <div class="section-head">
+            <div class="page-head">
+              <h1>Sistema</h1>
+              <p>Cambia de entorno en caliente sin cortar Sunshine / Moonlight.</p>
+            </div>
+            <div class="head-actions">
+              <button id="btn-pepomote" class="cta-ghost" title="Abrir PepoMote">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+                <span>Abrir PepoMote</span>
+              </button>
+            </div>
           </div>
 
           <div class="modes-grid">
-            <button class="mode-tile" data-mode="trabajo">
-              <svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>
-              <h2>Trabajo</h2>
-              <p>Zen Browser en principal, T3 Code en vertical y niri-deck activo.</p>
-            </button>
             <button class="mode-tile active" data-mode="gaming">
               <svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="6" width="20" height="12" rx="6"/><path d="M8 12h4M10 10v4M15 11h.01M17 13h.01"/></svg>
               <h2>Gaming</h2>
-              <p>Consola pura en pantalla completa, sin reposo y foco automático.</p>
+              <p>Consola completa en DVI-D-1 con Direct Scanout limpio y sin reposo.</p>
             </button>
             <button class="mode-tile" data-mode="all">
               <svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-              <h2>ALL</h2>
-              <p>Escritorio niri completo con sane-shell (Quickshell) y niri-deck.</p>
+              <h2>ALL (Escritorio)</h2>
+              <p>Entorno niri principal con sane-shell (Quickshell) y niri-deck.</p>
+            </button>
+            <button class="mode-tile muted-tile" data-mode="trabajo">
+              <svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>
+              <h2>Trabajo <span class="dl-exp">Standby</span></h2>
+              <p>En pausa para V2; ALL cubre el flujo de escritorio actual.</p>
             </button>
           </div>
 
@@ -208,15 +432,15 @@
               <div class="sub-grid">
                 <button class="sub-tile active" data-profile="pc">
                   <strong>PC</strong>
-                  <span>2 monitores</span>
+                  <span>2 monitores · HDMI-A-1 seguro</span>
                 </button>
                 <button class="sub-tile" data-profile="tv">
                   <strong>TV</strong>
-                  <span>10-foot · Textos grandes · 1 pantalla</span>
+                  <span>10-foot · Textos grandes · HDMI seguro</span>
                 </button>
                 <button class="sub-tile" data-profile="mobile">
                   <strong>Móvil</strong>
-                  <span>Escala 6" · Alto contraste · 1 pantalla</span>
+                  <span>Escala 6" · Alto contraste · HDMI seguro</span>
                 </button>
               </div>
             </div>
@@ -238,96 +462,223 @@
               </div>
             </div>
           </div>
-        </section>
 
-        <!-- DOWNLOADS (Steam experimental) -->
-        <section id="view-downloads" class="view" data-view="downloads">
-          <div class="dl-head">
-            <div class="page-head">
-              <h1>Descargas Steam <span class="dl-exp">Experimental</span></h1>
-              <p>Descargas activas, juegos instalados y espacio libre en tus discos.</p>
+          <div class="system-bottom">
+            <div class="updates-card">
+              <div class="updates-head">
+                <div>
+                  <h3 id="upd-title">Actualizaciones CachyOS</h3>
+                  <p id="upd-sub" class="voice-sub">Leyendo estado de cachy-update…</p>
+                </div>
+                <div class="head-actions">
+                  <button id="btn-upd-check" class="cta-ghost">Comprobar ahora</button>
+                  <button id="btn-upd-launch" class="cta-primary">Actualizar ahora</button>
+                </div>
+              </div>
+              <div id="upd-list" class="updates-list"></div>
             </div>
-            <div class="dl-actions">
-              <button id="btn-open-steam-dl" class="cta-primary">
-                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
-                <span>Abrir en Steam</span>
-              </button>
-              <button id="btn-refresh-dl" class="cta-ghost">
-                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-                <span>Actualizar</span>
-              </button>
+
+            <div class="voice-bridge-box sys-bridge-row">
+              <div class="bridge-head">
+                <div>
+                  <strong>Puente Vesktop (SaneConsoleBridge)</strong>
+                  <p id="sys-bridge-sub" class="voice-sub">Sincronizado con Vesktop.</p>
+                </div>
+                <div class="bridge-actions">
+                  <button id="btn-sys-vesktop-restart" class="cta-ghost">Reiniciar Vesktop</button>
+                  <button id="btn-sys-bridge-update" class="cta-ghost">Actualizar puente</button>
+                  <button id="btn-sys-bridge-reset" class="cta-danger">Restaurar stock</button>
+                </div>
+              </div>
             </div>
           </div>
-          <div class="search-bar dl-search">
-            <input id="dl-query" type="text" placeholder="Buscar juego en Steam para instalar..." aria-label="Buscar juego en Steam para instalar" />
-            <button id="dl-search-btn" class="cta-primary">Buscar</button>
-            <button id="dl-osk-btn" class="cta-ghost" title="Teclado en pantalla">Teclado</button>
-          </div>
-          <div class="dl-section-title">Biblioteca / Instalar desde Steam</div>
-          <div id="dl-catalog" class="dl-catalog" aria-live="polite"></div>
-          <div id="dl-disks" class="dl-disks" aria-label="Discos"></div>
-          <div class="dl-section-title">Descargas e instalados</div>
-          <div id="dl-list" class="dl-list" aria-live="polite"></div>
         </section>
       </main>
 
-      <!-- Subtle bottom bar: mini-music + dynamic glyphs -->
       <footer class="bottombar">
         <button id="mini-music" class="mini-music hidden" data-action="open-music" title="Abrir Música">
           <span class="mini-dot"></span>
           <span id="mini-text">Spotifast</span>
         </button>
 
-        <div class="glyphs">
-          <span><kbd data-g="ok">Enter</kbd> Abrir</span>
-          <span><kbd data-g="back">Esc</kbd> Atrás</span>
-          <span><kbd data-g="tab">Tab</kbd> Sección</span>
-          <span><kbd data-g="gs">X</kbd> Gamescope</span>
-          <span><kbd data-g="menu">F10</kbd> Menú</span>
+        <div class="glyphs" aria-label="Controles">
+          <span class="glyph-item"><span class="glyph-slot" data-g="ok"><kbd class="g-key">Enter</kbd></span> Abrir</span>
+          <span class="glyph-item"><span class="glyph-slot" data-g="back"><kbd class="g-key">Esc</kbd></span> Atrás</span>
+          <span class="glyph-item"><span class="glyph-slot" data-g="tab"><kbd class="g-key">Tab</kbd></span> Sección</span>
+          <span class="glyph-item"><span class="glyph-slot" data-g="gs"><kbd class="g-key">X</kbd></span> Gamescope</span>
+          <span class="glyph-item"><span class="glyph-slot" data-g="clip"><kbd class="g-key">F10</kbd></span> Clip</span>
+          <span class="glyph-item"><span class="glyph-slot" data-g="menu"><kbd class="g-key">F12</kbd></span> Menú</span>
         </div>
       </footer>
     </div>
 
-    <!-- Quick Overlay (Steam Deck QAM style, right drawer) -->
+    <!-- Quick Overlay (Centro de Control adaptable 2 columnas cuando Quickshell no está disponible) -->
     <aside id="overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Menú rápido">
       <div class="overlay-scrim" data-action="close-overlay"></div>
-      <div id="ov-game-badge" class="overlay-game-badge hidden">
-        <span class="meta-tag">EN JUEGO</span>
-        <strong id="ov-game-title">Juego activo</strong>
-        <small>Pulsa Esc / ○ para volver</small>
-      </div>
       <div class="overlay-panel">
         <div class="overlay-head">
-          <h2>Menú rápido</h2>
+          <div>
+            <h2 id="ov-game-title">Menú rápido</h2>
+            <small id="ov-game-badge" class="clip-modal-meta hidden">Pulsa Atrás o F12 para volver</small>
+          </div>
           <button class="icon-btn" data-action="close-overlay" aria-label="Cerrar">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
         </div>
 
-        <div class="overlay-list">
-          <button class="ov-item" data-ov="resume">Volver a consola</button>
-          <button class="ov-item" data-ov="sf-toggle">Spotifast: <span id="ov-sf">Play / Pausa</span></button>
-          <button class="ov-item" data-ov="sf-next">Siguiente canción</button>
-          <div class="ov-vol-row">
-            <button class="ov-item" data-ov="sf-vol-down">Vol −5%</button>
-            <button class="ov-item" data-ov="sf-vol-up">Vol +5%</button>
+        <button class="ov-item ov-resume" data-ov="resume">Volver a consola</button>
+
+        <div class="ov-columns">
+          <div class="ov-col">
+            <span class="ov-section">Capturas · sane-rec</span>
+            <div class="ov-row-2">
+              <button class="ov-item" data-ov="rec-save">Guardar clip</button>
+              <button class="ov-item" data-ov="rec-toggle"><span id="ov-rec">Grabar</span></button>
+            </div>
+            <span class="ov-section">Voz · Vesktop</span>
+            <div class="ov-row-2">
+              <button class="ov-item" data-ov="vk-mute"><span id="ov-vk-mute">Vesktop Mic</span></button>
+              <button class="ov-item" data-ov="vk-deaf"><span id="ov-vk-deaf">Vesktop Audio</span></button>
+            </div>
+            <span class="ov-section">Música · Spotifast</span>
+            <div class="ov-row-2">
+              <button class="ov-item" data-ov="sf-toggle"><span id="ov-sf">Reproducir</span></button>
+              <button class="ov-item" data-ov="sf-next">Siguiente</button>
+            </div>
+            <div class="ov-row-2">
+              <button class="ov-item" data-ov="sf-vol-down">Vol −5%</button>
+              <button class="ov-item" data-ov="sf-vol-up">Vol +5%</button>
+            </div>
           </div>
-          <button class="ov-item" data-ov="profile">Submodo: <span id="ov-profile">PC</span></button>
-          <button class="ov-item" data-ov="cursor">Cursor mando: <span id="ov-cursor">OFF</span></button>
-          <button class="ov-item" data-ov="pepomote">Abrir PepoMote</button>
-          <button id="ov-close-session" class="ov-item danger hidden" data-ov="close-session">Cerrar juego / app actual</button>
-          <hr class="ov-sep" />
-          <button class="ov-item" data-ov="mode-trabajo">Cambiar a Trabajo</button>
-          <button class="ov-item" data-ov="mode-all">Cambiar a ALL</button>
-          <hr class="ov-sep" />
-          <button class="ov-item" data-ov="reboot">Reiniciar equipo</button>
-          <button class="ov-item danger" data-ov="poweroff">Apagar equipo</button>
-          <button class="ov-item" data-ov="quit">Salir de sane-console</button>
+
+          <div class="ov-col">
+            <span class="ov-section">Sesión y pantalla</span>
+            <div class="ov-row-2">
+              <button class="ov-item" data-ov="profile">Submodo: <span id="ov-profile">PC</span></button>
+              <button class="ov-item" data-ov="voice-hud">Overlay: <span id="ov-voice-hud">ON</span></button>
+            </div>
+            <button class="ov-item" data-ov="cursor">Cursor mando: <span id="ov-cursor">OFF</span></button>
+            <button id="ov-close-session" class="ov-item danger hidden" data-ov="close-session">Cerrar juego / app actual</button>
+            <span class="ov-section">Sistema y energía</span>
+            <button class="ov-item" data-ov="mode-all">Cambiar a ALL (Escritorio)</button>
+            <div class="ov-row-3">
+              <button class="ov-item" data-ov="reboot">Reiniciar</button>
+              <button class="ov-item danger" data-ov="poweroff">Apagar</button>
+              <button class="ov-item" data-ov="quit">Salir</button>
+            </div>
+          </div>
         </div>
       </div>
     </aside>
 
-    <!-- OSK (Spanish QWERTY, auto-hides on physical keydown) -->
+    <!-- Modal nativo de actualización (100% operable con joystick) -->
+    <div id="update-modal" class="update-modal hidden" role="dialog" aria-modal="true" aria-label="Actualización del sistema">
+      <div class="modal-scrim" data-action="close-update"></div>
+      <div class="update-modal-card">
+        <div class="proton-head">
+          <div>
+            <h2 id="upd-modal-title">Actualizar CachyOS</h2>
+            <small id="upd-modal-meta" class="clip-modal-meta tabular-nums">Preparando resumen…</small>
+          </div>
+          <button id="btn-upd-close-x" class="icon-btn" data-action="close-update" aria-label="Cerrar">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
+        <div id="upd-reboot-banner" class="upd-reboot-banner hidden">
+          Kernel o componentes base incluidos — se recomendará reiniciar al terminar.
+        </div>
+
+        <div id="upd-auth-box" class="upd-auth-box hidden">
+          <label for="upd-pass-input" class="upd-label">Contraseña de administrador (sudo)</label>
+          <div class="upd-auth-row">
+            <input id="upd-pass-input" type="password" placeholder="Pulsa Confirmar para abrir teclado…" autocomplete="off" />
+            <button id="btn-upd-osk" type="button" class="cta-ghost">Teclado en pantalla</button>
+          </div>
+          <small id="upd-auth-error" class="upd-auth-error hidden"></small>
+        </div>
+
+        <div class="upd-progress-wrap">
+          <div class="upd-stage-row">
+            <span id="upd-stage">Listo para iniciar</span>
+            <span id="upd-pct" class="tabular-nums">0%</span>
+          </div>
+          <div class="dl-bar"><div id="upd-progress-fill" class="dl-fill" style="width:0%"></div></div>
+          <pre id="upd-log" class="upd-log" aria-live="polite"></pre>
+        </div>
+
+        <div class="clip-modal-actions upd-modal-actions">
+          <button id="btn-upd-start" class="cta-primary">Instalar actualizaciones</button>
+          <button id="btn-upd-reboot" class="cta-grape hidden">Reiniciar ahora</button>
+          <button id="btn-upd-terminal" class="cta-ghost">Abrir en terminal</button>
+          <button id="btn-upd-close" class="cta-ghost" data-action="close-update">Cerrar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Reproductor modal de Clips -->
+    <div id="clip-modal" class="clip-modal hidden" role="dialog" aria-modal="true" aria-label="Reproductor de clip">
+      <div class="modal-scrim" data-action="close-clip"></div>
+      <div class="clip-modal-card">
+        <div class="proton-head">
+          <div>
+            <h2 id="clip-modal-title">Clip</h2>
+            <small id="clip-modal-meta" class="clip-modal-meta tabular-nums"></small>
+          </div>
+          <button class="icon-btn" data-action="close-clip" aria-label="Cerrar">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div class="clip-video-wrap">
+          <video id="clip-video" controls playsinline></video>
+        </div>
+        <div class="clip-player-bar">
+          <div class="clip-transport">
+            <button id="clip-btn-play" class="cta-primary">Pausar</button>
+            <button id="clip-btn-back5" class="cta-ghost">−5 s</button>
+            <button id="clip-btn-fwd5" class="cta-ghost">+5 s</button>
+          </div>
+          <div id="clip-vol-group" class="clip-vol-group" aria-label="Volumen del clip">
+            <button id="clip-btn-mute" class="vol-btn clip-btn-icon" title="Silenciar" aria-label="Silenciar clip"></button>
+            <button id="clip-btn-vol-down" class="vol-btn" title="Bajar volumen (L1 / LB)" aria-label="Bajar volumen">Vol −</button>
+            <div class="clip-vol-track"><div id="clip-vol-fill" class="clip-vol-fill"></div></div>
+            <span id="clip-vol-pct" class="clip-vol-pct tabular-nums">85%</span>
+            <button id="clip-btn-vol-up" class="vol-btn" title="Subir volumen (R1 / RB)" aria-label="Subir volumen">Vol +</button>
+          </div>
+        </div>
+        <div class="clip-modal-actions">
+          <button id="clip-btn-variant" class="cta-ghost hidden">Ver versión Discord</button>
+          <button id="clip-btn-share" class="cta-grape">Enviar a Vesktop</button>
+          <button id="clip-btn-external" class="cta-ghost">Abrir en mpv</button>
+          <button id="clip-btn-copy" class="cta-ghost">Copiar archivo</button>
+          <button id="clip-btn-delete" class="cta-danger">Eliminar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal rápido de acciones sobre un juego instalado en Descargas -->
+    <div id="dl-game-modal" class="proton-modal hidden" role="dialog" aria-modal="true" aria-label="Acciones de juego Steam">
+      <div class="modal-scrim" data-action="close-dl-game"></div>
+      <div class="proton-card">
+        <div class="proton-head">
+          <div>
+            <h2 id="dl-game-title">Juego</h2>
+            <small id="dl-game-meta" class="clip-modal-meta tabular-nums">Steam</small>
+          </div>
+          <button class="icon-btn" data-action="close-dl-game" aria-label="Cerrar">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div class="dl-game-actions">
+          <button id="dl-game-play" class="cta-primary">Jugar</button>
+          <button id="dl-game-validate" class="cta-ghost">Verificar archivos</button>
+          <button id="dl-game-uninstall" class="cta-danger">Desinstalar</button>
+          <button id="dl-game-close" class="cta-ghost" data-action="close-dl-game">Cerrar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- OSK (Spanish QWERTY) -->
     <div id="osk-root" class="osk-root" style="display: none;" role="dialog" aria-modal="true" aria-label="Teclado en pantalla">
       <div class="osk-backdrop"></div>
       <div class="osk-container">
@@ -347,12 +698,12 @@
 
     <!-- Selector modal de Proton por juego -->
     <div id="proton-modal" class="proton-modal hidden" role="dialog" aria-modal="true" aria-label="Seleccionar versión de Proton">
-      <div class="proton-scrim" data-action="close-proton"></div>
+      <div class="modal-scrim" data-action="close-proton"></div>
       <div class="proton-card">
         <div class="proton-head">
           <div>
-            <span class="meta-tag">COMPATIBILIDAD STEAM</span>
             <h2 id="proton-modal-title">Seleccionar Proton</h2>
+            <small class="clip-modal-meta">Compatibilidad Steam</small>
           </div>
           <button class="icon-btn" data-action="close-proton" aria-label="Cerrar">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>

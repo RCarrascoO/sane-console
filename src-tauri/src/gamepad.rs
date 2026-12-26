@@ -13,12 +13,18 @@ pub const STICK_DEADZONE: f32 = 0.35;
 const REPEAT_DELAY: Duration = Duration::from_millis(400);
 const REPEAT_INTERVAL: Duration = Duration::from_millis(120);
 const OVERLAY_COOLDOWN: Duration = Duration::from_millis(450);
+const CAPTURE_COOLDOWN: Duration = Duration::from_millis(1500);
 const POLL_INTERVAL: Duration = Duration::from_millis(8);
 
 /// Detecta el layout del mando por su nombre.
 pub fn detect_layout(name: &str) -> &'static str {
     let lower = name.to_ascii_lowercase();
-    if [
+    if ["nintendo", "switch", "pro controller", "joy-con", "joycon", "horipad", "snes controller"]
+        .iter()
+        .any(|key| lower.contains(key))
+    {
+        "switch"
+    } else if [
         "dualshock",
         "dualsense",
         "playstation",
@@ -126,8 +132,11 @@ impl DirectionRepeat {
 struct PadState {
     select_held: bool,
     start_held: bool,
+    lb_held: bool,
     combo_fired: bool,
+    capture_fired: bool,
     last_overlay: Option<Instant>,
+    last_capture: Option<Instant>,
     dpad: [bool; 4], // up, down, left, right
     stick_x: f32,
     stick_y: f32,
@@ -139,8 +148,11 @@ impl PadState {
         Self {
             select_held: false,
             start_held: false,
+            lb_held: false,
             combo_fired: false,
+            capture_fired: false,
             last_overlay: None,
+            last_capture: None,
             dpad: [false; 4],
             stick_x: 0.0,
             stick_y: 0.0,
@@ -161,6 +173,22 @@ impl PadState {
             }
         }
         self.last_overlay = Some(now);
+        true
+    }
+
+    /// Dispara Select+L1 (Share+LB) al instante para guardar clip estilo Switch,
+    /// respetando cooldown de 1500ms para no duplicar guardados.
+    fn try_trigger_capture(&mut self, now: Instant) -> bool {
+        if !(self.select_held && self.lb_held) || self.capture_fired {
+            return false;
+        }
+        self.capture_fired = true;
+        if let Some(last) = self.last_capture {
+            if now.saturating_duration_since(last) < CAPTURE_COOLDOWN {
+                return false;
+            }
+        }
+        self.last_capture = Some(now);
         true
     }
 
@@ -304,16 +332,24 @@ where
                 let (player, layout) = player_layout(&self.gilrs, ev.id);
                 let cursor_active = self.cursor.is_enabled();
                 let mut combo_overlay = false;
+                let mut combo_capture = false;
                 {
                     let pad = self.pads.entry(ev.id).or_insert_with(|| PadState::new(now));
                     match button {
                         Button::Select => {
                             pad.select_held = true;
                             combo_overlay = pad.try_trigger_combo(now);
+                            if !combo_overlay {
+                                combo_capture = pad.try_trigger_capture(now);
+                            }
                         }
                         Button::Start => {
                             pad.start_held = true;
                             combo_overlay = pad.try_trigger_combo(now);
+                        }
+                        Button::LeftTrigger => {
+                            pad.lb_held = true;
+                            combo_capture = pad.try_trigger_capture(now);
                         }
                         _ => {}
                     }
@@ -335,6 +371,9 @@ where
                 if combo_overlay {
                     eprintln!("[gamepad] overlay triggered (select+start)");
                     (self.on_action)(player, "overlay", layout);
+                } else if combo_capture {
+                    eprintln!("[gamepad] capture_clip triggered (select+l1)");
+                    (self.on_action)(player, "capture_clip", layout);
                 } else if let Some(action) = button_action(button, cursor_active) {
                     if action == "overlay" {
                         eprintln!("[gamepad] overlay triggered (mode)");
@@ -350,10 +389,15 @@ where
                         Button::Select => {
                             pad.select_held = false;
                             pad.combo_fired = false;
+                            pad.capture_fired = false;
                         }
                         Button::Start => {
                             pad.start_held = false;
                             pad.combo_fired = false;
+                        }
+                        Button::LeftTrigger => {
+                            pad.lb_held = false;
+                            pad.capture_fired = false;
                         }
                         _ => {}
                     }
@@ -539,11 +583,14 @@ mod tests {
             assert_eq!(detect_layout(name), "xbox", "nombre: {}", name);
         }
         for name in [
-            "Logitech F310",
             "Nintendo Switch Pro Controller",
-            "Vendor 1234 Gamepad",
-            "",
+            "Joy-Con (L/R)",
+            "HORIPAD S",
+            "SNES Controller",
         ] {
+            assert_eq!(detect_layout(name), "switch", "nombre: {}", name);
+        }
+        for name in ["Logitech F310", "Vendor 1234 Gamepad", ""] {
             assert_eq!(detect_layout(name), "generic", "nombre: {}", name);
         }
     }
@@ -669,5 +716,29 @@ mod tests {
         assert!(!pad.try_trigger_combo(t0 + Duration::from_millis(500)));
         pad.start_held = true;
         assert!(pad.try_trigger_combo(t0 + Duration::from_millis(510)));
+    }
+
+    #[test]
+    fn select_l1_capture_combo_respects_cooldown_and_isolation() {
+        let t0 = Instant::now();
+        let mut pad = PadState::new(t0);
+
+        pad.select_held = true;
+        assert!(!pad.try_trigger_capture(t0));
+        pad.lb_held = true;
+        assert!(pad.try_trigger_capture(t0 + Duration::from_millis(20)));
+        assert!(!pad.try_trigger_combo(t0 + Duration::from_millis(25)));
+
+        // Spam dentro de cooldown de 1500ms se ignora.
+        pad.lb_held = false;
+        pad.capture_fired = false;
+        pad.lb_held = true;
+        assert!(!pad.try_trigger_capture(t0 + Duration::from_millis(800)));
+
+        // Pasado 1500ms dispara de nuevo.
+        pad.lb_held = false;
+        pad.capture_fired = false;
+        pad.lb_held = true;
+        assert!(pad.try_trigger_capture(t0 + Duration::from_millis(1600)));
     }
 }

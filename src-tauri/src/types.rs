@@ -51,6 +51,8 @@ pub struct GameEntry {
     pub use_gamescope: bool,
     pub app_id: Option<String>,
     pub rom_path: Option<String>,
+    #[serde(default)]
+    pub last_played: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -131,6 +133,16 @@ pub struct CustomGameConfig {
 pub struct MonitorsConfig {
     pub primary: String,
     pub secondary: String,
+    #[serde(default)]
+    pub disable_secondary_on_tv_mobile: bool,
+}
+
+fn default_sanerec_bin() -> String {
+    "sane-rec".to_string()
+}
+
+fn default_vesktop_bin() -> String {
+    "/usr/bin/vesktop".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -142,6 +154,10 @@ pub struct PathsConfig {
     pub epic_games_dir: String,
     pub pepomote_bin: String,
     pub spotifast_bin: String,
+    #[serde(default = "default_sanerec_bin")]
+    pub sanerec_bin: String,
+    #[serde(default = "default_vesktop_bin")]
+    pub vesktop_bin: String,
     pub web_browser_bin: String,
     pub vacuumtube_cmd: Vec<String>,
 }
