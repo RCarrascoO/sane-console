@@ -237,7 +237,6 @@ const state = {
     checking: false,
     packages: [],
   },
-  voiceHudEnabled: true,
   overlayOpen: false,
   inputLayout: "pc",
   downloads: { disks: [], items: [], loaded: false },
@@ -252,6 +251,8 @@ const state = {
 };
 
 let dlPollTimer = null;
+let clockTimer = null;
+let consoleSuspended = false;
 
 let lastInputAt = 0;
 let launching = false;
@@ -351,10 +352,23 @@ function stopDownloadsPolling() {
   }
 }
 
+function startClock() {
+  if (clockTimer) return;
+  tickClock();
+  clockTimer = setInterval(tickClock, 10000);
+}
+
+function stopClock() {
+  if (!clockTimer) return;
+  clearInterval(clockTimer);
+  clockTimer = null;
+}
+
 function startDownloadsPolling() {
   stopDownloadsPolling();
+  if (consoleSuspended) return;
   dlPollTimer = setInterval(() => {
-    if (state.tab !== "downloads" || state.overlayOpen || state.dlSource !== "steam") return;
+    if (consoleSuspended || state.tab !== "downloads" || state.overlayOpen || state.dlSource !== "steam") return;
     loadDownloads(true);
   }, 2000);
 }
@@ -501,6 +515,7 @@ const GLYPH_SVGS = {
 
 function updateGlyphs(layout) {
   const normalized = layout === "ps" || layout === "xbox" || layout === "switch" ? layout : "pc";
+  if (normalized === state.inputLayout && document.body.dataset.input === normalized) return;
   state.inputLayout = normalized;
   document.body.dataset.input = normalized;
   const map = GLYPH_SVGS[normalized];
@@ -764,17 +779,33 @@ async function toggleGamescopeForSelected() {
 // ── sane-rec (Clips) ─────────────────────────────────────────────────────────
 function renderSanerecStatus() {
   const r = state.rec || {};
+  const notInstalled = !r.available && r.installed === false;
   const pill = $("pill-rec");
   const pillTxt = $("pill-rec-txt");
   if (pill && pillTxt) {
     pill.classList.toggle("rec", Boolean(r.is_recording));
     pill.classList.toggle("live", Boolean(!r.is_recording && r.is_running));
-    pillTxt.textContent = r.is_recording
-      ? `REC ${fmtTime(r.recording_elapsed_secs)}`
-      : r.is_running
-        ? `Clips ${r.duration_secs}s`
-        : "Clips";
+    pillTxt.textContent = notInstalled
+      ? "Clips (OFF)"
+      : r.is_recording
+        ? `REC ${fmtTime(r.recording_elapsed_secs)}`
+        : r.is_running
+          ? `Clips ${r.duration_secs}s`
+          : "Clips";
   }
+
+  const discordChip = $("chip-clip-discord");
+  if (discordChip) {
+    discordChip.textContent = r.available && r.discord_target_mb
+      ? `Discord (<${r.discord_target_mb} MB)`
+      : "Discord";
+  }
+
+  for (const id of ["btn-rec-save", "btn-rec-record", "btn-rec-replay", "btn-rec-open"]) {
+    const el = $(id);
+    if (el) el.disabled = notInstalled;
+  }
+  document.querySelectorAll(".dur-chip").forEach((b) => { b.disabled = notInstalled; });
 
   const dur = r.duration_secs || 30;
   const buf = r.current_buffer_secs || 0;
@@ -794,8 +825,10 @@ function renderSanerecStatus() {
   if ($("rec-summary")) {
     const micTxt = `Mic clips: ${r.capture_mic ? "ON" : "OFF"}`;
     const ramCapped = r.is_running && (r.ram_usage_mb || 0) >= maxRam * 0.88 && buf + 3 < dur;
-    if (!r.available) {
-      $("rec-summary").textContent = `sane-rec en espera · ${micTxt}. Pulsa «Búfer: ON» o «Grabar» para iniciarlo.`;
+    if (notInstalled) {
+      $("rec-summary").textContent = "sane-rec no está instalado en este equipo.";
+    } else if (!r.available) {
+      $("rec-summary").textContent = "sane-rec está cerrado. Pulsa «Búfer: ON», «Grabar» o «Abrir sane-rec».";
     } else if (r.is_recording) {
       $("rec-summary").textContent = `Grabando · ${fmtTime(r.recording_elapsed_secs)} · ${micTxt} · ${r.active_profile || "auto"}`;
     } else if (ramCapped) {
@@ -835,12 +868,15 @@ function renderClips() {
   if (!list.length) {
     const empty = document.createElement("div");
     empty.className = "dl-empty";
-    empty.textContent =
-      state.clipFilter === "discord"
-        ? "No hay clips comprimidos para Discord todavía."
-        : state.clipFilter === "normal"
-          ? "No hay clips originales en la carpeta de sane-rec."
-          : "Todavía no hay clips en la carpeta de sane-rec.";
+    empty.textContent = !state.rec?.available && state.rec?.installed === false
+      ? "sane-rec no está instalado en este equipo."
+      : !state.rec?.available
+        ? "sane-rec no está disponible en este momento."
+        : state.clipFilter === "discord"
+          ? "No hay clips comprimidos para Discord todavía."
+          : state.clipFilter === "normal"
+            ? "No hay clips originales en la carpeta de sane-rec."
+            : "Todavía no hay clips en la carpeta de sane-rec.";
     grid.appendChild(empty);
     return;
   }
@@ -1139,8 +1175,6 @@ function renderVesktop() {
       : "Voz";
   }
 
-  $("txt-voice-hud").textContent = state.voiceHudEnabled ? "ON" : "OFF";
-  if ($("ov-voice-hud")) $("ov-voice-hud").textContent = state.voiceHudEnabled ? "ON" : "OFF";
   if ($("ov-vk-mute")) {
     $("ov-vk-mute").textContent = connected
       ? v.self_mute ? "Mic: MUTE" : "Mic: ON"
@@ -2422,14 +2456,6 @@ async function toggleCursor() {
   toast(`Cursor mando: ${state.cursor ? "ON" : "OFF"}`);
 }
 
-async function toggleVoiceHud() {
-  const next = !state.voiceHudEnabled;
-  const res = isTauri ? await call("set_voice_hud_enabled", { enabled: next }) : next;
-  state.voiceHudEnabled = res !== null ? Boolean(res) : next;
-  renderVesktop();
-  toast(`Overlay de voz: ${state.voiceHudEnabled ? "ON" : "OFF"}`);
-}
-
 function cycleTab(delta) {
   const tabs = ["games", "clips", "voice", "media", "music", "downloads", "system"];
   const i = tabs.indexOf(state.tab);
@@ -2854,7 +2880,6 @@ function bindEvents() {
   });
 
   // Voz (Vesktop)
-  $("btn-voice-hud")?.addEventListener("click", toggleVoiceHud);
   $("btn-vesktop-focus")?.addEventListener("click", () => vesktopCmd("focus_vesktop"));
   $("btn-vk-mute")?.addEventListener("click", () => vesktopCmd("toggle_mute"));
   $("btn-vk-deaf")?.addEventListener("click", () => vesktopCmd("toggle_deafen"));
@@ -2953,7 +2978,6 @@ function bindEvents() {
       if (a === "rec-toggle") { call("sanerec_toggle_record"); return; }
       if (a === "vk-mute") { vesktopCmd("toggle_mute"); return; }
       if (a === "vk-deaf") { vesktopCmd("toggle_deafen"); return; }
-      if (a === "voice-hud") { toggleVoiceHud(); return; }
       setOverlay(false);
       if (a === "sf-toggle") sfCmd("play-pause");
       else if (a === "sf-next") sfCmd("next");
@@ -3135,6 +3159,18 @@ function bindTauriEvents() {
       }
     }
   });
+  listen("console-suspended", ({ payload }) => {
+    consoleSuspended = Boolean(payload);
+    if (consoleSuspended) {
+      stopClock();
+      stopDownloadsPolling();
+      const v = $("clip-video");
+      if (v && !v.paused) v.pause();
+    } else {
+      startClock();
+      if (state.tab === "downloads") startDownloadsPolling();
+    }
+  });
   listen("capture-toast", ({ payload }) => {
     if (!payload) return;
     toast(`${payload.title}${payload.subtitle ? " · " + payload.subtitle : ""}`, payload.tone === "saving" ? 1800 : 3200);
@@ -3148,13 +3184,12 @@ function tickClock() {
 }
 
 async function init() {
-  tickClock();
-  setInterval(tickClock, 10000);
+  startClock();
   bindEvents();
   bindTauriEvents();
 
   if (isTauri) {
-    const [st, games, media, sf, protons, rec, vk, hudOn, upd] = await Promise.all([
+    const [st, games, media, sf, protons, rec, vk, upd] = await Promise.all([
       call("get_state"),
       call("list_games"),
       call("list_media_apps"),
@@ -3162,7 +3197,6 @@ async function init() {
       call("list_proton_tools"),
       call("sanerec_status"),
       call("vesktop_status"),
-      call("get_voice_hud_enabled"),
       call("updates_status"),
     ]);
     if (Array.isArray(protons) && protons.length > 0) state.protonTools = protons;
@@ -3177,7 +3211,6 @@ async function init() {
     if (sf) state.sf = sf;
     if (rec) state.rec = rec;
     if (vk) state.vesktop = vk;
-    if (typeof hudOn === "boolean") state.voiceHudEnabled = hudOn;
     if (upd) state.updates = upd;
   } else {
     state.games = [

@@ -383,15 +383,47 @@ fn first_existing_image(base: &Path, stem: &str) -> Option<String> {
     None
 }
 
-fn find_item_id_in_eglv2_installations(
+struct Eglv2Install {
+    namespace: Option<String>,
+    item_id: String,
+    artifact_id: Option<String>,
+}
+
+fn is_safe_epic_id_part(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+impl Eglv2Install {
+    fn launch_app_id(&self) -> Option<String> {
+        let ns = self.namespace.as_deref()?;
+        let art = self.artifact_id.as_deref()?;
+        if is_safe_epic_id_part(ns)
+            && is_safe_epic_id_part(&self.item_id)
+            && is_safe_epic_id_part(art)
+        {
+            Some(format!("{ns}:{}:{art}", self.item_id))
+        } else {
+            None
+        }
+    }
+
+    fn launch_uri(&self) -> Option<String> {
+        self.launch_app_id()
+            .map(|id| format!("com.epicgames.launcher://apps/{id}?action=launch&silent=true"))
+    }
+}
+
+fn find_eglv2_install(
     eglv2_dir: &Path,
     game_name: &str,
     game_dir: Option<&Path>,
-) -> Option<String> {
+) -> Option<Eglv2Install> {
     let raw = fs::read_to_string(eglv2_dir.join("installations.jsonl")).ok()?;
     let target_dir = game_dir.map(|d| d.to_string_lossy().into_owned());
     let target_name = game_name.to_ascii_lowercase();
-    let mut matched: Option<String> = None;
+    let mut matched: Option<Eglv2Install> = None;
 
     for line in raw.lines() {
         let trimmed = line.trim();
@@ -401,7 +433,11 @@ fn find_item_id_in_eglv2_installations(
         let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
             continue;
         };
-        let Some(item_id) = val.get("itemId").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+        let Some(item_id) = val
+            .get("itemId")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        else {
             continue;
         };
         let dir_match = match (&target_dir, val.get("dir").and_then(|v| v.as_str())) {
@@ -414,7 +450,17 @@ fn find_item_id_in_eglv2_installations(
             .map(|a| a.eq_ignore_ascii_case(&target_name))
             .unwrap_or(false);
         if dir_match || art_match {
-            matched = Some(item_id.to_string());
+            matched = Some(Eglv2Install {
+                namespace: val
+                    .get("namespace")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+                item_id: item_id.to_string(),
+                artifact_id: val
+                    .get("artifactId")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+            });
         }
     }
     matched
@@ -444,7 +490,9 @@ pub fn find_epic_art_in(
     let mut hero: Option<String> = None;
 
     // 1) EGLv2 installations.jsonl -> catalog-cache.json
-    if let Some(item_id) = find_item_id_in_eglv2_installations(eglv2_dir, game_name, game_dir) {
+    if let Some(item_id) =
+        find_eglv2_install(eglv2_dir, game_name, game_dir).map(|i| i.item_id)
+    {
         if let Ok(raw) = fs::read_to_string(eglv2_dir.join("cache/prod/catalog-cache.json")) {
             if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
                 if let Some(imgs) = val
@@ -565,6 +613,12 @@ pub fn find_epic_art_in(
 
 /// Escanea Epic: el AppImage lanzador y cada subcarpeta de juegos.
 pub fn scan_epic(cfg: &AppConfig) -> Vec<GameEntry> {
+    let eglv2_dir = PathBuf::from(expand_tilde("~/.local/share/com.epicgames.eglv2"));
+    let heroic_dir = PathBuf::from(expand_tilde("~/.config/heroic"));
+    scan_epic_in(cfg, &eglv2_dir, &heroic_dir)
+}
+
+fn scan_epic_in(cfg: &AppConfig, eglv2_dir: &Path, heroic_dir: &Path) -> Vec<GameEntry> {
     let appimage = expand_tilde(&cfg.paths.epic_appimage);
     if appimage.is_empty() || !Path::new(&appimage).is_file() {
         return Vec::new();
@@ -585,8 +639,6 @@ pub fn scan_epic(cfg: &AppConfig) -> Vec<GameEntry> {
         last_played: None,
     }];
 
-    let eglv2_dir = PathBuf::from(expand_tilde("~/.local/share/com.epicgames.eglv2"));
-    let heroic_dir = PathBuf::from(expand_tilde("~/.config/heroic"));
     let games_dir = expand_tilde(&cfg.paths.epic_games_dir);
     if !games_dir.is_empty() {
         if let Ok(entries) = fs::read_dir(&games_dir) {
@@ -600,18 +652,25 @@ pub fn scan_epic(cfg: &AppConfig) -> Vec<GameEntry> {
             let base = Path::new(&games_dir);
             for name in names {
                 let folder = base.join(&name);
-                let (cover, hero) = find_epic_art_in(&eglv2_dir, &heroic_dir, &name, Some(&folder));
+                let install = find_eglv2_install(eglv2_dir, &name, Some(&folder));
+                let app_id = install.as_ref().and_then(Eglv2Install::launch_app_id);
+                let args = install
+                    .as_ref()
+                    .and_then(Eglv2Install::launch_uri)
+                    .into_iter()
+                    .collect();
+                let (cover, hero) = find_epic_art_in(eglv2_dir, heroic_dir, &name, Some(&folder));
                 games.push(GameEntry {
                     id: format!("epic:{}", name),
                     title: name,
                     source: GameSource::Epic,
                     exec: appimage.clone(),
-                    args: Vec::new(),
+                    args,
                     cover,
                     hero,
                     installed: true,
                     use_gamescope: false,
-                    app_id: None,
+                    app_id,
                     rom_path: None,
                     last_played: None,
                 });
@@ -1268,6 +1327,74 @@ ISOPath5 = /no/debe/salir
         let (cover, hero) = find_epic_art_in(&eglv2, &heroic, "Fortnite", Some(&game_dir));
         assert_eq!(cover.as_deref(), Some("https://cdn.example/tall.jpg"));
         assert_eq!(hero.as_deref(), Some("https://cdn.example/wide.jpg"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_epic_builds_direct_silent_uri_from_installations_jsonl() {
+        let root = temp_dir("epic-direct-uri");
+        let appimage = root.join("EpicGamesLauncher-x86_64.AppImage");
+        touch(&appimage);
+        let games_dir = root.join("Games");
+        let fortnite_dir = games_dir.join("Fortnite");
+        let bad_dir = games_dir.join("BadGame");
+        let unregistered_dir = games_dir.join("Unregistered");
+        fs::create_dir_all(&fortnite_dir).unwrap();
+        fs::create_dir_all(&bad_dir).unwrap();
+        fs::create_dir_all(&unregistered_dir).unwrap();
+        let eglv2 = root.join("eglv2");
+        let heroic = root.join("heroic");
+        fs::create_dir_all(&eglv2).unwrap();
+        fs::create_dir_all(&heroic).unwrap();
+
+        fs::write(
+            eglv2.join("installations.jsonl"),
+            format!(
+                concat!(
+                    "{{\"version\":1}}\n",
+                    "{{\"namespace\":\"old\",\"itemId\":\"111\",\"artifactId\":\"Fortnite\",\"dir\":\"{}\"}}\n",
+                    "{{\"namespace\":\"fn\",\"itemId\":\"4fe75bbc5a674f4f9b356b5c90567da5\",\"artifactId\":\"Fortnite\",\"dir\":\"{}\"}}\n",
+                    "{{\"namespace\":\"bad?\",\"itemId\":\"222\",\"artifactId\":\"Bad Game\",\"dir\":\"{}\"}}\n"
+                ),
+                fortnite_dir.to_string_lossy(),
+                fortnite_dir.to_string_lossy(),
+                bad_dir.to_string_lossy()
+            ),
+        )
+        .unwrap();
+
+        let mut cfg = base_config();
+        cfg.paths.epic_appimage = appimage.to_string_lossy().into_owned();
+        cfg.paths.epic_games_dir = games_dir.to_string_lossy().into_owned();
+
+        let epic = scan_epic_in(&cfg, &eglv2, &heroic);
+        let by_id = |id: &str| epic.iter().find(|g| g.id == id).unwrap();
+
+        let launcher = by_id("epic:launcher");
+        assert!(launcher.args.is_empty());
+        assert_eq!(launcher.app_id, None);
+
+        let fn_game = by_id("epic:Fortnite");
+        assert_eq!(
+            fn_game.app_id.as_deref(),
+            Some("fn:4fe75bbc5a674f4f9b356b5c90567da5:Fortnite")
+        );
+        assert_eq!(
+            fn_game.args,
+            vec![
+                "com.epicgames.launcher://apps/fn:4fe75bbc5a674f4f9b356b5c90567da5:Fortnite?action=launch&silent=true"
+                    .to_string()
+            ]
+        );
+
+        let bad_game = by_id("epic:BadGame");
+        assert!(bad_game.args.is_empty());
+        assert_eq!(bad_game.app_id, None);
+
+        let unreg = by_id("epic:Unregistered");
+        assert!(unreg.args.is_empty());
+        assert_eq!(unreg.app_id, None);
 
         let _ = fs::remove_dir_all(&root);
     }

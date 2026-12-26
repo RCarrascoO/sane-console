@@ -13,6 +13,10 @@ const SCOPE_UNIT_FULL: &str = "sane-mode-game.scope";
 const EXIT_POLL_INTERVAL: Duration = Duration::from_millis(150);
 const KILL_TIMEOUT: Duration = Duration::from_secs(2);
 
+pub fn is_epic_direct_game(game: &GameEntry) -> bool {
+    game.source == GameSource::Epic && game.id != "epic:launcher" && !game.args.is_empty()
+}
+
 /// Gestiona la sesión activa (juego o app de medios) y su proceso hijo.
 pub struct SessionManager {
     active: Arc<Mutex<Option<ActiveSession>>>,
@@ -40,6 +44,16 @@ impl SessionManager {
             .clone()
     }
 
+    pub fn clear_active_if_id(&self, id: &str) {
+        let mut slot = self
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if slot.as_ref().map(|s| s.id.as_str()) == Some(id) {
+            slot.take();
+        }
+    }
+
     /// Lanza un juego (con gamescope opcional) dentro de `systemd-run --user --scope`.
     pub async fn launch_game<F>(
         &self,
@@ -59,10 +73,10 @@ impl SessionManager {
         }
         let use_gamescope = force_gamescope.unwrap_or(game.use_gamescope);
         let (exec, args) = game_command(game, cfg, use_gamescope);
-        // No meter el cliente principal de Steam dentro de sane-mode-game.scope:
-        // cerrarlo/reemplazarlo mataría Steam entero con SIGKILL.
-        let use_scope = game.source != GameSource::Steam;
-        let child = spawn_process(&exec, &args, use_scope).await?;
+        // No meter Steam ni Epic dentro de sane-mode-game.scope:
+        // cerrarlo/reemplazarlo mataría el cliente entero con SIGKILL.
+        let use_scope = !matches!(game.source, GameSource::Steam | GameSource::Epic);
+        let mut child = spawn_process(&exec, &args, use_scope).await?;
 
         let session = ActiveSession {
             id: game.id.clone(),
@@ -72,6 +86,18 @@ impl SessionManager {
             cursor_active: false,
         };
         let generation = self.generation.load(Ordering::SeqCst);
+        if is_epic_direct_game(game) {
+            // EGLv2 queda en tray en frío o sale al instante en caliente; el cierre se vigila por ventana.
+            tokio::spawn(async move {
+                let _ = child.wait().await;
+            });
+            *self
+                .active
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(session.clone());
+            return Ok(session);
+        }
+
         *self
             .child
             .lock()
@@ -289,10 +315,12 @@ fn in_path(bin: &str) -> bool {
 }
 
 /// Construye el comando final envolviendo con `gamescope` si se pidió.
-/// En Steam nunca envolvemos `steam -applaunch` (Gamescope se inyecta en `LaunchOptions`).
+/// En Steam y Epic nunca envolvemos el cliente lanzador en `gamescope`.
 fn game_command(game: &GameEntry, cfg: &AppConfig, use_gamescope: bool) -> (String, Vec<String>) {
     let exec = expand_tilde(&game.exec);
-    if game.source == GameSource::Steam || !(use_gamescope && in_path("gamescope")) {
+    if matches!(game.source, GameSource::Steam | GameSource::Epic)
+        || !(use_gamescope && in_path("gamescope"))
+    {
         return (exec, game.args.clone());
     }
 
@@ -433,7 +461,7 @@ mod tests {
         assert_eq!(exec, "/bin/true");
         assert_eq!(args, vec!["-a".to_string()]);
 
-        // Juegos de Steam nunca se envuelven en gamescope desde launcher.rs.
+        // Juegos de Steam y Epic nunca se envuelven en gamescope desde launcher.rs.
         let mut steam_game = game("steam", &["-silent", "-applaunch", "584400"], true);
         steam_game.source = GameSource::Steam;
         let (exec, args) = game_command(&steam_game, &config(), true);
@@ -441,6 +469,21 @@ mod tests {
         assert_eq!(
             args,
             vec!["-silent".to_string(), "-applaunch".to_string(), "584400".to_string()]
+        );
+
+        let mut epic_game = game(
+            "/opt/EpicGamesLauncher.AppImage",
+            &["com.epicgames.launcher://apps/fn:1:Fortnite?action=launch&silent=true"],
+            true,
+        );
+        epic_game.source = GameSource::Epic;
+        epic_game.id = "epic:Fortnite".to_string();
+        assert!(is_epic_direct_game(&epic_game));
+        let (exec, args) = game_command(&epic_game, &config(), true);
+        assert_eq!(exec, "/opt/EpicGamesLauncher.AppImage");
+        assert_eq!(
+            args,
+            vec!["com.epicgames.launcher://apps/fn:1:Fortnite?action=launch&silent=true".to_string()]
         );
     }
 

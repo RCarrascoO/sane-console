@@ -317,6 +317,61 @@ pub async fn write_active_mode_kdl(path: &Path, content: &str) -> Result<(), Str
 
 // ── Consultas y acciones sobre niri ──────────────────────────────────────────
 
+/// Consulta directa por socket Unix a `$NIRI_SOCKET` (0 fork/exec).
+async fn niri_socket_query(request_line: &str) -> Option<Value> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::UnixStream;
+
+    let path = std::env::var_os("NIRI_SOCKET").filter(|s| !s.is_empty())?;
+    let mut stream = tokio::time::timeout(
+        Duration::from_millis(800),
+        UnixStream::connect(path),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    tokio::time::timeout(Duration::from_millis(800), async {
+        stream.write_all(request_line.as_bytes()).await.ok()?;
+        stream.write_all(b"\n").await.ok()?;
+        stream.flush().await.ok()?;
+        let mut line = String::new();
+        let mut reader = BufReader::new(stream);
+        let n = reader.read_line(&mut line).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        let val: Value = serde_json::from_str(line.trim()).ok()?;
+        unwrap_niri_ok(val)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+fn unwrap_niri_ok(val: Value) -> Option<Value> {
+    val.get("Ok").cloned()
+}
+
+async fn query_niri_windows() -> Option<Vec<Value>> {
+    if let Some(ok) = niri_socket_query("\"Windows\"").await {
+        if let Some(arr) = ok.get("Windows").and_then(Value::as_array) {
+            return Some(arr.clone());
+        }
+    }
+    let raw = run("niri", &["msg", "-j", "windows"]).await.ok()?;
+    serde_json::from_str::<Vec<Value>>(&raw).ok()
+}
+
+async fn query_niri_outputs_raw() -> Option<Value> {
+    if let Some(ok) = niri_socket_query("\"Outputs\"").await {
+        if let Some(obj) = ok.get("Outputs") {
+            return Some(obj.clone());
+        }
+    }
+    let raw = run("niri", &["msg", "-j", "outputs"]).await.ok()?;
+    serde_json::from_str::<Value>(&raw).ok()
+}
+
 fn transform_to_string(value: &Value) -> Option<String> {
     if let Some(s) = value.as_str() {
         return Some(s.to_string());
@@ -327,8 +382,8 @@ fn transform_to_string(value: &Value) -> Option<String> {
         .cloned()
 }
 
-fn parse_outputs(raw: &str) -> Vec<OutputInfo> {
-    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw) else {
+fn parse_outputs_value(val: &Value) -> Vec<OutputInfo> {
+    let Some(map) = val.as_object() else {
         return vec![];
     };
     let mut outputs: Vec<OutputInfo> = map
@@ -368,11 +423,18 @@ fn parse_outputs(raw: &str) -> Vec<OutputInfo> {
     outputs
 }
 
+#[cfg(test)]
+fn parse_outputs(raw: &str) -> Vec<OutputInfo> {
+    serde_json::from_str::<Value>(raw)
+        .map(|v| parse_outputs_value(&v))
+        .unwrap_or_default()
+}
+
 pub async fn get_niri_outputs() -> Vec<OutputInfo> {
-    match run("niri", &["msg", "-j", "outputs"]).await {
-        Ok(raw) => parse_outputs(&raw),
-        Err(e) => {
-            eprintln!("sane-console: no se pudieron obtener salidas de niri: {e}");
+    match query_niri_outputs_raw().await {
+        Some(val) => parse_outputs_value(&val),
+        None => {
+            eprintln!("sane-console: no se pudieron obtener salidas de niri");
             vec![]
         }
     }
@@ -385,8 +447,7 @@ pub async fn set_output_enabled(output: &str, enabled: bool) -> Result<(), Strin
         .map(|_| ())
 }
 
-fn find_console_window(raw: &str) -> Option<i64> {
-    let windows: Vec<Value> = serde_json::from_str(raw).ok()?;
+fn find_console_window_in(windows: &[Value]) -> Option<i64> {
     windows
         .iter()
         .find(|w| {
@@ -398,9 +459,17 @@ fn find_console_window(raw: &str) -> Option<i64> {
         .and_then(Value::as_i64)
 }
 
+#[cfg(test)]
+fn find_console_window(raw: &str) -> Option<i64> {
+    let windows: Vec<Value> = serde_json::from_str(raw).ok()?;
+    find_console_window_in(&windows)
+}
+
 pub async fn focus_console() -> Result<(), String> {
-    let raw = run("niri", &["msg", "-j", "windows"]).await?;
-    let id = find_console_window(&raw)
+    let windows = query_niri_windows()
+        .await
+        .ok_or_else(|| "no se pudieron consultar ventanas de niri".to_string())?;
+    let id = find_console_window_in(&windows)
         .ok_or_else(|| "ventana de sane-console no encontrada".to_string())?;
     let id = id.to_string();
     run("niri", &["msg", "action", "focus-window", "--id", &id])
@@ -408,14 +477,7 @@ pub async fn focus_console() -> Result<(), String> {
         .map(|_| ())
 }
 
-/// Retorna `true` si la ventana enfocada actualmente en `niri` es `sane-console`.
-pub async fn is_console_focused() -> bool {
-    let Ok(raw) = run("niri", &["msg", "-j", "windows"]).await else {
-        return false;
-    };
-    let Ok(windows) = serde_json::from_str::<Vec<Value>>(&raw) else {
-        return false;
-    };
+fn is_console_focused_in(windows: &[Value]) -> bool {
     windows.iter().any(|w| {
         let focused = w.get("is_focused").and_then(Value::as_bool).unwrap_or(false);
         if !focused {
@@ -425,6 +487,40 @@ pub async fn is_console_focused() -> bool {
         let title = w.get("title").and_then(Value::as_str).unwrap_or("");
         app_id == "sane-console" || title == "sane-console" || app_id == "dev.sane.console"
     })
+}
+
+fn detect_live_game_session_from(windows: &[Value]) -> Option<crate::types::ActiveSession> {
+    let w = windows.iter().find(|w| {
+        let aid = w.get("app_id").and_then(Value::as_str).unwrap_or("");
+        is_target_game_app_id(aid)
+    })?;
+    let aid = w.get("app_id").and_then(Value::as_str).unwrap_or("game");
+    let raw_title = w.get("title").and_then(Value::as_str).unwrap_or(aid);
+    let short_title = raw_title
+        .split(" (")
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(raw_title)
+        .to_string();
+    Some(crate::types::ActiveSession {
+        id: aid.to_string(),
+        title: short_title,
+        kind: "game".to_string(),
+        pid: None,
+        cursor_active: false,
+    })
+}
+
+/// Una sola lectura a `$NIRI_SOCKET` devolviendo `(sesión_juego_viva, consola_en_foco)`.
+pub async fn query_window_state() -> (Option<crate::types::ActiveSession>, bool) {
+    let Some(windows) = query_niri_windows().await else {
+        return (None, false);
+    };
+    (
+        detect_live_game_session_from(&windows),
+        is_console_focused_in(&windows),
+    )
 }
 
 fn is_window_fullscreen(w: &Value, primary_size: Option<(i64, i64)>) -> bool {
@@ -446,8 +542,9 @@ fn is_window_fullscreen(w: &Value, primary_size: Option<(i64, i64)>) -> bool {
 
 /// Devuelve el foco a la ventana del juego/app activa (prioriza fullscreen/juego).
 pub async fn focus_game_window() -> Result<(), String> {
-    let raw = run("niri", &["msg", "-j", "windows"]).await?;
-    let windows: Vec<Value> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let windows = query_niri_windows()
+        .await
+        .ok_or_else(|| "no se pudieron consultar ventanas de niri".to_string())?;
     let primary_size = get_niri_outputs()
         .await
         .into_iter()
@@ -457,15 +554,11 @@ pub async fn focus_game_window() -> Result<(), String> {
         .iter()
         .filter_map(|w| {
             let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
-            if app_id == "sane-console" {
+            if app_id == "sane-console" || is_epic_launcher_app_id(app_id) {
                 return None;
             }
             let id = w.get("id").and_then(Value::as_u64)?;
-            let is_game = app_id.starts_with("steam_app_")
-                || app_id == "gamescope"
-                || app_id.starts_with("dolphin-emu")
-                || app_id.to_lowercase().contains("vacuumtube")
-                || is_window_fullscreen(w, primary_size);
+            let is_game = is_target_game_app_id(app_id) || is_window_fullscreen(w, primary_size);
             Some((is_game, id))
         })
         .collect();
@@ -485,19 +578,22 @@ pub async fn focus_game_window() -> Result<(), String> {
 
 /// IDs de ventanas abiertas en niri (para detectar una ventana recién lanzada).
 pub async fn list_window_ids() -> Vec<u64> {
-    let Ok(raw) = run("niri", &["msg", "-j", "windows"]).await else {
-        return Vec::new();
-    };
-    serde_json::from_str::<Value>(&raw)
-        .ok()
-        .and_then(|v| {
-            v.as_array().map(|arr| {
-                arr.iter()
-                    .filter_map(|w| w.get("id").and_then(Value::as_u64))
-                    .collect()
-            })
+    query_niri_windows()
+        .await
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|w| w.get("id").and_then(Value::as_u64))
+                .collect()
         })
         .unwrap_or_default()
+}
+
+fn is_epic_launcher_app_id(app_id: &str) -> bool {
+    let lower = app_id.to_ascii_lowercase();
+    lower == "epicgameslauncher"
+        || lower == "epic-games-launcher"
+        || lower == "com.epicgames.eglv2"
+        || lower == "eglv2"
 }
 
 fn is_target_game_app_id(app_id: &str) -> bool {
@@ -510,10 +606,9 @@ fn is_target_game_app_id(app_id: &str) -> bool {
         || lower.contains("projectdream")
         || lower.contains("project-dream")
         || lower.contains("fortnite")
-        || lower.contains("epicgames")
 }
 
-/// Espera hasta ~90s a que arranque el juego/app (ignorando el cliente de Steam)
+/// Espera hasta ~90s (120s en Epic) a que arranque el juego/app (ignorando Steam y opcionalmente EGLv2)
 /// y mantiene el foco aunque Proton/Wine cierre una ventana splash (id=42) y abra
 /// la ventana real del juego (id=43).
 pub async fn fullscreen_new_window<F>(
@@ -521,6 +616,7 @@ pub async fn fullscreen_new_window<F>(
     overlay_active: Arc<AtomicBool>,
     launch_gen: Arc<AtomicU64>,
     my_gen: u64,
+    ignore_epic_launcher: bool,
     on_phase: F,
 ) where
     F: Fn(&str, &str) + Send + 'static,
@@ -534,7 +630,7 @@ pub async fn fullscreen_new_window<F>(
     let mut focused_ids: HashSet<u64> = HashSet::new();
     let mut last_focused_at: Option<Instant> = None;
     let started = Instant::now();
-    let max_wait = Duration::from_secs(90);
+    let max_wait = Duration::from_secs(if ignore_epic_launcher { 120 } else { 90 });
     let settle_after = Duration::from_secs(18);
     let mut last_focused_app = String::new();
 
@@ -558,17 +654,11 @@ pub async fn fullscreen_new_window<F>(
             return;
         }
 
-        let Ok(raw) = run("niri", &["msg", "-j", "windows"]).await else {
-            continue;
-        };
-        let Ok(Value::Array(windows)) = serde_json::from_str::<Value>(&raw) else {
+        let Some(windows) = query_niri_windows().await else {
             continue;
         };
 
-        let console_focused = windows.iter().any(|w| {
-            w.get("app_id").and_then(Value::as_str) == Some("sane-console")
-                && w.get("is_focused").and_then(Value::as_bool) == Some(true)
-        });
+        let console_focused = is_console_focused_in(&windows);
 
         // 1) Preferir cualquier ventana nueva de juego/app que aún no hayamos enfocado.
         let new_best = windows
@@ -578,6 +668,8 @@ pub async fn fullscreen_new_window<F>(
                 let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
                 if app_id == "sane-console"
                     || app_id == "steam"
+                    || app_id == "sane-rec"
+                    || (ignore_epic_launcher && is_epic_launcher_app_id(app_id))
                     || existing_ids.contains(&id)
                     || focused_ids.contains(&id)
                 {
@@ -613,7 +705,9 @@ pub async fn fullscreen_new_window<F>(
                     return false;
                 };
                 let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
-                !existing_ids.contains(&id) && is_target_game_app_id(app_id)
+                !(ignore_epic_launcher && is_epic_launcher_app_id(app_id))
+                    && !existing_ids.contains(&id)
+                    && is_target_game_app_id(app_id)
             }) {
                 let id = w.get("id").and_then(Value::as_u64).unwrap_or(0);
                 let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
@@ -635,34 +729,15 @@ pub async fn fullscreen_new_window<F>(
 /// Detecta una ventana de juego/app viva en niri (útil tras reiniciar sane-console
 /// o si el juego se lanzó desde Steam directamente).
 pub async fn detect_live_game_session() -> Option<crate::types::ActiveSession> {
-    let raw = run("niri", &["msg", "-j", "windows"]).await.ok()?;
-    let windows: Vec<Value> = serde_json::from_str(&raw).ok()?;
-    let w = windows.iter().find(|w| {
-        let aid = w.get("app_id").and_then(Value::as_str).unwrap_or("");
-        is_target_game_app_id(aid)
-    })?;
-    let aid = w.get("app_id").and_then(Value::as_str).unwrap_or("game");
-    let raw_title = w.get("title").and_then(Value::as_str).unwrap_or(aid);
-    let short_title = raw_title
-        .split(" (")
-        .next()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(raw_title)
-        .to_string();
-    Some(crate::types::ActiveSession {
-        id: aid.to_string(),
-        title: short_title,
-        kind: "game".to_string(),
-        pid: None,
-        cursor_active: false,
-    })
+    let windows = query_niri_windows().await?;
+    detect_live_game_session_from(&windows)
 }
 
 /// Cierra la ventana del juego/app activa en niri sin matar el cliente de Steam.
 pub async fn close_game_window() -> Result<(), String> {
-    let raw = run("niri", &["msg", "-j", "windows"]).await?;
-    let windows: Vec<Value> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let windows = query_niri_windows()
+        .await
+        .ok_or_else(|| "no se pudieron consultar ventanas de niri".to_string())?;
     let target = windows.iter().find_map(|w| {
         let aid = w.get("app_id").and_then(Value::as_str).unwrap_or("");
         if is_target_game_app_id(aid) {
@@ -712,10 +787,7 @@ pub async fn wait_steam_game_exit(app_id: String, overlay_active: Arc<AtomicBool
     // Esperar hasta ~90s a que arranque el juego.
     for _ in 0..180 {
         tokio::time::sleep(Duration::from_millis(500)).await;
-        let Ok(raw) = run("niri", &["msg", "-j", "windows"]).await else {
-            continue;
-        };
-        let Ok(Value::Array(windows)) = serde_json::from_str::<Value>(&raw) else {
+        let Some(windows) = query_niri_windows().await else {
             continue;
         };
         if find_matching(&windows).is_some() {
@@ -733,11 +805,8 @@ pub async fn wait_steam_game_exit(app_id: String, overlay_active: Arc<AtomicBool
     let mut last_id: Option<u64> = None;
 
     loop {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        let Ok(raw) = run("niri", &["msg", "-j", "windows"]).await else {
-            continue;
-        };
-        let Ok(Value::Array(windows)) = serde_json::from_str::<Value>(&raw) else {
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        let Some(windows) = query_niri_windows().await else {
             continue;
         };
         if let Some(id) = find_matching(&windows) {
@@ -753,6 +822,101 @@ pub async fn wait_steam_game_exit(app_id: String, overlay_active: Arc<AtomicBool
             let since = *absent_since.get_or_insert_with(Instant::now);
             if since.elapsed() >= grace {
                 return;
+            }
+        }
+    }
+}
+
+fn find_epic_game_window(windows: &[Value], existing_ids: &[u64]) -> Option<(u64, String)> {
+    windows
+        .iter()
+        .filter_map(|w| {
+            let id = w.get("id").and_then(Value::as_u64)?;
+            let aid = w.get("app_id").and_then(Value::as_str).unwrap_or("");
+            if existing_ids.contains(&id)
+                || matches!(
+                    aid,
+                    "sane-console"
+                        | "dev.sane.console"
+                        | "steam"
+                        | "sane-rec"
+                        | "vesktop"
+                        | "com.t3tools.T3Code"
+                )
+                || is_epic_launcher_app_id(aid)
+            {
+                return None;
+            }
+            Some((is_target_game_app_id(aid), id, aid.to_string()))
+        })
+        .max_by_key(|(is_target, _, _)| *is_target)
+        .map(|(_, id, aid)| (id, aid))
+}
+
+/// Espera a que aparezca y se cierre la ventana de un juego Epic lanzado por deep-link silencioso.
+/// Devuelve `true` si la sesión debe liberarse (fin o timeout), `false` si fue reemplazada por `launch_gen`.
+pub async fn wait_epic_game_exit(
+    existing_ids: Vec<u64>,
+    overlay_active: Arc<AtomicBool>,
+    launch_gen: Arc<AtomicU64>,
+    my_gen: u64,
+) -> bool {
+    let mut seen_any = false;
+    for _ in 0..240 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if launch_gen.load(Ordering::SeqCst) != my_gen {
+            return false;
+        }
+        let Some(windows) = query_niri_windows().await else {
+            continue;
+        };
+        if find_epic_game_window(&windows, &existing_ids).is_some() {
+            seen_any = true;
+            break;
+        }
+    }
+
+    if !seen_any {
+        return launch_gen.load(Ordering::SeqCst) == my_gen;
+    }
+
+    let primary_size = get_niri_outputs()
+        .await
+        .into_iter()
+        .find(|o| o.enabled && o.width >= o.height)
+        .map(|o| (o.width as i64, o.height as i64));
+    let mut absent_since: Option<Instant> = None;
+    let grace = Duration::from_secs(10);
+    let mut last_id: Option<u64> = None;
+
+    loop {
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        if launch_gen.load(Ordering::SeqCst) != my_gen {
+            return false;
+        }
+        let Some(windows) = query_niri_windows().await else {
+            continue;
+        };
+        if let Some((id, _)) = find_epic_game_window(&windows, &existing_ids) {
+            if last_id.is_some() && last_id != Some(id) && !overlay_active.load(Ordering::SeqCst) {
+                let id_str = id.to_string();
+                let _ = run("niri", &["msg", "action", "focus-window", "--id", &id_str]).await;
+                if let Some(w) = windows
+                    .iter()
+                    .find(|w| w.get("id").and_then(Value::as_u64) == Some(id))
+                {
+                    if !is_window_fullscreen(w, primary_size) {
+                        let _ = run("niri", &["msg", "action", "fullscreen-window"]).await;
+                    }
+                }
+                eprintln!("[niri] epic game window replaced {last_id:?} -> {id}, refocused");
+            }
+            last_id = Some(id);
+            absent_since = None;
+        } else {
+            let since = *absent_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= grace {
+                return launch_gen.load(Ordering::SeqCst) == my_gen;
             }
         }
     }
@@ -1260,5 +1424,59 @@ mod tests {
     async fn quit_power_action_is_ok_and_unknown_is_error() {
         assert!(power_action("quit").await.is_ok());
         assert!(power_action("apagar-todo").await.is_err());
+    }
+
+    #[test]
+    fn unwraps_niri_socket_reply_and_reads_window_state() {
+        let reply = serde_json::json!({
+            "Ok": {
+                "Windows": [
+                    { "id": 1, "app_id": "sane-console", "title": "sane-console", "is_focused": false },
+                    { "id": 2, "app_id": "steam_app_584400", "title": "Sonic Mania (Proton)", "is_focused": true }
+                ]
+            }
+        });
+        let ok = unwrap_niri_ok(reply).unwrap();
+        let wins = ok.get("Windows").and_then(Value::as_array).unwrap();
+        assert!(!is_console_focused_in(wins));
+        let sess = detect_live_game_session_from(wins).unwrap();
+        assert_eq!(sess.id, "steam_app_584400");
+        assert_eq!(sess.title, "Sonic Mania");
+        assert!(unwrap_niri_ok(serde_json::json!({ "Err": "bad" })).is_none());
+    }
+
+    #[test]
+    fn epic_launcher_is_ignored_and_epic_game_window_is_detected() {
+        assert!(is_epic_launcher_app_id("EpicGamesLauncher"));
+        assert!(is_epic_launcher_app_id("epic-games-launcher"));
+        assert!(is_epic_launcher_app_id("com.epicgames.eglv2"));
+        assert!(is_epic_launcher_app_id("eglv2"));
+        assert!(!is_epic_launcher_app_id("FortniteClient-Win64-Shipping.exe"));
+
+        assert!(!is_target_game_app_id("EpicGamesLauncher"));
+        assert!(is_target_game_app_id("FortniteClient-Win64-Shipping.exe"));
+
+        let windows = vec![
+            serde_json::json!({ "id": 1, "app_id": "sane-console" }),
+            serde_json::json!({ "id": 2, "app_id": "vesktop" }),
+            serde_json::json!({ "id": 3, "app_id": "com.t3tools.T3Code" }),
+            serde_json::json!({ "id": 4, "app_id": "sane-rec" }),
+            serde_json::json!({ "id": 5, "app_id": "EpicGamesLauncher" }),
+            serde_json::json!({ "id": 6, "app_id": "old-game" }),
+        ];
+        assert_eq!(find_epic_game_window(&windows, &[6]), None);
+
+        let mut with_generic = windows.clone();
+        with_generic.push(serde_json::json!({ "id": 7, "app_id": "other-epic-game" }));
+        assert_eq!(
+            find_epic_game_window(&with_generic, &[6]),
+            Some((7, "other-epic-game".to_string()))
+        );
+
+        with_generic.push(serde_json::json!({ "id": 8, "app_id": "FortniteClient-Win64-Shipping.exe" }));
+        assert_eq!(
+            find_epic_game_window(&with_generic, &[6]),
+            Some((8, "FortniteClient-Win64-Shipping.exe".to_string()))
+        );
     }
 }

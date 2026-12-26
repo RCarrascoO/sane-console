@@ -251,7 +251,13 @@
         return { guilds, voice_channels };
       }
 
-      function buildSnapshot() {
+      let cachedTree = { guilds: [], voice_channels: [], channelId: null, builtAt: 0 };
+
+      function invalidateTree() {
+        cachedTree.builtAt = 0;
+      }
+
+      function buildSnapshot(fullTree = false) {
         const selfId = String(UserStore?.getCurrentUser?.()?.id || "");
         const channelId = SelectedChannelStore?.getVoiceChannelId?.() || null;
         const selfMute = Boolean(MediaEngineStore?.isSelfMute?.());
@@ -272,10 +278,38 @@
           members = buildMembersForChannel(channelId, guildId, selfId);
         }
 
-        const { guilds, voice_channels } = buildGuildsAndChannels(channelId, selfId);
+        const now = Date.now();
+        const needTree =
+          fullTree ||
+          cachedTree.builtAt === 0 ||
+          cachedTree.channelId !== channelId ||
+          now - cachedTree.builtAt > 5000;
+        if (needTree) {
+          const tree = buildGuildsAndChannels(channelId, selfId);
+          cachedTree.guilds = tree.guilds;
+          cachedTree.voice_channels = tree.voice_channels;
+          cachedTree.channelId = channelId;
+          cachedTree.builtAt = now;
+        } else if (channelId) {
+          // Actualizar solo el estado speaking/members del canal actual sin recorrer todos los servidores.
+          for (const ch of cachedTree.voice_channels) {
+            if (String(ch.id) === String(channelId)) {
+              ch.members = members;
+              ch.member_count = members.length;
+            }
+          }
+          for (const g of cachedTree.guilds) {
+            for (const ch of g.channels || []) {
+              if (String(ch.id) === String(channelId)) {
+                ch.members = members;
+                ch.member_count = members.length;
+              }
+            }
+          }
+        }
 
         return {
-          bridge_version: "2.2.0",
+          bridge_version: "2.2.1",
           in_voice: Boolean(channelId),
           channel_id: channelId ? String(channelId) : null,
           channel_name: channelName,
@@ -283,8 +317,8 @@
           self_mute: selfMute,
           self_deaf: selfDeaf,
           members,
-          voice_channels,
-          guilds,
+          voice_channels: cachedTree.voice_channels,
+          guilds: cachedTree.guilds,
         };
       }
 
@@ -292,11 +326,12 @@
         lastPushAt = Date.now();
         pushTimer = null;
         try {
-          bridge()?.sendState(buildSnapshot());
+          bridge()?.sendState(buildSnapshot(false));
         } catch {}
       }
 
-      function schedulePush() {
+      function schedulePush(fullTree = false) {
+        if (fullTree) invalidateTree();
         const elapsed = Date.now() - lastPushAt;
         if (elapsed >= 90) {
           pushNow();
@@ -313,7 +348,7 @@
             const active = Boolean(ev.speakingFlags && ev.speakingFlags > 0);
             if (Boolean(speakingUsers.get(uid)) !== active) {
               speakingUsers.set(uid, active);
-              schedulePush();
+              schedulePush(false);
             }
           });
         } catch {}
@@ -326,7 +361,8 @@
           "AUDIO_SET_LOCAL_VOLUME",
         ]) {
           try {
-            FluxDispatcher.subscribe(evName, () => schedulePush());
+            const rebuild = evName === "VOICE_STATE_UPDATES" || evName === "VOICE_CHANNEL_SELECT";
+            FluxDispatcher.subscribe(evName, () => schedulePush(rebuild));
           } catch {}
         }
       }

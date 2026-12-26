@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -12,6 +12,7 @@ pub struct CursorController {
     pub left_x: Arc<AtomicI32>,
     pub left_y: Arc<AtomicI32>,
     pub right_y: Arc<AtomicI32>,
+    wake: Arc<(Mutex<bool>, Condvar)>,
 }
 
 impl CursorController {
@@ -21,6 +22,7 @@ impl CursorController {
             left_x: Arc::new(AtomicI32::new(0)),
             left_y: Arc::new(AtomicI32::new(0)),
             right_y: Arc::new(AtomicI32::new(0)),
+            wake: Arc::new((Mutex::new(false), Condvar::new())),
         }
     }
 
@@ -28,6 +30,13 @@ impl CursorController {
         self.active.store(enabled, Ordering::Relaxed);
         if !enabled {
             self.reset_axes();
+        }
+        let (lock, cvar) = &*self.wake;
+        if let Ok(mut guard) = lock.lock() {
+            *guard = enabled;
+            if enabled {
+                cvar.notify_one();
+            }
         }
     }
 
@@ -41,25 +50,33 @@ impl CursorController {
         self.right_y.store(0, Ordering::Relaxed);
     }
 
-    /// Arranca `ydotoold` si hace falta y lanza el bucle de 16 ms que traduce
-    /// los ejes a `ydotool mousemove`. Con `active == false` solo duerme.
+    /// Lanza el bucle de cursor virtual: duerme en `Condvar` (0 wakeups/s) mientras
+    /// está deshabilitado y arranca `ydotoold` de forma *lazy* solo al habilitarse.
     pub fn spawn_loop(&self) {
         let active = self.active.clone();
         let left_x = self.left_x.clone();
         let left_y = self.left_y.clone();
         let right_y = self.right_y.clone();
+        let wake = self.wake.clone();
 
         let _ = thread::Builder::new()
             .name("cursor-ydotool".to_string())
             .spawn(move || {
-                ensure_ydotoold();
+                let mut daemon_ready = false;
                 loop {
                     if !active.load(Ordering::Relaxed) {
                         left_x.store(0, Ordering::Relaxed);
                         left_y.store(0, Ordering::Relaxed);
                         right_y.store(0, Ordering::Relaxed);
-                        thread::sleep(Duration::from_millis(50));
+                        let (lock, cvar) = &*wake;
+                        if let Ok(guard) = lock.lock() {
+                            drop(cvar.wait_while(guard, |on| !*on));
+                        }
                         continue;
+                    }
+                    if !daemon_ready {
+                        ensure_ydotoold();
+                        daemon_ready = true;
                     }
 
                     let dx = scale_axis(left_x.load(Ordering::Relaxed), 5);

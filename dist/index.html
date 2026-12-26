@@ -188,7 +188,7 @@
           <div class="clips-toolbar">
             <div class="filter-row" role="toolbar" aria-label="Filtrar clips">
               <button class="chip active" data-clip-filter="normal">Normales</button>
-              <button class="chip" data-clip-filter="discord">Discord (&lt;20 MB)</button>
+              <button class="chip" id="chip-clip-discord" data-clip-filter="discord">Discord</button>
               <button class="chip" data-clip-filter="all">Todos</button>
             </div>
             <div class="dur-row" role="group" aria-label="Duración del búfer">
@@ -211,7 +211,6 @@
               <p id="voice-summary">Controles en vivo de Vesktop para juego con mando.</p>
             </div>
             <div class="head-actions">
-              <button id="btn-voice-hud" class="cta-ghost">Overlay voz: <strong id="txt-voice-hud">ON</strong></button>
               <button id="btn-vesktop-focus" class="cta-ghost">Abrir Vesktop</button>
             </div>
           </div>
@@ -553,10 +552,7 @@
 
           <div class="ov-col">
             <span class="ov-section">Sesión y pantalla</span>
-            <div class="ov-row-2">
-              <button class="ov-item" data-ov="profile">Submodo: <span id="ov-profile">PC</span></button>
-              <button class="ov-item" data-ov="voice-hud">Overlay: <span id="ov-voice-hud">ON</span></button>
-            </div>
+            <button class="ov-item" data-ov="profile">Submodo: <span id="ov-profile">PC</span></button>
             <button class="ov-item" data-ov="cursor">Cursor mando: <span id="ov-cursor">OFF</span></button>
             <button id="ov-close-session" class="ov-item danger hidden" data-ov="close-session">Cerrar juego / app actual</button>
             <span class="ov-section">Sistema y energía</span>

@@ -2,7 +2,7 @@ use crate::cursor::{self, CursorController};
 use crate::types::GamepadInfo;
 use gilrs::{Axis, Button, Event, EventType, GamepadId, Gilrs};
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -276,12 +276,16 @@ fn player_layout(gilrs: &Gilrs, id: GamepadId) -> (usize, &'static str) {
 struct Runtime<F, G, H> {
     gilrs: Gilrs,
     cursor: Arc<CursorController>,
+    muted: Arc<AtomicBool>,
+    qam_open: Arc<AtomicBool>,
     on_action: F,
     on_input: G,
     on_controllers: H,
     controllers: Arc<Mutex<Vec<GamepadInfo>>>,
     pads: HashMap<GamepadId, PadState>,
+    ids_buf: Vec<GamepadId>,
     cursor_was_enabled: bool,
+    last_input: Option<(&'static str, &'static str)>,
 }
 
 impl<F, G, H> Runtime<F, G, H>
@@ -290,6 +294,18 @@ where
     G: Fn(&str, &str),
     H: Fn(Vec<GamepadInfo>),
 {
+    fn emit_input_if_changed(&mut self, mode: &'static str, layout: &'static str) {
+        let key = (mode, layout);
+        if self.last_input != Some(key) {
+            self.last_input = Some(key);
+            (self.on_input)(mode, layout);
+        }
+    }
+
+    fn is_game_muted(&self) -> bool {
+        self.muted.load(Ordering::Relaxed) && !self.qam_open.load(Ordering::Relaxed)
+    }
+
     fn refresh_controllers(&mut self) {
         let list = collect_controllers(&self.gilrs);
         *self
@@ -331,6 +347,7 @@ where
             EventType::ButtonPressed(button, _) => {
                 let (player, layout) = player_layout(&self.gilrs, ev.id);
                 let cursor_active = self.cursor.is_enabled();
+                let game_muted = self.is_game_muted();
                 let mut combo_overlay = false;
                 let mut combo_capture = false;
                 {
@@ -358,6 +375,20 @@ where
                     }
                 }
 
+                if game_muted {
+                    if combo_overlay {
+                        eprintln!("[gamepad] overlay triggered (select+start)");
+                        (self.on_action)(player, "overlay", layout);
+                    } else if combo_capture {
+                        eprintln!("[gamepad] capture_clip triggered (select+l1)");
+                        (self.on_action)(player, "capture_clip", layout);
+                    } else if button == Button::Mode {
+                        eprintln!("[gamepad] overlay triggered (mode)");
+                        (self.on_action)(player, "overlay", layout);
+                    }
+                    return;
+                }
+
                 if cursor_active {
                     match button {
                         Button::South => cursor::click_left(),
@@ -367,7 +398,7 @@ where
                     }
                 }
 
-                (self.on_input)(input_mode(cursor_active), layout);
+                self.emit_input_if_changed(input_mode(cursor_active), layout);
                 if combo_overlay {
                     eprintln!("[gamepad] overlay triggered (select+start)");
                     (self.on_action)(player, "overlay", layout);
@@ -405,11 +436,14 @@ where
                         pad.dpad[slot] = false;
                     }
                 }
-                if !cursor_active {
+                if !cursor_active && !self.is_game_muted() {
                     self.sync_direction(ev.id, now);
                 }
             }
             EventType::AxisChanged(axis, value, _) => {
+                if self.is_game_muted() {
+                    return;
+                }
                 let cursor_active = self.cursor.is_enabled();
                 match axis {
                     Axis::LeftStickX => {
@@ -443,7 +477,7 @@ where
                 }
 
                 let (_, layout) = player_layout(&self.gilrs, ev.id);
-                (self.on_input)(input_mode(cursor_active), layout);
+                self.emit_input_if_changed(input_mode(cursor_active), layout);
                 if !cursor_active {
                     self.sync_direction(ev.id, now);
                 }
@@ -472,9 +506,14 @@ where
 
     /// Temporizador de auto-repetición direccional.
     fn tick(&mut self, now: Instant) {
+        if self.is_game_muted() {
+            return;
+        }
         let cursor_active = self.cursor.is_enabled();
-        let ids: Vec<GamepadId> = self.pads.keys().copied().collect();
-        for id in ids {
+        self.ids_buf.clear();
+        self.ids_buf.extend(self.pads.keys().copied());
+        for i in 0..self.ids_buf.len() {
+            let id = self.ids_buf[i];
             let direction = {
                 let Some(pad) = self.pads.get_mut(&id) else {
                     continue;
@@ -504,6 +543,8 @@ impl GamepadService {
     /// Arranca el hilo dedicado de `gilrs`. Devuelve la lista compartida de mandos.
     pub fn start<F, G, H>(
         cursor: Arc<CursorController>,
+        muted: Arc<AtomicBool>,
+        qam_open: Arc<AtomicBool>,
         on_action: F,
         on_input: G,
         on_controllers: H,
@@ -531,12 +572,16 @@ impl GamepadService {
                 let mut runtime = Runtime {
                     gilrs,
                     cursor,
+                    muted,
+                    qam_open,
                     on_action,
                     on_input,
                     on_controllers,
                     controllers: thread_controllers,
                     pads: HashMap::new(),
+                    ids_buf: Vec::with_capacity(4),
                     cursor_was_enabled,
+                    last_input: None,
                 };
                 runtime.refresh_controllers();
 

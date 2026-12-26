@@ -17,7 +17,7 @@ const SNIPPET_RENDERER: &str = include_str!("../../vesktop-bridge/sane-bridge-re
 const MARKER_MAIN: &str = "SANE_CONSOLE_BRIDGE_MAIN";
 const MARKER_PRELOAD: &str = "SANE_CONSOLE_BRIDGE_PRELOAD";
 const MARKER_RENDERER: &str = "SANE_CONSOLE_BRIDGE_RENDERER";
-const BRIDGE_VERSION: &str = "2.2.0";
+const BRIDGE_VERSION: &str = "2.2.1";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct VesktopMember {
@@ -387,7 +387,7 @@ fn apply_bridge_state(base: &mut VesktopState, st: &Value) {
 
 pub async fn get_state() -> VesktopState {
     let mut state = VesktopState {
-        running: is_vesktop_running().await,
+        running: false,
         bridge_prepared: is_bridge_prepared(),
         bridge_active_in_config: is_bridge_active_in_config(),
         ..VesktopState::default()
@@ -398,9 +398,11 @@ pub async fn get_state() -> VesktopState {
             if let Some(st) = resp.get("state") {
                 apply_bridge_state(&mut state, st);
                 state.running = true;
+                return state;
             }
         }
     }
+    state.running = is_vesktop_running().await;
     state
 }
 
@@ -610,7 +612,7 @@ mod tests {
     fn parses_bridge_voice_snapshot() {
         let mut st = VesktopState::default();
         let json = serde_json::json!({
-            "bridge_version": "2.2.0",
+            "bridge_version": "2.2.1",
             "in_voice": true,
             "channel_id": "12345",
             "channel_name": "General",
@@ -648,7 +650,7 @@ mod tests {
         apply_bridge_state(&mut st, &json);
         assert!(st.bridge_connected);
         assert!(!st.bridge_outdated);
-        assert_eq!(st.bridge_version, "2.2.0");
+        assert_eq!(st.bridge_version, "2.2.1");
         assert!(st.in_voice);
         assert_eq!(st.channel_name, "General");
         assert_eq!(st.members.len(), 1);

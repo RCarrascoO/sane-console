@@ -14,9 +14,15 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::process::Command;
 
+fn default_discord_target_mb() -> u32 {
+    20
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SaneRecStatus {
     pub available: bool,
+    #[serde(default)]
+    pub installed: bool,
     pub is_running: bool,
     pub is_recording: bool,
     pub duration_secs: u32,
@@ -28,12 +34,15 @@ pub struct SaneRecStatus {
     pub output_dir: String,
     #[serde(default)]
     pub capture_mic: bool,
+    #[serde(default = "default_discord_target_mb")]
+    pub discord_target_mb: u32,
 }
 
 impl Default for SaneRecStatus {
     fn default() -> Self {
         Self {
             available: false,
+            installed: false,
             is_running: false,
             is_recording: false,
             duration_secs: 30,
@@ -42,8 +51,9 @@ impl Default for SaneRecStatus {
             max_memory_mb: 150,
             ram_usage_mb: 0.0,
             active_profile: String::new(),
-            output_dir: default_output_dir_string(),
-            capture_mic: read_configured_capture_mic(),
+            output_dir: String::new(),
+            capture_mic: false,
+            discord_target_mb: default_discord_target_mb(),
         }
     }
 }
@@ -120,103 +130,28 @@ fn socket_path() -> PathBuf {
     socket_path_from(xdg_runtime, uid)
 }
 
-fn read_configured_capture_mic() -> bool {
-    let cfg_path = expand_tilde("~/.config/sane-rec/config.toml");
-    let Ok(raw) = fs::read_to_string(cfg_path) else {
-        return false;
-    };
-    let Ok(val) = toml::from_str::<toml::Value>(&raw) else {
-        return false;
-    };
-    val.get("audio")
-        .and_then(|a| a.get("capture_mic"))
-        .and_then(toml::Value::as_bool)
-        .unwrap_or(false)
+fn require_ipc_output_dir() -> Result<PathBuf, String> {
+    cached_ipc_output_dir()
+        .ok_or_else(|| "sane-rec no está activo o no informó carpeta de clips".to_string())
 }
 
-fn read_configured_output_dir() -> Option<String> {
-    let cfg_path = expand_tilde("~/.config/sane-rec/config.toml");
-    let raw = fs::read_to_string(cfg_path).ok()?;
-    let val: toml::Value = toml::from_str(&raw).ok()?;
-    val.get("storage")
-        .and_then(|s| s.get("output_dir"))
-        .and_then(toml::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| expand_tilde(s).to_string_lossy().into_owned())
-}
-
-fn parse_xdg_videos_dir(raw: &str, home: &Path) -> Option<PathBuf> {
-    let home_str = home.to_string_lossy();
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let Some(val) = trimmed.strip_prefix("XDG_VIDEOS_DIR=") else {
-            continue;
-        };
-        let unquoted = val
-            .trim()
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .or_else(|| {
-                val.trim()
-                    .strip_prefix('\'')
-                    .and_then(|s| s.strip_suffix('\''))
-            })
-            .unwrap_or_else(|| val.trim());
-        if unquoted.is_empty() {
-            return None;
-        }
-        let expanded = if let Some(rest) = unquoted.strip_prefix("$HOME/") {
-            home.join(rest)
-        } else if unquoted == "$HOME" {
-            home.to_path_buf()
-        } else if let Some(rest) = unquoted.strip_prefix("${HOME}/") {
-            home.join(rest)
-        } else if unquoted == "${HOME}" {
-            home.to_path_buf()
-        } else {
-            PathBuf::from(unquoted.replace("$HOME", &home_str))
-        };
-        if expanded.as_os_str().is_empty() {
-            return None;
-        }
-        return Some(expanded);
-    }
-    None
-}
-
-fn xdg_videos_dir() -> Option<PathBuf> {
-    if let Some(env_dir) = std::env::var_os("XDG_VIDEOS_DIR")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-    {
-        return Some(env_dir);
-    }
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    let user_dirs = fs::read_to_string(home.join(".config/user-dirs.dirs")).ok()?;
-    parse_xdg_videos_dir(&user_dirs, &home)
-}
-
-fn default_output_dir_string() -> String {
+async fn ensure_ipc_output_dir() -> Result<PathBuf, String> {
     if let Some(dir) = cached_ipc_output_dir() {
-        return dir.to_string_lossy().into_owned();
+        return Ok(dir);
     }
-    if let Some(dir) = read_configured_output_dir() {
-        return dir;
+    if let Ok(resp) = send_ipc("status".to_string(), Duration::from_millis(1200)).await {
+        if resp.status == "ok" {
+            if let Some(dir) = resp
+                .data
+                .as_ref()
+                .and_then(|d| d.get("output_dir"))
+                .and_then(Value::as_str)
+            {
+                remember_ipc_output_dir(dir);
+            }
+        }
     }
-    if let Some(videos) = xdg_videos_dir() {
-        return videos.join("SaneRec").to_string_lossy().into_owned();
-    }
-    expand_tilde("~/Videos/SaneRec")
-        .to_string_lossy()
-        .into_owned()
-}
-
-pub fn resolve_output_dir() -> PathBuf {
-    PathBuf::from(default_output_dir_string())
+    require_ipc_output_dir()
 }
 
 fn send_ipc_sync(action: &str, timeout: Duration) -> Result<IpcResponse, String> {
@@ -255,12 +190,13 @@ pub fn parse_status_json(data: &Value) -> SaneRecStatus {
     let output_dir = data
         .get("output_dir")
         .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .unwrap_or_else(default_output_dir_string);
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
 
     SaneRecStatus {
         available: true,
+        installed: true,
         is_running: data
             .get("is_running")
             .and_then(Value::as_bool)
@@ -295,34 +231,39 @@ pub fn parse_status_json(data: &Value) -> SaneRecStatus {
             .unwrap_or("")
             .to_string(),
         output_dir,
-        capture_mic: read_configured_capture_mic(),
+        capture_mic: data
+            .get("capture_mic")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        discord_target_mb: data
+            .get("discord_target_mb")
+            .and_then(Value::as_u64)
+            .filter(|v| *v > 0)
+            .unwrap_or(20) as u32,
     }
 }
 
-pub async fn get_status() -> SaneRecStatus {
+pub async fn get_status(bin: &str) -> SaneRecStatus {
     match send_ipc("status".to_string(), Duration::from_millis(1200)).await {
         Ok(resp) if resp.status == "ok" => {
             if let Some(ref data) = resp.data {
                 let st = parse_status_json(data);
-                if let Some(ipc_dir) = data
-                    .get("output_dir")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    if Path::new(ipc_dir).is_dir() {
-                        remember_ipc_output_dir(ipc_dir);
-                    }
+                if !st.output_dir.is_empty() && Path::new(&st.output_dir).is_dir() {
+                    remember_ipc_output_dir(&st.output_dir);
                 }
                 st
             } else {
                 SaneRecStatus {
                     available: true,
+                    installed: true,
                     ..SaneRecStatus::default()
                 }
             }
         }
-        _ => SaneRecStatus::default(),
+        _ => SaneRecStatus {
+            installed: resolve_bin_opt(bin).is_some(),
+            ..SaneRecStatus::default()
+        },
     }
 }
 
@@ -381,39 +322,70 @@ fn resolve_bin_opt(bin: &str) -> Option<PathBuf> {
     resolve_bin_in(bin, path_env.as_deref(), &extra_candidates)
 }
 
-pub async fn ensure_daemon(bin: &str) -> Result<(), String> {
-    if get_status().await.available {
-        return Ok(());
+/// Inicia `sane-rec --start-hidden` en bandeja (búfer apagado) si está instalado y aún no corre.
+pub async fn ensure_background(bin: &str) {
+    if send_ipc("status".to_string(), Duration::from_millis(600))
+        .await
+        .is_ok_and(|r| r.status == "ok")
+    {
+        return;
     }
-    let exe = resolve_bin_opt(bin)
-        .ok_or_else(|| "sane-rec no está instalado o no se encontró en PATH".to_string())?;
-    std::process::Command::new("setsid")
+    let Some(exe) = resolve_bin_opt(bin) else {
+        return;
+    };
+    let _ = crate::spotifast::ensure_fallback_watcher().await;
+    if let Err(e) = std::process::Command::new("setsid")
         .arg("-f")
         .arg(&exe)
-        .arg("daemon")
+        .arg("--start-hidden")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("No se pudo iniciar sane-rec daemon ({}): {e}", exe.display()))?;
-
-    for _ in 0..25 {
+    {
+        eprintln!("[sanerec] no se pudo iniciar en bandeja ({}): {e}", exe.display());
+        return;
+    }
+    for _ in 0..20 {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        if get_status().await.available {
-            return Ok(());
+        if send_ipc("status".to_string(), Duration::from_millis(400))
+            .await
+            .is_ok_and(|r| r.status == "ok")
+        {
+            return;
         }
     }
-    Err("sane-rec daemon no respondió tras iniciar".to_string())
+}
+
+async fn ensure_ready(bin: &str) -> Result<(), String> {
+    if send_ipc("status".to_string(), Duration::from_millis(600))
+        .await
+        .is_ok_and(|r| r.status == "ok")
+    {
+        return Ok(());
+    }
+    if resolve_bin_opt(bin).is_none() {
+        return Err("sane-rec no está instalado".to_string());
+    }
+    ensure_background(bin).await;
+    if send_ipc("status".to_string(), Duration::from_millis(600))
+        .await
+        .is_ok_and(|r| r.status == "ok")
+    {
+        Ok(())
+    } else {
+        Err("sane-rec no respondió tras iniciarse en bandeja".to_string())
+    }
 }
 
 pub async fn save_clip(bin: &str) -> Result<SaneRecActionResult, String> {
-    ensure_daemon(bin).await?;
-    let current = get_status().await;
+    ensure_ready(bin).await?;
+    let current = get_status(bin).await;
     if !current.is_running {
         return Err("El búfer de clips está detenido. Actívalo primero.".to_string());
     }
     let resp = send_ipc("save".to_string(), Duration::from_secs(25)).await?;
-    let status = get_status().await;
+    let status = get_status(bin).await;
     let ok = resp.status == "ok";
     let path = resp
         .data
@@ -451,9 +423,9 @@ pub async fn save_clip(bin: &str) -> Result<SaneRecActionResult, String> {
 }
 
 pub async fn toggle_record(bin: &str) -> Result<SaneRecActionResult, String> {
-    ensure_daemon(bin).await?;
+    ensure_ready(bin).await?;
     let resp = send_ipc("record_toggle".to_string(), Duration::from_secs(8)).await?;
-    let status = get_status().await;
+    let status = get_status(bin).await;
     let ok = resp.status == "ok";
     let message = resp
         .message
@@ -472,9 +444,9 @@ pub async fn toggle_record(bin: &str) -> Result<SaneRecActionResult, String> {
 }
 
 pub async fn toggle_replay(bin: &str) -> Result<SaneRecActionResult, String> {
-    ensure_daemon(bin).await?;
+    ensure_ready(bin).await?;
     let resp = send_ipc("toggle_replay".to_string(), Duration::from_secs(8)).await?;
-    let status = get_status().await;
+    let status = get_status(bin).await;
     let ok = resp.status == "ok";
     let message = resp
         .message
@@ -496,9 +468,9 @@ pub async fn set_duration(bin: &str, secs: u32) -> Result<SaneRecActionResult, S
     if !matches!(secs, 15 | 30 | 60 | 120) {
         return Err(format!("Duración no soportada: {secs}s (usa 15, 30, 60 o 120)"));
     }
-    ensure_daemon(bin).await?;
+    ensure_ready(bin).await?;
     let resp = send_ipc(format!("set_duration:{secs}"), Duration::from_secs(6)).await?;
-    let status = get_status().await;
+    let status = get_status(bin).await;
     let ok = resp.status == "ok";
     let message = resp
         .message
@@ -518,9 +490,9 @@ pub async fn set_duration(bin: &str, secs: u32) -> Result<SaneRecActionResult, S
 
 pub async fn set_max_memory(bin: &str, mb: u32) -> Result<SaneRecActionResult, String> {
     let clamped = mb.clamp(100, 4096);
-    ensure_daemon(bin).await?;
+    ensure_ready(bin).await?;
     let resp = send_ipc(format!("set_max_memory:{clamped}"), Duration::from_secs(6)).await?;
-    let status = get_status().await;
+    let status = get_status(bin).await;
     let ok = resp.status == "ok";
     let message = resp
         .message
@@ -539,6 +511,12 @@ pub async fn set_max_memory(bin: &str, mb: u32) -> Result<SaneRecActionResult, S
 }
 
 pub async fn open_app(bin: &str) -> Result<(), String> {
+    if send_ipc("show".to_string(), Duration::from_millis(800))
+        .await
+        .is_ok_and(|r| r.status == "ok")
+    {
+        return Ok(());
+    }
     let exe = resolve_bin_opt(bin)
         .ok_or_else(|| "sane-rec no está instalado o no se encontró en PATH".to_string())?;
     std::process::Command::new("setsid")
@@ -667,114 +645,42 @@ fn probe_duration(mp4: &Path) -> Option<f64> {
         .filter(|v| v.is_finite() && *v > 0.0)
 }
 
-#[derive(Debug, Clone)]
-struct RawClipFile {
-    filename: String,
-    stem: String,
-    path: PathBuf,
-    size_bytes: u64,
-    modified_unix: u64,
-}
-
-fn build_clip_items(files: Vec<RawClipFile>, limit: usize) -> Vec<ClipItem> {
-    let mut base_by_stem: HashMap<String, (PathBuf, u64)> = HashMap::new();
-    let mut discord_by_base: HashMap<String, (PathBuf, u64)> = HashMap::new();
-
-    for f in &files {
-        if let Some(base_stem) = f.stem.strip_suffix("_discord") {
-            discord_by_base.insert(base_stem.to_string(), (f.path.clone(), f.size_bytes));
-        } else {
-            base_by_stem.insert(f.stem.clone(), (f.path.clone(), f.size_bytes));
-        }
-    }
-
-    let mut items = Vec::with_capacity(files.len());
-    for f in files {
-        let is_discord = f.stem.ends_with("_discord");
-        let path_str = f.path.to_string_lossy().into_owned();
-        let (discord_path, discord_size_bytes, pair_path, pair_size_bytes) = if is_discord {
-            let base_stem = f.stem.strip_suffix("_discord").unwrap_or(&f.stem);
-            let orig = base_by_stem.get(base_stem);
-            (
-                Some(path_str.clone()),
-                Some(f.size_bytes),
-                orig.map(|(p, _)| p.to_string_lossy().into_owned()),
-                orig.map(|(_, sz)| *sz),
-            )
-        } else {
-            let twin = discord_by_base.get(&f.stem);
-            let twin_path = twin.map(|(p, _)| p.to_string_lossy().into_owned());
-            let twin_size = twin.map(|(_, sz)| *sz);
-            (twin_path.clone(), twin_size, twin_path, twin_size)
-        };
-
-        items.push(ClipItem {
-            filename: f.filename,
-            path: path_str,
-            discord_path,
-            thumb_path: None,
-            size_bytes: f.size_bytes,
-            discord_size_bytes,
-            modified_unix: f.modified_unix,
-            duration_sec: None,
-            is_discord,
-            pair_path,
-            pair_size_bytes,
-        });
-    }
-
-    items.sort_by(|a, b| {
-        b.modified_unix
-            .cmp(&a.modified_unix)
-            .then_with(|| a.filename.cmp(&b.filename))
-    });
-    items.truncate(limit);
-    items
+fn parse_clips_response(data: &Value) -> (Option<String>, Vec<ClipItem>) {
+    let output_dir = data
+        .get("output_dir")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let clips = data
+        .get("clips")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| serde_json::from_value::<ClipItem>(v.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    (output_dir, clips)
 }
 
 pub async fn list_clips(limit: usize) -> Vec<ClipItem> {
-    let dir = resolve_output_dir();
-    tokio::task::spawn_blocking(move || {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            return Vec::new();
-        };
-        let mut raw_files = Vec::new();
-        for entry in entries.filter_map(Result::ok) {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|s| s.to_ascii_lowercase());
-            if ext.as_deref() != Some("mp4") {
-                continue;
-            }
-            let Some(filename) = path.file_name().and_then(|s| s.to_str()).map(String::from)
-            else {
-                continue;
-            };
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()).map(String::from) else {
-                continue;
-            };
-            let meta = fs::metadata(&path).ok();
-            let size_bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-            let modified_unix = meta
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            raw_files.push(RawClipFile {
-                filename,
-                stem,
-                path,
-                size_bytes,
-                modified_unix,
-            });
-        }
+    let clamped = limit.clamp(1, 160);
+    let Ok(resp) = send_ipc(format!("list_clips:{clamped}"), Duration::from_secs(4)).await else {
+        return Vec::new();
+    };
+    if resp.status != "ok" {
+        return Vec::new();
+    }
+    let Some(ref data) = resp.data else {
+        return Vec::new();
+    };
+    let (ipc_dir, mut items) = parse_clips_response(data);
+    if let Some(dir) = ipc_dir {
+        remember_ipc_output_dir(&dir);
+    }
 
-        let mut items = build_clip_items(raw_files, limit.clamp(1, 160));
+    tokio::task::spawn_blocking(move || {
         let mut meta_cache = load_meta_cache();
         let mut cache_dirty = false;
 
@@ -815,7 +721,7 @@ fn validate_clip_inside_dir(clip_path: &str, base_dir: &Path) -> Result<PathBuf,
 }
 
 pub async fn delete_clip(path: &str) -> Result<(), String> {
-    let base = resolve_output_dir();
+    let base = ensure_ipc_output_dir().await?;
     let target = validate_clip_inside_dir(path, &base)?;
     let stem = target
         .file_stem()
@@ -829,17 +735,19 @@ pub async fn delete_clip(path: &str) -> Result<(), String> {
         .map(|d| d.as_secs())
         .unwrap_or(0);
 
-    fs::remove_file(&target).map_err(|e| format!("No se pudo eliminar el clip: {e}"))?;
+    let resp = send_ipc(
+        format!("delete_clip:{}", target.to_string_lossy()),
+        Duration::from_secs(6),
+    )
+    .await?;
+    if resp.status != "ok" {
+        return Err(resp
+            .message
+            .unwrap_or_else(|| "sane-rec rechazó eliminar el clip".to_string()));
+    }
 
+    // Limpiar solo la miniatura propia en ~/.cache/sane-console/clip-thumbs/
     if !stem.is_empty() {
-        if !stem.ends_with("_discord") {
-            if let Some(parent) = target.parent() {
-                let bench = parent.join(format!("{stem}.benchmark.txt"));
-                if bench.is_file() {
-                    let _ = fs::remove_file(bench);
-                }
-            }
-        }
         let thumb = thumbs_dir().join(format!("{}_{}.jpg", sanitize_key(&stem), modified_unix));
         if thumb.is_file() {
             let _ = fs::remove_file(thumb);
@@ -862,7 +770,7 @@ fn encode_file_uri(abs_path: &Path) -> String {
 }
 
 pub async fn copy_clip_to_clipboard(path: &str) -> Result<String, String> {
-    let base = resolve_output_dir();
+    let base = ensure_ipc_output_dir().await?;
     let target = validate_clip_inside_dir(path, &base)?;
     let uri_list = format!("{}\r\n", encode_file_uri(&target));
 
@@ -1069,7 +977,13 @@ fn handle_stream_client(mut stream: TcpStream, expected_token: &str, fixed_dir: 
 
     let base_dir_buf = match fixed_dir {
         Some(dir) => dir.to_path_buf(),
-        None => resolve_output_dir(),
+        None => match require_ipc_output_dir() {
+            Ok(d) => d,
+            Err(_) => {
+                send_http_error(&mut stream, 503, "sane-rec unavailable");
+                return;
+            }
+        },
     };
     let candidate = base_dir_buf.join(&filename);
     let Ok(safe_path) = validate_clip_inside_dir(&candidate.to_string_lossy(), &base_dir_buf)
@@ -1170,7 +1084,7 @@ fn spawn_stream_server_for_dir(fixed_dir: Option<PathBuf>) -> Result<ClipStreamS
 }
 
 pub fn clip_stream_url(path: &str) -> Result<String, String> {
-    let base_dir = resolve_output_dir();
+    let base_dir = require_ipc_output_dir()?;
     let safe_path = validate_clip_inside_dir(path, &base_dir)?;
     let filename = safe_path
         .file_name()
@@ -1189,7 +1103,7 @@ pub fn clip_stream_url(path: &str) -> Result<String, String> {
 }
 
 pub async fn open_clip_external(path: &str) -> Result<(), String> {
-    let base_dir = resolve_output_dir();
+    let base_dir = ensure_ipc_output_dir().await?;
     let safe_path = validate_clip_inside_dir(path, &base_dir)?;
     let spawned = std::process::Command::new("setsid")
         .args(["-f", "mpv", "--fullscreen"])
@@ -1220,7 +1134,9 @@ mod tests {
     fn parses_real_sanerec_status_json() {
         let data = serde_json::json!({
             "active_profile": "amd-vaapi",
+            "capture_mic": true,
             "current_buffer_secs": 18,
+            "discord_target_mb": 25,
             "duration_secs": 30,
             "is_recording": true,
             "is_running": true,
@@ -1231,8 +1147,11 @@ mod tests {
         });
         let st = parse_status_json(&data);
         assert!(st.available);
+        assert!(st.installed);
         assert!(st.is_running);
         assert!(st.is_recording);
+        assert!(st.capture_mic);
+        assert_eq!(st.discord_target_mb, 25);
         assert_eq!(st.duration_secs, 30);
         assert_eq!(st.current_buffer_secs, 18);
         assert_eq!(st.recording_elapsed_secs, 12);
@@ -1243,54 +1162,29 @@ mod tests {
     }
 
     #[test]
-    fn separates_normal_and_discord_clips_with_pair_links() {
-        let files = vec![
-            RawClipFile {
-                filename: "Replay_1.mp4".into(),
-                stem: "Replay_1".into(),
-                path: PathBuf::from("/tmp/Replay_1.mp4"),
-                size_bytes: 156_000_000,
-                modified_unix: 100,
-            },
-            RawClipFile {
-                filename: "Replay_1_discord.mp4".into(),
-                stem: "Replay_1_discord".into(),
-                path: PathBuf::from("/tmp/Replay_1_discord.mp4"),
-                size_bytes: 16_400_000,
-                modified_unix: 101,
-            },
-            RawClipFile {
-                filename: "Orphan_discord.mp4".into(),
-                stem: "Orphan_discord".into(),
-                path: PathBuf::from("/tmp/Orphan_discord.mp4"),
-                size_bytes: 12_000_000,
-                modified_unix: 200,
-            },
-        ];
-        let items = build_clip_items(files, 10);
-        assert_eq!(items.len(), 3);
-
-        // Orden descendente por modified_unix
-        let orphan = &items[0];
-        assert_eq!(orphan.filename, "Orphan_discord.mp4");
-        assert!(orphan.is_discord);
-        assert_eq!(orphan.pair_path, None);
-
-        let disc = &items[1];
-        assert_eq!(disc.filename, "Replay_1_discord.mp4");
-        assert!(disc.is_discord);
-        assert_eq!(disc.size_bytes, 16_400_000);
-        assert_eq!(disc.pair_path.as_deref(), Some("/tmp/Replay_1.mp4"));
-        assert_eq!(disc.pair_size_bytes, Some(156_000_000));
-
-        let orig = &items[2];
-        assert_eq!(orig.filename, "Replay_1.mp4");
-        assert!(!orig.is_discord);
-        assert_eq!(orig.size_bytes, 156_000_000);
-        assert_eq!(orig.discord_path.as_deref(), Some("/tmp/Replay_1_discord.mp4"));
-        assert_eq!(orig.discord_size_bytes, Some(16_400_000));
-        assert_eq!(orig.pair_path.as_deref(), Some("/tmp/Replay_1_discord.mp4"));
-        assert_eq!(orig.pair_size_bytes, Some(16_400_000));
+    fn parses_ipc_list_clips_response() {
+        let data = serde_json::json!({
+            "output_dir": "/tmp/replays",
+            "clips": [
+                {
+                    "filename": "Replay_1.mp4",
+                    "path": "/tmp/replays/Replay_1.mp4",
+                    "discord_path": "/tmp/replays/Replay_1_discord.mp4",
+                    "size_bytes": 156000000,
+                    "discord_size_bytes": 16400000,
+                    "modified_unix": 100,
+                    "is_discord": false,
+                    "pair_path": "/tmp/replays/Replay_1_discord.mp4",
+                    "pair_size_bytes": 16400000
+                }
+            ]
+        });
+        let (dir, clips) = parse_clips_response(&data);
+        assert_eq!(dir.as_deref(), Some("/tmp/replays"));
+        assert_eq!(clips.len(), 1);
+        assert_eq!(clips[0].filename, "Replay_1.mp4");
+        assert!(!clips[0].is_discord);
+        assert_eq!(clips[0].pair_size_bytes, Some(16_400_000));
     }
 
     #[test]
@@ -1426,23 +1320,6 @@ mod tests {
             socket_path_from(None, None),
             PathBuf::from("/tmp/sane-rec.sock")
         );
-    }
-
-    #[test]
-    fn parses_xdg_videos_dir_line() {
-        let home = Path::new("/home/tester");
-        let es = "# comment\nXDG_DOWNLOAD_DIR=\"$HOME/Descargas\"\nXDG_VIDEOS_DIR=\"$HOME/Vídeos\"\n";
-        assert_eq!(
-            parse_xdg_videos_dir(es, home),
-            Some(PathBuf::from("/home/tester/Vídeos"))
-        );
-        let abs = "XDG_VIDEOS_DIR=\"/mnt/media/ClipsBase\"\n";
-        assert_eq!(
-            parse_xdg_videos_dir(abs, home),
-            Some(PathBuf::from("/mnt/media/ClipsBase"))
-        );
-        let empty = "XDG_VIDEOS_DIR=\"\"\n";
-        assert_eq!(parse_xdg_videos_dir(empty, home), None);
     }
 
     #[test]

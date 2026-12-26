@@ -53,8 +53,6 @@ struct AppState {
     launch_gen: Arc<AtomicU64>,
     /// Panel flotante layer-shell (Quickshell) sobre el juego.
     qam: QamOverlay,
-    /// Controla si se muestra el mini HUD de quién habla en Vesktop sobre el juego.
-    voice_hud_enabled: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Serialize)]
@@ -62,57 +60,6 @@ struct CaptureToastPayload<'a> {
     title: &'a str,
     subtitle: &'a str,
     tone: &'a str,
-}
-
-fn speaking_names_from(vs: &vesktop::VesktopState) -> Vec<String> {
-    vs.members
-        .iter()
-        .filter(|m| m.speaking)
-        .map(|m| m.name.clone())
-        .collect()
-}
-
-fn speaking_members_json(vs: &vesktop::VesktopState) -> Vec<serde_json::Value> {
-    vs.members
-        .iter()
-        .filter(|m| m.speaking)
-        .map(|m| {
-            serde_json::json!({
-                "name": m.name,
-                "avatarUrl": m.avatar_url,
-            })
-        })
-        .collect()
-}
-
-fn build_hud_json_from(
-    primary_output: &str,
-    rec: &sanerec::SaneRecStatus,
-    vs: &vesktop::VesktopState,
-    voice_hud_enabled: bool,
-    console_focused: bool,
-) -> String {
-    serde_json::json!({
-        "primaryOutput": primary_output,
-        "recAvailable": rec.available,
-        "recRunning": rec.is_running,
-        "recRecording": rec.is_recording,
-        "recDurationSecs": rec.duration_secs,
-        "recBufferSecs": rec.current_buffer_secs,
-        "recMaxMemoryMb": rec.max_memory_mb,
-        "recRamMb": rec.ram_usage_mb,
-        "recElapsedSecs": rec.recording_elapsed_secs,
-        "vesktopConnected": vs.bridge_connected,
-        "vesktopInVoice": vs.in_voice,
-        "vesktopChannel": vs.channel_name,
-        "vesktopMute": vs.self_mute,
-        "vesktopDeaf": vs.self_deaf,
-        "voiceHudEnabled": voice_hud_enabled,
-        "consoleFocused": console_focused,
-        "speakingNames": speaking_names_from(vs),
-        "speakingMembers": speaking_members_json(vs),
-    })
-    .to_string()
 }
 
 fn profile_label(p: GamingProfile) -> &'static str {
@@ -137,7 +84,7 @@ async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String 
     let profile = *state.profile.lock().await;
     let (np, rec, vs) = tokio::join!(
         spotifast::get_status_mpris_only(),
-        sanerec::get_status(),
+        sanerec::get_status(&state.cfg.paths.sanerec_bin),
         vesktop::get_state(),
     );
     let sf_track = if np.available && !np.title.is_empty() {
@@ -150,7 +97,6 @@ async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String 
         String::new()
     };
     let sf_vol_pct = (np.volume.clamp(0.0, 1.0) * 100.0).round() as i32;
-    let hud_on = state.voice_hud_enabled.load(Ordering::SeqCst);
     serde_json::json!({
         "gameTitle": title,
         "primaryOutput": state.cfg.monitors.primary,
@@ -172,9 +118,6 @@ async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String 
         "vesktopChannel": vs.channel_name,
         "vesktopMute": vs.self_mute,
         "vesktopDeaf": vs.self_deaf,
-        "voiceHudEnabled": hud_on,
-        "speakingNames": speaking_names_from(&vs),
-        "speakingMembers": speaking_members_json(&vs),
     })
     .to_string()
 }
@@ -311,12 +254,6 @@ async fn handle_qam_action(app: AppHandle, action: String) {
             let _ =
                 vesktop::run_action(&state.cfg.paths.vesktop_bin, "focus_vesktop", None, None, None)
                     .await;
-        }
-        "voice-hud-toggle" => {
-            let next = !state.voice_hud_enabled.load(Ordering::SeqCst);
-            state.voice_hud_enabled.store(next, Ordering::SeqCst);
-            let json = build_qam_json(&state, None).await;
-            state.qam.set_state(&json).await;
         }
         "sf-toggle" => {
             if let Ok(np) =
@@ -668,8 +605,8 @@ async fn set_app_gamescope(
 }
 
 #[tauri::command]
-async fn sanerec_status() -> Result<sanerec::SaneRecStatus, String> {
-    Ok(sanerec::get_status().await)
+async fn sanerec_status(state: State<'_, AppState>) -> Result<sanerec::SaneRecStatus, String> {
+    Ok(sanerec::get_status(&state.cfg.paths.sanerec_bin).await)
 }
 
 #[tauri::command]
@@ -858,17 +795,6 @@ async fn vesktop_restart(app: AppHandle, state: State<'_, AppState>) -> Result<S
 }
 
 #[tauri::command]
-async fn set_voice_hud_enabled(state: State<'_, AppState>, enabled: bool) -> Result<bool, String> {
-    state.voice_hud_enabled.store(enabled, Ordering::SeqCst);
-    Ok(enabled)
-}
-
-#[tauri::command]
-async fn get_voice_hud_enabled(state: State<'_, AppState>) -> Result<bool, String> {
-    Ok(state.voice_hud_enabled.load(Ordering::SeqCst))
-}
-
-#[tauri::command]
 async fn list_media_apps(state: State<'_, AppState>) -> Result<Vec<MediaApp>, String> {
     Ok(library::list_media_apps(&state.cfg))
 }
@@ -895,13 +821,17 @@ async fn launch_game(
     eprintln!("[launch] launch_game id={} title={}", game.id, game.title);
 
     let existing_ids = modes::list_window_ids().await;
+    let existing_ids_exit = existing_ids.clone();
     let is_steam = game.source == crate::types::GameSource::Steam;
+    let is_epic_direct = launcher::is_epic_direct_game(&game);
+    let game_id = game.id.clone();
     let steam_app_id = game.app_id.clone().unwrap_or_default();
     let my_gen = state.launch_gen.fetch_add(1, Ordering::SeqCst) + 1;
     state.overlay_active.store(false, Ordering::SeqCst);
     state.gamepad_muted.store(true, Ordering::SeqCst);
     let muted_exit = Arc::clone(&state.gamepad_muted);
     let overlay_exit = Arc::clone(&state.overlay_active);
+    let gen_exit = Arc::clone(&state.launch_gen);
     let app_exit = app.clone();
     let session = match state
         .sessions
@@ -932,12 +862,37 @@ async fn launch_game(
         }
     };
 
+    if is_epic_direct {
+        let muted_epic = Arc::clone(&state.gamepad_muted);
+        let overlay_epic = Arc::clone(&state.overlay_active);
+        let app_epic = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let should_clear = modes::wait_epic_game_exit(
+                existing_ids_exit,
+                overlay_epic,
+                Arc::clone(&gen_exit),
+                my_gen,
+            )
+            .await;
+            if should_clear && gen_exit.load(Ordering::SeqCst) == my_gen {
+                app_epic
+                    .state::<AppState>()
+                    .sessions
+                    .clear_active_if_id(&game_id);
+                muted_epic.store(false, Ordering::SeqCst);
+                let _ = app_epic.emit("session-changed", Option::<ActiveSession>::None);
+                let _ = modes::focus_console().await;
+            }
+        });
+    }
+
     let app_status = app.clone();
     tauri::async_runtime::spawn(modes::fullscreen_new_window(
         existing_ids,
         Arc::clone(&state.overlay_active),
         Arc::clone(&state.launch_gen),
         my_gen,
+        is_epic_direct,
         move |phase, app_id| {
             let _ = app_status.emit("launch-status", LaunchStatusPayload { phase, app_id });
         },
@@ -990,6 +945,7 @@ async fn launch_media(
         Arc::clone(&state.overlay_active),
         Arc::clone(&state.launch_gen),
         my_gen,
+        false,
         move |phase, app_id| {
             let _ = app_status.emit("launch-status", LaunchStatusPayload { phase, app_id });
         },
@@ -1177,8 +1133,8 @@ fn main() {
     let qam = QamOverlay::new();
     let qam_start = qam.clone();
     let qam_cb = qam.clone();
-    let voice_hud_enabled = Arc::new(AtomicBool::new(true));
-    let voice_hud_state = Arc::clone(&voice_hud_enabled);
+    let qam_open_gp = qam.open_flag();
+    let muted_gp = Arc::clone(&gamepad_muted);
 
     tauri::Builder::default()
         .setup(move |app| {
@@ -1197,6 +1153,8 @@ fn main() {
 
             let controllers = GamepadService::start(
                 Arc::clone(&cursor),
+                muted_gp,
+                qam_open_gp,
                 move |player, action, layout| {
                     // Si el panel flotante layer-shell está abierto, redirige todo el mando a él.
                     if qam_cb.is_open() {
@@ -1299,7 +1257,7 @@ fn main() {
             );
 
             let sf_bin = cfg.paths.spotifast_bin.clone();
-            let primary_output = cfg.monitors.primary.clone();
+            let sr_bin = cfg.paths.sanerec_bin.clone();
             app.manage(AppState {
                 cfg,
                 mode: Mutex::new(default_mode),
@@ -1312,44 +1270,91 @@ fn main() {
                 overlay_active,
                 launch_gen,
                 qam,
-                voice_hud_enabled: voice_hud_state,
             });
 
-            // Arranca Spotifast en segundo plano/tray si no corre, sincroniza bundle Vesktop si ya estaba activo,
-            // hace polling por diff de sane-rec / Vesktop / updates y mantiene el HUD flotante en Quickshell.
+            // Arranca Spotifast y sane-rec en segundo plano/tray (búfer OFF), sincroniza Vesktop
+            // y suspende todo polling/emisión al WebView cuando un juego está en foco.
             let sf_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
                 vesktop::sync_bridge_if_active();
                 spotifast::ensure_background(&sf_bin).await;
-                let mut ticker = tokio::time::interval(Duration::from_millis(1200));
+                sanerec::ensure_background(&sr_bin).await;
                 let mut last_live_id: Option<String> = None;
+                let mut last_np_json = String::new();
                 let mut last_rec_json = String::new();
                 let mut last_vs_json = String::new();
-                let mut last_hud_json = String::new();
+                let mut last_qam_json = String::new();
                 let mut last_upd_json = String::new();
+                let mut was_suspended = false;
                 let mut upd_ticks: u32 = 0;
                 loop {
-                    ticker.tick().await;
-                    let (np, rec, vs, live, console_focused) = tokio::join!(
-                        spotifast::get_status_mpris_only(),
-                        sanerec::get_status(),
-                        vesktop::get_state(),
-                        modes::detect_live_game_session(),
-                        modes::is_console_focused(),
-                    );
-                    let _ = sf_handle.emit("spotifast-changed", np);
+                    let (live, console_focused) = modes::query_window_state().await;
+                    let state = sf_handle.state::<AppState>();
+                    let qam_open = state.qam.is_open();
+                    let overlay_open = state.overlay_active.load(Ordering::SeqCst);
 
-                    if upd_ticks % 12 == 0 {
-                        let upd = updates::read_updates_status();
-                        if let Ok(upd_json) = serde_json::to_string(&upd) {
-                            if upd_json != last_upd_json {
-                                last_upd_json = upd_json;
-                                let _ = sf_handle.emit("updates-changed", &upd);
-                            }
+                    let live_id = live.as_ref().map(|s| s.id.clone());
+                    if live.is_some() {
+                        // Solo auto-mutear si no está usando el overlay integrado (fallback sin QAM flotante).
+                        if qam_open || !overlay_open {
+                            state.gamepad_muted.store(true, Ordering::SeqCst);
+                        }
+                    } else if !overlay_open
+                        && !qam_open
+                        && state.sessions.current().await.is_none()
+                    {
+                        state.gamepad_muted.store(false, Ordering::SeqCst);
+                    }
+                    if live_id != last_live_id {
+                        last_live_id = live_id;
+                        if live.is_some() || state.sessions.current().await.is_none() {
+                            let _ = sf_handle.emit("session-changed", &live);
                         }
                     }
-                    upd_ticks = upd_ticks.wrapping_add(1);
 
+                    if !console_focused && !qam_open && !overlay_open {
+                        if !was_suspended {
+                            was_suspended = true;
+                            let _ = sf_handle.emit("console-suspended", true);
+                        }
+                        tokio::time::sleep(Duration::from_millis(2500)).await;
+                        continue;
+                    }
+
+                    if qam_open && !console_focused && !overlay_open {
+                        if !was_suspended {
+                            was_suspended = true;
+                            let _ = sf_handle.emit("console-suspended", true);
+                        }
+                        let qam_json =
+                            build_qam_json(&state, live.as_ref().map(|s| s.title.clone())).await;
+                        if qam_json != last_qam_json {
+                            last_qam_json = qam_json.clone();
+                            state.qam.set_state(&qam_json).await;
+                        }
+                        tokio::time::sleep(Duration::from_millis(1200)).await;
+                        continue;
+                    }
+
+                    if was_suspended {
+                        was_suspended = false;
+                        last_np_json.clear();
+                        last_rec_json.clear();
+                        last_vs_json.clear();
+                        let _ = sf_handle.emit("console-suspended", false);
+                    }
+
+                    let (np, rec, vs) = tokio::join!(
+                        spotifast::get_status_mpris_only(),
+                        sanerec::get_status(&sr_bin),
+                        vesktop::get_state(),
+                    );
+                    if let Ok(np_json) = serde_json::to_string(&np) {
+                        if np_json != last_np_json {
+                            last_np_json = np_json;
+                            let _ = sf_handle.emit("spotifast-changed", &np);
+                        }
+                    }
                     if let Ok(rec_json) = serde_json::to_string(&rec) {
                         if rec_json != last_rec_json {
                             last_rec_json = rec_json;
@@ -1363,33 +1368,18 @@ fn main() {
                         }
                     }
 
-                    let state = sf_handle.state::<AppState>();
-                    let hud_on = state.voice_hud_enabled.load(Ordering::SeqCst);
-                    let hud_json =
-                        build_hud_json_from(&primary_output, &rec, &vs, hud_on, console_focused);
-                    if hud_json != last_hud_json {
-                        last_hud_json = hud_json.clone();
-                        state.qam.set_hud(&hud_json).await;
+                    if upd_ticks % 12 == 0 {
+                        let upd = updates::read_updates_status();
+                        if let Ok(upd_json) = serde_json::to_string(&upd) {
+                            if upd_json != last_upd_json {
+                                last_upd_json = upd_json;
+                                let _ = sf_handle.emit("updates-changed", &upd);
+                            }
+                        }
                     }
+                    upd_ticks = upd_ticks.wrapping_add(1);
 
-                    let live_id = live.as_ref().map(|s| s.id.clone());
-                    if live.is_some() {
-                        // Solo auto-mutear si no está usando el overlay integrado (fallback sin QAM flotante).
-                        if state.qam.is_open() || !state.overlay_active.load(Ordering::SeqCst) {
-                            state.gamepad_muted.store(true, Ordering::SeqCst);
-                        }
-                    } else if !state.overlay_active.load(Ordering::SeqCst)
-                        && !state.qam.is_open()
-                        && state.sessions.current().await.is_none()
-                    {
-                        state.gamepad_muted.store(false, Ordering::SeqCst);
-                    }
-                    if live_id != last_live_id {
-                        last_live_id = live_id;
-                        if live.is_some() || state.sessions.current().await.is_none() {
-                            let _ = sf_handle.emit("session-changed", &live);
-                        }
-                    }
+                    tokio::time::sleep(Duration::from_millis(1200)).await;
                 }
             });
 
@@ -1439,8 +1429,6 @@ fn main() {
             vesktop_deactivate_bridge,
             vesktop_share_clip,
             vesktop_restart,
-            set_voice_hud_enabled,
-            get_voice_hud_enabled,
             list_media_apps,
             launch_game,
             launch_media,
@@ -1458,6 +1446,15 @@ fn main() {
             set_cursor_mode,
             power_action,
         ])
-        .run(tauri::generate_context!())
-        .expect("error running sane-console");
+        .build(tauri::generate_context!())
+        .expect("error building sane-console")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                let state = app_handle.state::<AppState>();
+                state.cursor.set_enabled(false);
+                state.qam.stop();
+                state.inhibit.blocking_lock().stop();
+                let _ = std::fs::remove_file(instance_sock_path());
+            }
+        });
 }

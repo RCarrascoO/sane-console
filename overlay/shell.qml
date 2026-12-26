@@ -33,10 +33,6 @@ ShellRoot {
     property string vesktopChannel: ""
     property bool vesktopMute: false
     property bool vesktopDeaf: false
-    property bool voiceHudEnabled: true
-    property bool consoleFocused: true
-    property var speakingNames: []
-    property var speakingMembers: []
 
     // Toast estilo Nintendo Switch (arriba-izquierda)
     property bool toastVisible: false
@@ -52,8 +48,8 @@ ShellRoot {
         [1, 2, 11, 12],
         [3, 13],
         [4, 5, 6, 14],
-        [7, 8, 15],
-        [9, 10, 16, 17, 18]
+        [7, 8, 15, 16, 17],
+        [9, 10]
     ]
 
     readonly property var narrowRows: [
@@ -66,8 +62,7 @@ ShellRoot {
         [11, 12],
         [13],
         [14],
-        [15],
-        [16, 17, 18]
+        [15, 16, 17]
     ]
 
     function formatElapsed(secs) {
@@ -95,7 +90,7 @@ ShellRoot {
         return "#C9A9F0";
     }
 
-    // Lista dinámica de elementos navegables en el QAM (índices 0..18)
+    // Lista dinámica de elementos navegables en el QAM (índices 0..17)
     readonly property var items: [
         { id: "resume",            label: "Volver a " + root.gameTitle,                                                                  tone: "primary" },
         { id: "rec-save",          label: saveClipLabel(),                                                                               tone: "grape" },
@@ -109,7 +104,6 @@ ShellRoot {
         { id: "sf-vol-down",       label: "Vol −5%",                                                                                     tone: "neutral" },
         { id: "sf-vol-up",         label: "Vol +5% (" + root.sfVolPct + "%)",                                                            tone: "neutral" },
         { id: "profile",           label: "Submodo: " + root.profileLabel,                                                               tone: "neutral" },
-        { id: "voice-hud-toggle",  label: "Overlay voz: " + (root.voiceHudEnabled ? "ON" : "OFF"),                                       tone: "neutral" },
         { id: "cursor",            label: "Cursor mando: " + (root.cursorOn ? "ON" : "OFF"),                                             tone: "neutral" },
         { id: "close-session",     label: "Cerrar juego / app actual",                                                                   tone: "danger" },
         { id: "mode-all",          label: "Cambiar a ALL (Escritorio)",                                                                  tone: "neutral" },
@@ -146,10 +140,6 @@ ShellRoot {
             if (typeof s.vesktopChannel === "string") root.vesktopChannel = s.vesktopChannel;
             if (typeof s.vesktopMute === "boolean") root.vesktopMute = s.vesktopMute;
             if (typeof s.vesktopDeaf === "boolean") root.vesktopDeaf = s.vesktopDeaf;
-            if (typeof s.voiceHudEnabled === "boolean") root.voiceHudEnabled = s.voiceHudEnabled;
-            if (typeof s.consoleFocused === "boolean") root.consoleFocused = s.consoleFocused;
-            if (Array.isArray(s.speakingNames)) root.speakingNames = s.speakingNames;
-            if (Array.isArray(s.speakingMembers)) root.speakingMembers = s.speakingMembers;
         } catch (e) {
             console.log("SANE_QAM_ERR:" + e);
         }
@@ -253,10 +243,6 @@ ShellRoot {
             root.toastTone = tone || "saved";
             root.toastVisible = true;
             toastTimer.restart();
-        }
-
-        function setHud(hudJson: string) {
-            root.applyStateJson(hudJson);
         }
     }
 
@@ -574,7 +560,6 @@ ShellRoot {
                                 QamBtn { idx: 12; compact: true }
                             }
                             QamBtn { idx: 13; compact: true }
-                            QamBtn { idx: 14; compact: true }
 
                             Text {
                                 text: "Sistema y energía"
@@ -584,13 +569,13 @@ ShellRoot {
                                 Layout.topMargin: 4
                                 Layout.leftMargin: 4
                             }
-                            QamBtn { idx: 15; compact: true }
+                            QamBtn { idx: 14; compact: true }
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 6
+                                QamBtn { idx: 15; compact: true }
                                 QamBtn { idx: 16; compact: true }
                                 QamBtn { idx: 17; compact: true }
-                                QamBtn { idx: 18; compact: true }
                             }
                         }
                     }
@@ -670,131 +655,6 @@ ShellRoot {
                         font.pixelSize: 11
                         elide: Text.ElideRight
                         Layout.maximumWidth: 250
-                    }
-                }
-            }
-        }
-    }
-
-    // ── 3. HUD superior derecho en juego (REC + Hablantes Vesktop, click-through) ──
-    PanelWindow {
-        id: voiceHudWindow
-        screen: root.targetScreen()
-        readonly property var entries: root.speakingMembers.length > 0
-            ? root.speakingMembers.slice(0, 5)
-            : root.speakingNames.slice(0, 5).map((n) => ({ name: String(n), avatarUrl: "" }))
-        readonly property bool showRec: root.recRecording && !root.consoleFocused && !root.open
-        readonly property bool showVoice: root.voiceHudEnabled && root.vesktopInVoice && entries.length > 0 && !root.open && !root.consoleFocused
-        visible: showRec || showVoice
-        color: "transparent"
-        implicitWidth: 240
-        implicitHeight: Math.max(44, (showRec ? 38 : 0) + (showVoice ? entries.length * 38 : 0) + 18)
-
-        anchors {
-            top: true
-            right: true
-        }
-        margins {
-            top: 16
-            right: 16
-        }
-
-        WlrLayershell.layer: WlrLayer.Overlay
-        WlrLayershell.namespace: "sane-console:voice-hud"
-        WlrLayershell.exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-        mask: Region {}
-
-        ColumnLayout {
-            anchors.right: parent.right
-            anchors.top: parent.top
-            spacing: 6
-
-            Rectangle {
-                visible: voiceHudWindow.showRec
-                Layout.alignment: Qt.AlignRight
-                implicitHeight: 30
-                implicitWidth: recRow.implicitWidth + 20
-                radius: 15
-                color: "#EB3C1E24"
-                border.color: "#E56B73AA"
-                border.width: 1
-
-                RowLayout {
-                    id: recRow
-                    anchors.centerIn: parent
-                    spacing: 7
-                    Rectangle {
-                        width: 8
-                        height: 8
-                        radius: 4
-                        color: "#E56B73"
-                    }
-                    Text {
-                        text: "REC · " + root.formatElapsed(root.recElapsedSecs)
-                        color: "#FDE0E3"
-                        font.pixelSize: 12
-                        font.bold: true
-                    }
-                }
-            }
-
-            Repeater {
-                model: voiceHudWindow.showVoice ? voiceHudWindow.entries : []
-                delegate: Rectangle {
-                    id: spkPill
-                    required property var modelData
-                    readonly property string mName: String(modelData.name || modelData || "")
-                    readonly property string mAvatar: String(modelData.avatarUrl || "")
-                    Layout.alignment: Qt.AlignRight
-                    implicitHeight: 32
-                    implicitWidth: Math.min(230, Math.max(96, spkRow.implicitWidth + 18))
-                    radius: 16
-                    color: "#E6151419"
-                    border.color: "#84D9A6AA"
-                    border.width: 1
-
-                    RowLayout {
-                        id: spkRow
-                        anchors.centerIn: parent
-                        spacing: 8
-
-                        Rectangle {
-                            width: 22
-                            height: 22
-                            radius: 6
-                            color: "#1B3025"
-                            border.color: "#84D9A6"
-                            border.width: 1
-
-                            Image {
-                                id: spkImg
-                                anchors.fill: parent
-                                anchors.margins: 1
-                                source: spkPill.mAvatar
-                                visible: spkPill.mAvatar.length > 0 && status === Image.Ready
-                                fillMode: Image.PreserveAspectCrop
-                                asynchronous: true
-                            }
-
-                            Text {
-                                anchors.centerIn: parent
-                                visible: !spkImg.visible
-                                text: spkPill.mName.slice(0, 1).toUpperCase()
-                                color: "#D5F3E0"
-                                font.pixelSize: 11
-                                font.bold: true
-                            }
-                        }
-
-                        Text {
-                            text: spkPill.mName
-                            color: "#F2EDE4"
-                            font.pixelSize: 12
-                            font.bold: true
-                            elide: Text.ElideRight
-                            Layout.maximumWidth: 165
-                        }
                     }
                 }
             }

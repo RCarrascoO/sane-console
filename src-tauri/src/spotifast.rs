@@ -3,9 +3,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::process::Command;
+use tokio::sync::Mutex;
 use zbus::zvariant::OwnedValue;
 
 const MPRIS_SERVICE: &str = "org.mpris.MediaPlayer2.spotifast";
@@ -51,7 +52,29 @@ const VALID_URI_PREFIXES: &[&str] = &[
     "spotify:show:",
 ];
 
-static FALLBACK_WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
+static FALLBACK_WATCHER_STARTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static SESSION_CONN: OnceLock<Mutex<Option<zbus::Connection>>> = OnceLock::new();
+
+async fn session_bus() -> Result<zbus::Connection, String> {
+    let slot = SESSION_CONN.get_or_init(|| Mutex::new(None));
+    let mut guard = slot.lock().await;
+    if let Some(ref conn) = *guard {
+        return Ok(conn.clone());
+    }
+    let conn = tokio::time::timeout(MPRIS_TIMEOUT, zbus::Connection::session())
+        .await
+        .map_err(|_| "tiempo de espera agotado conectando a D-Bus".to_string())?
+        .map_err(|err| format!("sin bus de sesión: {}", err))?;
+    *guard = Some(conn.clone());
+    Ok(conn)
+}
+
+async fn reset_session_bus() {
+    if let Some(slot) = SESSION_CONN.get() {
+        *slot.lock().await = None;
+    }
+}
 
 const SEARCH_KINDS: &[&str] = &["track", "artist", "album", "playlist", "show"];
 
@@ -161,12 +184,9 @@ fn status_from_mpris(props: &HashMap<String, OwnedValue>) -> Result<NowPlaying, 
     })
 }
 
-/// Consulta el reproductor por MPRIS (D-Bus de sesión).
+/// Consulta el reproductor por MPRIS (D-Bus de sesión) reutilizando una sola conexión.
 async fn mpris_status() -> Result<NowPlaying, String> {
-    let connection = tokio::time::timeout(MPRIS_TIMEOUT, zbus::Connection::session())
-        .await
-        .map_err(|_| "tiempo de espera agotado conectando a D-Bus".to_string())?
-        .map_err(|err| format!("sin bus de sesión: {}", err))?;
+    let connection = session_bus().await?;
 
     let proxy = zbus::fdo::PropertiesProxy::builder(&connection)
         .destination(MPRIS_SERVICE)
@@ -179,10 +199,18 @@ async fn mpris_status() -> Result<NowPlaying, String> {
 
     let interface =
         zbus::names::InterfaceName::try_from(MPRIS_INTERFACE).map_err(|err| err.to_string())?;
-    let props = tokio::time::timeout(MPRIS_TIMEOUT, proxy.get_all(interface))
-        .await
-        .map_err(|_| "tiempo de espera agotado consultando MPRIS".to_string())?
-        .map_err(|err| format!("error MPRIS: {}", err))?;
+    let props = match tokio::time::timeout(MPRIS_TIMEOUT, proxy.get_all(interface)).await {
+        Ok(Ok(p)) => p,
+        Ok(Err(err)) => {
+            if matches!(err, zbus::fdo::Error::ZBus(zbus::Error::InputOutput(_))) {
+                reset_session_bus().await;
+            }
+            return Err(format!("error MPRIS: {}", err));
+        }
+        Err(_) => {
+            return Err("tiempo de espera agotado consultando MPRIS".to_string());
+        }
+    };
 
     status_from_mpris(&props)
 }
@@ -358,8 +386,7 @@ fn spawn_spotifast(bin: &str, hidden: bool) -> Result<(), String> {
 }
 
 async fn has_tray_watcher() -> bool {
-    let Ok(Ok(conn)) = tokio::time::timeout(MPRIS_TIMEOUT, zbus::Connection::session()).await
-    else {
+    let Ok(conn) = session_bus().await else {
         return false;
     };
     let Ok(proxy) = zbus::fdo::DBusProxy::new(&conn).await else {
@@ -407,7 +434,7 @@ pub async fn ensure_fallback_watcher() -> bool {
     if has_tray_watcher().await {
         return true;
     }
-    if FALLBACK_WATCHER_STARTED.load(Ordering::SeqCst) {
+    if FALLBACK_WATCHER_STARTED.load(std::sync::atomic::Ordering::SeqCst) {
         return has_tray_watcher().await;
     }
     let builder = match zbus::connection::Builder::session()
@@ -425,7 +452,7 @@ pub async fn ensure_fallback_watcher() -> bool {
         Ok(Ok(conn)) => conn,
         _ => return has_tray_watcher().await,
     };
-    FALLBACK_WATCHER_STARTED.store(true, Ordering::SeqCst);
+    FALLBACK_WATCHER_STARTED.store(true, std::sync::atomic::Ordering::SeqCst);
     // Mantener la conexión viva mientras viva sane-console.
     tokio::spawn(async move {
         let _keep_alive = conn;

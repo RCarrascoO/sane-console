@@ -121,6 +121,10 @@ impl QamOverlay {
         self.open.load(Ordering::SeqCst)
     }
 
+    pub fn open_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.open)
+    }
+
     /// Arranca el proceso Quickshell oculto en segundo plano y escucha sus acciones.
     pub fn start<F>(&self, on_action: F)
     where
@@ -254,10 +258,6 @@ impl QamOverlay {
 
     pub async fn show_toast(&self, title: &str, subtitle: &str, tone: &str) {
         let _ = self.ipc(&["showToast", title, subtitle, tone]).await;
-    }
-
-    pub async fn set_hud(&self, hud_json: &str) {
-        let _ = self.ipc(&["setHud", hud_json]).await;
     }
 
     pub fn stop(&self) {
