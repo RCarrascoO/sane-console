@@ -191,6 +191,7 @@ const state = {
   controllers: [],
   session: null,
   sf: { available: false, playing: false, title: "", artist: "", art_url: "", position_sec: 0, duration_sec: 0, volume: 1 },
+  sysAudio: { available: false, volume_pct: 50, muted: false, default_sink_label: "", sinks: [] },
   sfResults: [],
   sfResultsQuery: "",
   sfResultsLoaded: false,
@@ -239,6 +240,7 @@ const state = {
     packages: [],
   },
   overlayOpen: false,
+  ovPendingConfirm: "",
   inputLayout: "pc",
   downloads: { disks: [], items: [], loaded: false },
   dlSource: "steam",
@@ -455,17 +457,61 @@ function syncOverlaySessionUi() {
   if (titleEl) titleEl.textContent = state.session ? state.session.title : "Menú rápido";
 }
 
+function clearOvConfirm() {
+  const a = state.ovPendingConfirm;
+  state.ovPendingConfirm = "";
+  if (!a) return;
+  const btn = document.querySelector(`[data-ov="${a}"]`);
+  if (!btn || btn.dataset.ovOrigText === undefined) return;
+  btn.textContent = btn.dataset.ovOrigText;
+  btn.classList.toggle("danger", btn.dataset.ovOrigDanger === "1");
+  delete btn.dataset.ovOrigText;
+  delete btn.dataset.ovOrigDanger;
+}
+
+function renderSysAudioOverlay() {
+  const sa = state.sysAudio || {};
+  const vol = Math.round(Number(sa.volume_pct) || 0);
+  const muteSpan = $("ov-sys-mute");
+  if (muteSpan) {
+    muteSpan.textContent = sa.muted ? `MUTE (${vol}%)` : `Vol ${vol}%`;
+    muteSpan.closest(".ov-item")?.classList.toggle("danger", Boolean(sa.muted));
+  }
+  const sinkSpan = $("ov-sys-sink");
+  if (sinkSpan) {
+    const label = (sa.default_sink_label || "").trim();
+    sinkSpan.textContent = label ? `Salida: ${label}` : "Cambiar salida";
+  }
+}
+
+async function refreshSysAudio() {
+  if (!isTauri) {
+    renderSysAudioOverlay();
+    return;
+  }
+  const st = await call("audio_status");
+  if (st) {
+    state.sysAudio = { ...state.sysAudio, ...st };
+    renderSysAudioOverlay();
+  }
+}
+
 function setOverlay(open) {
   const wasOpen = state.overlayOpen;
   if (open && !wasOpen) sfx.overlayOpen();
   else if (!open && wasOpen) sfx.overlayClose();
+  if (!open) clearOvConfirm();
   state.overlayOpen = open;
   if (open) hideLaunchScreen();
   $("overlay").classList.toggle("hidden", !open);
   syncOverlaySessionUi();
   if (isTauri) invoke("set_overlay_open", { open }).catch(() => {});
-  if (open) focusEl($("overlay").querySelector(".ov-item"));
-  else focusPrimaryForTab();
+  if (open) {
+    refreshSysAudio();
+    focusEl($("overlay").querySelector(".ov-item"));
+  } else {
+    focusPrimaryForTab();
+  }
 }
 
 function resumeFromOverlay() {
@@ -818,6 +864,12 @@ function renderSanerecStatus() {
     $("btn-rec-mic").textContent = `Mic clip: ${capMic ? "ON" : "OFF"}`;
     $("btn-rec-mic").classList.toggle("active", capMic);
   }
+  const ovDesktopBtn = document.querySelector('[data-ov="rec-toggle-desktop"]');
+  const ovMicBtn = document.querySelector('[data-ov="rec-toggle-mic"]');
+  if (ovDesktopBtn) ovDesktopBtn.disabled = notInstalled;
+  if (ovMicBtn) ovMicBtn.disabled = notInstalled;
+  if ($("ov-rec-desktop")) $("ov-rec-desktop").textContent = `Audio clip: ${capDesktop ? "ON" : "OFF"}`;
+  if ($("ov-rec-mic")) $("ov-rec-mic").textContent = `Mic clip: ${capMic ? "ON" : "OFF"}`;
 
   const dur = r.duration_secs || 30;
   const buf = r.current_buffer_secs || 0;
@@ -2989,13 +3041,53 @@ function bindEvents() {
   // Overlay fallback
   document.querySelectorAll('[data-action="close-overlay"]').forEach((el) => el.addEventListener("click", () => setOverlay(false)));
   document.querySelectorAll("[data-ov]").forEach((b) => {
-    b.addEventListener("click", () => {
+    b.addEventListener("click", async () => {
       const a = b.dataset.ov;
+      if (state.ovPendingConfirm && state.ovPendingConfirm !== a) clearOvConfirm();
+      if (a === "close-session" || a === "reboot" || a === "poweroff") {
+        if (state.ovPendingConfirm !== a) {
+          state.ovPendingConfirm = a;
+          b.dataset.ovOrigText = b.textContent;
+          b.dataset.ovOrigDanger = b.classList.contains("danger") ? "1" : "0";
+          b.textContent = "¿Confirmar?";
+          b.classList.add("danger");
+          return;
+        }
+        clearOvConfirm();
+      }
       if (a === "resume") { resumeFromOverlay(); return; }
       if (a === "sf-vol-down") { sfCmd("volume-down", "5"); return; }
       if (a === "sf-vol-up") { sfCmd("volume-up", "5"); return; }
       if (a === "rec-save") { call("sanerec_save_clip"); setOverlay(false); return; }
       if (a === "rec-toggle") { call("sanerec_toggle_record"); return; }
+      if (a === "rec-toggle-desktop") {
+        const res = await call("sanerec_set_capture_desktop", { enabled: !(state.rec?.capture_desktop !== false) });
+        if (res?.status) { state.rec = res.status; renderSanerecStatus(); }
+        if (res?.message) toast(res.message);
+        return;
+      }
+      if (a === "rec-toggle-mic") {
+        const res = await call("sanerec_set_capture_mic", { enabled: !state.rec?.capture_mic });
+        if (res?.status) { state.rec = res.status; renderSanerecStatus(); }
+        if (res?.message) toast(res.message);
+        return;
+      }
+      if (a === "sys-vol-down" || a === "sys-vol-up") {
+        const res = await call("audio_change_volume", { deltaPct: a === "sys-vol-up" ? 5 : -5 });
+        if (res) { state.sysAudio = { ...state.sysAudio, ...res }; renderSysAudioOverlay(); }
+        return;
+      }
+      if (a === "sys-mute") {
+        const res = await call("audio_toggle_mute");
+        if (res) { state.sysAudio = { ...state.sysAudio, ...res }; renderSysAudioOverlay(); }
+        return;
+      }
+      if (a === "sys-sink-next") {
+        const res = await call("audio_cycle_sink");
+        if (res) { state.sysAudio = { ...state.sysAudio, ...res }; renderSysAudioOverlay(); }
+        return;
+      }
+      if (a === "suspend") { setOverlay(false); call("power_action", { action: "suspend" }); return; }
       if (a === "vk-mute") { vesktopCmd("toggle_mute"); return; }
       if (a === "vk-deaf") { vesktopCmd("toggle_deafen"); return; }
       setOverlay(false);
@@ -3010,6 +3102,12 @@ function bindEvents() {
   });
 
   document.addEventListener("click", (e) => {
+    if (!state.ovPendingConfirm) return;
+    const ovBtn = e.target instanceof Element ? e.target.closest("[data-ov]") : null;
+    if (!ovBtn || ovBtn.dataset.ov !== state.ovPendingConfirm) clearOvConfirm();
+  });
+
+  document.addEventListener("click", (e) => {
     const btn = e.target instanceof Element ? e.target.closest("button") : null;
     if (!btn) return;
     if (btn.matches('.tab, #btn-sfx, [data-action="close-overlay"], [data-action="close-clip"], .media-tile')) return;
@@ -3018,6 +3116,7 @@ function bindEvents() {
 
   window.addEventListener("focusin", (e) => {
     const t = e.target;
+    if (state.ovPendingConfirm && (!(t instanceof Element) || t.closest("[data-ov]")?.dataset.ov !== state.ovPendingConfirm)) clearOvConfirm();
     if (t && (t.tagName === "BUTTON" || t.tagName === "INPUT")) {
       document.querySelectorAll(".is-focused").forEach((x) => { if (x !== t) x.classList.remove("is-focused"); });
       t.classList.add("is-focused");

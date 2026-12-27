@@ -449,7 +449,11 @@
             </div>
             <div class="modes-group">
               <h3>Energía</h3>
-              <div class="sub-grid">
+              <div class="sub-grid sub-grid-4">
+                <button class="sub-tile" data-power="suspend">
+                  <strong>Suspender</strong>
+                  <span>Modo reposo</span>
+                </button>
                 <button class="sub-tile" data-power="reboot">
                   <strong>Reiniciar</strong>
                   <span>Reinicio del equipo</span>
@@ -538,6 +542,10 @@
               <button class="ov-item" data-ov="rec-save">Guardar clip</button>
               <button class="ov-item" data-ov="rec-toggle"><span id="ov-rec">Grabar</span></button>
             </div>
+            <div class="ov-row-2">
+              <button class="ov-item" data-ov="rec-toggle-desktop"><span id="ov-rec-desktop">Audio clip: ON</span></button>
+              <button class="ov-item" data-ov="rec-toggle-mic"><span id="ov-rec-mic">Mic clip: OFF</span></button>
+            </div>
             <span class="ov-section">Voz · Vesktop</span>
             <div class="ov-row-2">
               <button class="ov-item" data-ov="vk-mute"><span id="ov-vk-mute">Vesktop Mic</span></button>
@@ -559,9 +567,17 @@
             <button class="ov-item" data-ov="profile">Submodo: <span id="ov-profile">PC</span></button>
             <button class="ov-item" data-ov="cursor">Cursor mando: <span id="ov-cursor">OFF</span></button>
             <button id="ov-close-session" class="ov-item danger hidden" data-ov="close-session">Cerrar juego / app actual</button>
+            <span class="ov-section">Audio del sistema</span>
+            <div class="ov-row-3">
+              <button class="ov-item" data-ov="sys-vol-down">Vol −5%</button>
+              <button class="ov-item" data-ov="sys-mute"><span id="ov-sys-mute">Vol --%</span></button>
+              <button class="ov-item" data-ov="sys-vol-up">Vol +5%</button>
+            </div>
+            <button class="ov-item" data-ov="sys-sink-next"><span id="ov-sys-sink">Cambiar salida</span></button>
             <span class="ov-section">Sistema y energía</span>
             <button class="ov-item" data-ov="mode-all">Cambiar a ALL (Escritorio)</button>
-            <div class="ov-row-3">
+            <div class="ov-row-4">
+              <button class="ov-item" data-ov="suspend">Suspender</button>
               <button class="ov-item" data-ov="reboot">Reiniciar</button>
               <button class="ov-item danger" data-ov="poweroff">Apagar</button>
               <button class="ov-item" data-ov="quit">Salir</button>
