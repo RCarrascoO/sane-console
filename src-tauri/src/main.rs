@@ -1021,10 +1021,15 @@ async fn launch_media(
     let session = match state
         .sessions
         .launch_media(&media, Arc::clone(&state.cursor), move || {
-            muted_exit.store(false, Ordering::SeqCst);
-            let _ = app_exit.emit("session-changed", Option::<ActiveSession>::None);
-            tauri::async_runtime::spawn(async {
-                let _ = modes::focus_console().await;
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(350)).await;
+                if modes::detect_live_game_session().await.is_some() {
+                    muted_exit.store(true, Ordering::SeqCst);
+                } else {
+                    muted_exit.store(false, Ordering::SeqCst);
+                    let _ = app_exit.emit("session-changed", Option::<ActiveSession>::None);
+                    let _ = modes::focus_console().await;
+                }
             });
         })
         .await

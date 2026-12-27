@@ -17,8 +17,36 @@ pub struct QamOverlay {
     open: Arc<AtomicBool>,
     pid: Arc<AtomicU32>,
     paused_input_pids: Arc<StdMutex<Vec<u32>>>,
+    grabbed_input_fds: Arc<StdMutex<Vec<i32>>>,
     qml_path: PathBuf,
 }
+
+fn is_evdev_path(path: &std::path::Path) -> bool {
+    path.to_str().is_some_and(|s| s.starts_with("/dev/input/event"))
+}
+
+fn find_open_evdev_fds() -> Vec<i32> {
+    let Ok(entries) = std::fs::read_dir("/proc/self/fd") else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let fd = e.file_name().to_string_lossy().parse::<i32>().ok()?;
+            is_evdev_path(&std::fs::read_link(e.path()).ok()?).then_some(fd)
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn set_evdev_grab(fd: i32, grab: bool) -> bool {
+    const EVIOCGRAB: u64 = 0x4004_4590;
+    extern "C" { fn ioctl(fd: i32, request: u64, ...) -> i32; }
+    unsafe { ioctl(fd, EVIOCGRAB, if grab { 1_i32 } else { 0_i32 }) == 0 }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn set_evdev_grab(_fd: i32, _grab: bool) -> bool { false }
 
 fn send_signal(sig: &str, pids: &[u32]) {
     if pids.is_empty() {
@@ -81,24 +109,28 @@ impl QamOverlay {
             open: Arc::new(AtomicBool::new(false)),
             pid: Arc::new(AtomicU32::new(0)),
             paused_input_pids: Arc::new(StdMutex::new(Vec::new())),
+            grabbed_input_fds: Arc::new(StdMutex::new(Vec::new())),
             qml_path: default_qml_path(),
         }
     }
 
     pub fn pause_game_input(&self) {
         let pids = find_wine_hid_pids();
-        if pids.is_empty() {
-            return;
+        if !pids.is_empty() {
+            send_signal("-STOP", &pids);
+            eprintln!("[qam] paused Wine HID driver (winedevice.exe): {:?}", pids);
+            let mut guard = self.paused_input_pids.lock().unwrap_or_else(|p| p.into_inner());
+            for pid in pids {
+                if !guard.contains(&pid) {
+                    guard.push(pid);
+                }
+            }
         }
-        send_signal("-STOP", &pids);
-        eprintln!("[qam] paused Wine HID driver (winedevice.exe): {:?}", pids);
-        let mut guard = self
-            .paused_input_pids
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        for pid in pids {
-            if !guard.contains(&pid) {
-                guard.push(pid);
+        let mut grabbed = self.grabbed_input_fds.lock().unwrap_or_else(|p| p.into_inner());
+        for fd in find_open_evdev_fds() {
+            if !grabbed.contains(&fd) && set_evdev_grab(fd, true) {
+                grabbed.push(fd);
+                eprintln!("[qam] grabbed evdev input fd {fd}");
             }
         }
     }
@@ -114,6 +146,15 @@ impl QamOverlay {
         if !pids.is_empty() {
             send_signal("-CONT", &pids);
             eprintln!("[qam] resumed Wine HID driver: {:?}", pids);
+        }
+        let fds: Vec<i32> = std::mem::take(
+            &mut *self.grabbed_input_fds.lock().unwrap_or_else(|p| p.into_inner()),
+        );
+        for fd in fds {
+            let path = std::fs::read_link(format!("/proc/self/fd/{fd}")).ok();
+            if path.as_deref().is_some_and(is_evdev_path) {
+                set_evdev_grab(fd, false);
+            }
         }
     }
 
@@ -163,6 +204,7 @@ impl QamOverlay {
             if let Some(stdout) = child.stdout.take() {
                 let cb = Arc::clone(&on_action);
                 let of = Arc::clone(&open_flag);
+                let qam = this_for_watch.clone();
                 tokio::spawn(async move {
                     let mut lines = BufReader::new(stdout).lines();
                     while let Ok(Some(line)) = lines.next_line().await {
@@ -172,6 +214,7 @@ impl QamOverlay {
                         } else if line.contains(STATE_CLOSED) {
                             of.store(false, Ordering::SeqCst);
                             crate::sfx::play("close");
+                            qam.resume_game_input();
                         } else if let Some(kind) = parse_sfx_line(&line) {
                             crate::sfx::play(kind);
                         } else if let Some(action) = parse_action_line(&line) {
@@ -184,6 +227,7 @@ impl QamOverlay {
             if let Some(stderr) = child.stderr.take() {
                 let cb = Arc::clone(&on_action);
                 let of = Arc::clone(&open_flag);
+                let qam = this_for_watch.clone();
                 tokio::spawn(async move {
                     let mut lines = BufReader::new(stderr).lines();
                     while let Ok(Some(line)) = lines.next_line().await {
@@ -193,6 +237,7 @@ impl QamOverlay {
                         } else if line.contains(STATE_CLOSED) {
                             of.store(false, Ordering::SeqCst);
                             crate::sfx::play("close");
+                            qam.resume_game_input();
                         } else if let Some(kind) = parse_sfx_line(&line) {
                             crate::sfx::play(kind);
                         } else if let Some(action) = parse_action_line(&line) {
@@ -302,5 +347,12 @@ mod tests {
         assert_eq!(parse_sfx_line("SANE_QAM_SFX:confirm\n"), Some("confirm"));
         assert_eq!(parse_sfx_line("SANE_QAM_SFX:   "), None);
         assert_eq!(parse_sfx_line("SANE_QAM_ACTION:resume"), None);
+    }
+
+    #[test]
+    fn detects_evdev_paths() {
+        let p = std::path::Path::new;
+        assert!(is_evdev_path(p("/dev/input/event4")));
+        assert!(!is_evdev_path(p("/dev/input/mice")) && !is_evdev_path(p("/dev/null")));
     }
 }

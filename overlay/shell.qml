@@ -60,7 +60,8 @@ ShellRoot {
         [18, 19, 20, 21, 22],
         [4, 5, 6, 23],
         [7, 8, 14],
-        [9, 10, 24, 15, 16, 17]
+        [9, 10, 24, 15],
+        [16, 17]
     ]
 
     readonly property var narrowRows: [
@@ -76,7 +77,8 @@ ShellRoot {
         [20, 21, 22],
         [23],
         [14],
-        [24, 15, 16, 17]
+        [24, 15],
+        [16, 17]
     ]
 
     function formatElapsed(secs) {
@@ -637,6 +639,10 @@ ShellRoot {
                                 spacing: 6
                                 QamBtn { idx: 24; compact: true }
                                 QamBtn { idx: 15; compact: true }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
                                 QamBtn { idx: 16; compact: true }
                                 QamBtn { idx: 17; compact: true }
                             }
