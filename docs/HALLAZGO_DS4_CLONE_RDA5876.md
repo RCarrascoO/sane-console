@@ -109,8 +109,29 @@ Por ello el script incluido en [`scripts/ds4-clone-connect.sh`](../scripts/ds4-c
 3. Ejecuta `btmgmt pair -c 3 -t 0 <MAC>` (con el mando en **`Share + PS`**).
 4. Ejecuta `bluetoothctl connect <MAC>` → `hid_playstation` levanta luz azul fija P1 + `/dev/input/js0` + batería.
 
-### Uso
+### Uso manual
 ```bash
 ./scripts/ds4-clone-connect.sh 8C:41:F2:0E:C4:D0
 ```
-*(Admite `-n` para dry-run y `-a <ADAPTER_MAC>` si tienes más de un adaptador Bluetooth).*
+*(Admite `-n` para dry-run, `-r <N>` para reintentos y `-a <ADAPTER_MAC>` si tienes más de un adaptador Bluetooth).*
+
+---
+
+## 4. Integración automática en `sane-console` (1 clic sin terminal)
+
+Para conectar clones DS4 directamente desde la UI de `sane-console` (**Mandos → `+ Conectar mando Bluetooth`** o **Sistema → Conectividad → Conectar**, tanto desde cero tras **Olvidar** como en reconexiones):
+
+1. **Instalación segura del helper (solo root puede editarlo):**
+   ```bash
+   sudo install -o root -g root -m 0755 scripts/ds4-clone-connect.sh /usr/local/bin/sane-ds4-clone-connect
+   ```
+2. **Regla `sudoers.d` acotada únicamente al helper** (validada con `visudo -cf`):
+   ```sudoers
+   # /etc/sudoers.d/sane-ds4-clone (permisos 0440, root:root)
+   <usuario> ALL=(root) NOPASSWD: /usr/local/bin/sane-ds4-clone-connect
+   ```
+   El script fija `PATH` seguro y valida estrictamente con regex `MAC`, `ADAPTER` y `RETRIES`.
+3. **Detección automática en `src-tauri/src/bluetooth.rs`:**
+   - **Ruta rápida (clones RDA5876, OUI `8C:41:F2`):** al pulsar **Conectar**, invoca directamente `sudo -n /usr/local/bin/sane-ds4-clone-connect -r 6 <MAC>` sin que un `Connect()` normal bloquee el mando en luz blanca, y re-registra el agente D-Bus `org.bluez.Agent1` tras el reinicio de `bluetooth.service`.
+   - **Fallback genérico (otros clones `Wireless Controller` / `054C:09CC`):** intenta primero `Pair() + Connect()` estándar (cero impacto en mandos Sony originales) y solo dispara el helper si falla el emparejamiento SDP.
+

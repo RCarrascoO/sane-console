@@ -11,6 +11,7 @@
 #     4. Conecta vía `bluetoothctl connect`, saltando PSM 1 y abriendo PSM 17/19 -> hid_playstation.
 
 set -euo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -61,6 +62,16 @@ fi
 MAC="${1^^}"
 if [[ ! "$MAC" =~ ^([0-9A-F]{2}:){5}[0-9A-F]{2}$ ]]; then
     log_error "MAC inválida: $MAC (esperado formato AA:BB:CC:DD:EE:FF)"
+    exit 1
+fi
+
+if [[ -n "$ADAPTER" && ! "$ADAPTER" =~ ^([0-9A-F]{2}:){5}[0-9A-F]{2}$ ]]; then
+    log_error "MAC de adaptador inválida: $ADAPTER"
+    exit 1
+fi
+
+if [[ ! "$RETRIES" =~ ^[1-9][0-9]?$ ]]; then
+    log_error "Número de intentos inválido: $RETRIES (esperado 1..99)"
     exit 1
 fi
 
@@ -157,7 +168,7 @@ main() {
         bluetoothctl pairable on >/dev/null 2>&1 || true
         run_root btmgmt bondable on >/dev/null 2>&1 || true
         log_info "Intento $i/$RETRIES: btmgmt pair -c 3 -t 0 $MAC..."
-        if run_root timeout 8 btmgmt pair -c 3 -t 0 "$MAC" | tee /dev/stderr | grep -q "Paired with"; then
+        if run_root timeout 6 btmgmt pair -c 3 -t 0 "$MAC" | tee /dev/stderr | grep -q "Paired with"; then
             paired=1
             break
         fi

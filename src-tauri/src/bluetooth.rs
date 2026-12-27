@@ -29,7 +29,9 @@ pub struct BluetoothState {
 
 const DBUS_TIMEOUT: Duration = Duration::from_secs(3);
 const ACTION_TIMEOUT: Duration = Duration::from_secs(15);
+const CLONE_HELPER_TIMEOUT: Duration = Duration::from_secs(50);
 const AGENT_PATH: &str = "/org/saneconsole/bt_agent";
+const DS4_CLONE_HELPER: &str = "/usr/local/bin/sane-ds4-clone-connect";
 
 struct ConsoleBtAgent;
 
@@ -78,6 +80,25 @@ impl ConsoleBtAgent {
 static SYSTEM_BUS: tokio::sync::OnceCell<zbus::Connection> = tokio::sync::OnceCell::const_new();
 static AGENT_REGISTERED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
 
+async fn register_agent_on_bluez(conn: &zbus::Connection) {
+    let _ = conn.object_server().at(AGENT_PATH, ConsoleBtAgent).await;
+    if let Ok(mgr) = zbus::proxy::Proxy::new(
+        conn,
+        "org.bluez",
+        "/org/bluez",
+        "org.bluez.AgentManager1",
+    )
+    .await
+    {
+        if let Ok(path) = ObjectPath::try_from(AGENT_PATH) {
+            let _: Result<(), _> = mgr
+                .call("RegisterAgent", &(&path, "NoInputNoOutput"))
+                .await;
+            let _: Result<(), _> = mgr.call("RequestDefaultAgent", &(&path,)).await;
+        }
+    }
+}
+
 async fn system_bus() -> Result<&'static zbus::Connection, String> {
     let conn = SYSTEM_BUS
         .get_or_try_init(|| async {
@@ -90,22 +111,7 @@ async fn system_bus() -> Result<&'static zbus::Connection, String> {
 
     let _ = AGENT_REGISTERED
         .get_or_try_init(|| async {
-            let _ = conn.object_server().at(AGENT_PATH, ConsoleBtAgent).await;
-            if let Ok(mgr) = zbus::proxy::Proxy::new(
-                conn,
-                "org.bluez",
-                "/org/bluez",
-                "org.bluez.AgentManager1",
-            )
-            .await
-            {
-                if let Ok(path) = ObjectPath::try_from(AGENT_PATH) {
-                    let _: Result<(), _> = mgr
-                        .call("RegisterAgent", &(&path, "NoInputNoOutput"))
-                        .await;
-                    let _: Result<(), _> = mgr.call("RequestDefaultAgent", &(&path,)).await;
-                }
-            }
+            register_agent_on_bluez(conn).await;
             Ok::<(), ()>(())
         })
         .await;
@@ -498,6 +504,65 @@ pub async fn set_discovery(on: bool) -> Result<BluetoothState, String> {
     Ok(get_state().await)
 }
 
+fn is_valid_mac(address: &str) -> bool {
+    let parts: Vec<&str> = address.split(':').collect();
+    parts.len() == 6
+        && parts
+            .iter()
+            .all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn is_rda_ds4_clone(name: &str, address: &str) -> bool {
+    let upper = address.to_ascii_uppercase();
+    upper.starts_with("8C:41:F2:")
+        && (name.is_empty() || name.eq_ignore_ascii_case("Wireless Controller"))
+}
+
+fn is_ds4_candidate(name: &str, modalias: &str, address: &str) -> bool {
+    if is_rda_ds4_clone(name, address) {
+        return true;
+    }
+    name.eq_ignore_ascii_case("Wireless Controller")
+        || modalias.to_ascii_lowercase().contains("v054cp09cc")
+}
+
+async fn run_ds4_clone_helper(address: &str) -> Result<(), String> {
+    if !is_valid_mac(address) {
+        return Err(format!("Dirección MAC inválida: {}", address));
+    }
+    if !std::path::Path::new(DS4_CLONE_HELPER).is_file() {
+        return Err("Helper sane-ds4-clone-connect no instalado".to_string());
+    }
+
+    let mac = address.to_ascii_uppercase();
+    let out = tokio::time::timeout(
+        CLONE_HELPER_TIMEOUT,
+        tokio::process::Command::new("sudo")
+            .args(["-n", DS4_CLONE_HELPER, "-r", "6", &mac])
+            .output(),
+    )
+    .await
+    .map_err(|_| {
+        "Tiempo de espera agotado (pon el mando en Share + PS hasta doble destello rápido)"
+            .to_string()
+    })?
+    .map_err(|e| format!("No se pudo lanzar el helper DS4: {}", e))?;
+
+    if out.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if stderr.contains("password") || stderr.contains("contraseña") {
+            Err("Falta permiso sudoers para /usr/local/bin/sane-ds4-clone-connect".to_string())
+        } else {
+            Err(
+                "No se pudo enlazar el clon DS4 (ponlo en Share + PS doble destello e intenta de nuevo)"
+                    .to_string(),
+            )
+        }
+    }
+}
+
 pub async fn connect_device(address: String) -> Result<BluetoothState, String> {
     let conn = system_bus().await?;
 
@@ -526,6 +591,27 @@ pub async fn connect_device(address: String) -> Result<BluetoothState, String> {
     .await
     .map_err(|e| e.to_string())?;
 
+    let dev_name = props
+        .call::<_, _, OwnedValue>("Get", &("org.bluez.Device1", "Name"))
+        .await
+        .ok()
+        .and_then(|v| owned_string(&v))
+        .unwrap_or_default();
+    let dev_modalias = props
+        .call::<_, _, OwnedValue>("Get", &("org.bluez.Device1", "Modalias"))
+        .await
+        .ok()
+        .and_then(|v| owned_string(&v))
+        .unwrap_or_default();
+
+    // Ruta rápida para clones DS4 RDA5876: evita que un Connect() normal los bloquee en luz blanca.
+    if is_rda_ds4_clone(&dev_name, &address) && std::path::Path::new(DS4_CLONE_HELPER).is_file() {
+        run_ds4_clone_helper(&address).await?;
+        register_agent_on_bluez(conn).await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        return Ok(get_state().await);
+    }
+
     let _: Result<(), _> = props
         .call(
             "Set",
@@ -544,28 +630,48 @@ pub async fn connect_device(address: String) -> Result<BluetoothState, String> {
         .and_then(|v| owned_bool(&v))
         .unwrap_or(false);
 
+    let mut normal_err: Option<String> = None;
+
     if !is_paired {
-        let pair_res: Result<(), zbus::Error> =
-            tokio::time::timeout(ACTION_TIMEOUT, dev.call("Pair", &()))
-                .await
-                .map_err(|_| "Tiempo de espera agotado emparejando".to_string())?;
-        if let Err(e) = pair_res {
-            let msg = e.to_string();
-            if !msg.contains("AlreadyExists") {
-                return Err(format!("Error al emparejar: {}", msg));
+        match tokio::time::timeout(ACTION_TIMEOUT, dev.call::<_, _, ()>("Pair", &())).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                let msg = e.to_string();
+                if !msg.contains("AlreadyExists") {
+                    normal_err = Some(format!("Error al emparejar: {}", msg));
+                }
+            }
+            Err(_) => {
+                normal_err = Some("Tiempo de espera agotado emparejando".to_string());
             }
         }
     }
 
-    let conn_res: Result<(), zbus::Error> =
-        tokio::time::timeout(ACTION_TIMEOUT, dev.call("Connect", &()))
-            .await
-            .map_err(|_| "Tiempo de espera agotado conectando".to_string())?;
-    if let Err(e) = conn_res {
-        let msg = e.to_string();
-        if !msg.contains("AlreadyConnected") {
-            return Err(format!("Error al conectar: {}", msg));
+    if normal_err.is_none() {
+        match tokio::time::timeout(ACTION_TIMEOUT, dev.call::<_, _, ()>("Connect", &())).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                let msg = e.to_string();
+                if !msg.contains("AlreadyConnected") {
+                    normal_err = Some(format!("Error al conectar: {}", msg));
+                }
+            }
+            Err(_) => {
+                normal_err = Some("Tiempo de espera agotado conectando".to_string());
+            }
         }
+    }
+
+    if let Some(err) = normal_err {
+        if is_ds4_candidate(&dev_name, &dev_modalias, &address)
+            && std::path::Path::new(DS4_CLONE_HELPER).is_file()
+        {
+            run_ds4_clone_helper(&address).await?;
+            register_agent_on_bluez(conn).await;
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            return Ok(get_state().await);
+        }
+        return Err(err);
     }
 
     tokio::time::sleep(Duration::from_millis(400)).await;
@@ -708,5 +814,21 @@ mod tests {
         assert!(is_useless_name("11:22:33:44:55:66", "11:22:33:44:55:66"));
         assert!(is_useless_name("11-22-33-44-55-66", "11:22:33:44:55:66"));
         assert!(!is_useless_name("DualSense", "11:22:33:44:55:66"));
+    }
+
+    #[test]
+    fn test_ds4_clone_detection_and_mac_validation() {
+        assert!(is_valid_mac("8C:41:F2:0E:C4:D0"));
+        assert!(is_valid_mac("8c:41:f2:0e:c4:d0"));
+        assert!(!is_valid_mac("8C:41:F2:0E:C4"));
+        assert!(!is_valid_mac("8C:41:F2:0E:C4:D0; rm -rf /"));
+
+        assert!(is_rda_ds4_clone("Wireless Controller", "8C:41:F2:0E:C4:D0"));
+        assert!(!is_rda_ds4_clone("Wireless Controller", "A0:AB:51:11:22:33"));
+        assert!(!is_rda_ds4_clone("QCY H3 Lite", "8C:41:F2:0E:C4:D0"));
+
+        assert!(is_ds4_candidate("Wireless Controller", "", "A0:AB:51:11:22:33"));
+        assert!(is_ds4_candidate("Gamepad", "usb:v054Cp09CCd0100", "11:22:33:44:55:66"));
+        assert!(!is_ds4_candidate("QCY H3 Lite", "usb:v1234p5678", "11:22:33:44:55:66"));
     }
 }
