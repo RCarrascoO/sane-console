@@ -181,11 +181,19 @@ main() {
     fi
 
     log_info "Bonding completado (store_hint=1, sin SDP). Conectando perfil HID..."
-    sleep 0.4
-    bluetoothctl connect "$MAC"
+    sleep 0.8
+    local connected=0
+    for attempt in 1 2; do
+        if timeout 10 bluetoothctl connect "$MAC"; then
+            connected=1
+            break
+        fi
+        log_warn "Reintentando bluetoothctl connect ($attempt/2)..."
+        sleep 0.8
+    done
 
     sleep 1
-    if bluetoothctl info "$MAC" | grep -q "Connected: yes"; then
+    if [[ $connected -eq 1 ]] && bluetoothctl info "$MAC" | grep -q "Connected: yes"; then
         log_info "¡Mando conectado nativamente! Dispositivos detectados:"
         ls -1d /dev/input/js* /sys/class/power_supply/ps-controller-battery-* 2>/dev/null || true
     else
