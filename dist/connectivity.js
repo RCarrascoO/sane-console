@@ -74,6 +74,7 @@ function byId(id) {
 }
 
 function clampPct(value) {
+  if (value == null || value === "") return null;
   const n = Number(value);
   if (!Number.isFinite(n)) return null;
   return Math.max(0, Math.min(100, Math.round(n)));
@@ -1509,10 +1510,12 @@ export function createConnectivityController(opts = {}) {
   renderAll();
   if (isTauri && !suspended()) refreshAll();
 
+  let pollTicks = 0;
   setInterval(() => {
     if (suspended()) return;
-    refreshAll();
-  }, 9000);
+    pollTicks = (pollTicks + 1) % 3;
+    if (bt.discovering || pollTicks === 0) refreshAll();
+  }, 3000);
 
   return {
     refreshAll,

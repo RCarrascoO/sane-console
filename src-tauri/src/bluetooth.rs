@@ -30,6 +30,21 @@ pub struct BluetoothState {
 const DBUS_TIMEOUT: Duration = Duration::from_secs(3);
 const ACTION_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Conexión D-Bus persistente: BlueZ detiene `StartDiscovery` automáticamente
+/// en cuanto el cliente que lo invocó cierra su conexión D-Bus.
+static SYSTEM_BUS: tokio::sync::OnceCell<zbus::Connection> = tokio::sync::OnceCell::const_new();
+
+async fn system_bus() -> Result<&'static zbus::Connection, String> {
+    SYSTEM_BUS
+        .get_or_try_init(|| async {
+            tokio::time::timeout(DBUS_TIMEOUT, zbus::Connection::system())
+                .await
+                .map_err(|_| "Tiempo de espera agotado conectando a D-Bus".to_string())?
+                .map_err(|e| e.to_string())
+        })
+        .await
+}
+
 type ManagedObjects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
 
 fn owned_string(value: &OwnedValue) -> Option<String> {
@@ -189,11 +204,11 @@ async fn check_rfkill_blocked() -> bool {
 }
 
 pub async fn get_state() -> BluetoothState {
-    let conn = match tokio::time::timeout(DBUS_TIMEOUT, zbus::Connection::system()).await {
-        Ok(Ok(c)) => c,
-        _ => return BluetoothState::default(),
+    let conn = match system_bus().await {
+        Ok(c) => c,
+        Err(_) => return BluetoothState::default(),
     };
-    let objects = match tokio::time::timeout(DBUS_TIMEOUT, get_managed_objects(&conn)).await {
+    let objects = match tokio::time::timeout(DBUS_TIMEOUT, get_managed_objects(conn)).await {
         Ok(Ok(o)) => o,
         _ => return BluetoothState::default(),
     };
@@ -345,13 +360,11 @@ pub async fn set_powered(on: bool) -> Result<BluetoothState, String> {
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
 
-    let conn = zbus::Connection::system()
-        .await
-        .map_err(|e| e.to_string())?;
-    let a_path = find_adapter_path(&conn).await?;
+    let conn = system_bus().await?;
+    let a_path = find_adapter_path(conn).await?;
 
     let props = zbus::proxy::Proxy::new(
-        &conn,
+        conn,
         "org.bluez",
         a_path.as_str(),
         "org.freedesktop.DBus.Properties",
@@ -376,12 +389,10 @@ pub async fn set_powered(on: bool) -> Result<BluetoothState, String> {
 }
 
 pub async fn set_discovery(on: bool) -> Result<BluetoothState, String> {
-    let conn = zbus::Connection::system()
-        .await
-        .map_err(|e| e.to_string())?;
-    let a_path = find_adapter_path(&conn).await?;
+    let conn = system_bus().await?;
+    let a_path = find_adapter_path(conn).await?;
 
-    let adapter = zbus::proxy::Proxy::new(&conn, "org.bluez", a_path.as_str(), "org.bluez.Adapter1")
+    let adapter = zbus::proxy::Proxy::new(conn, "org.bluez", a_path.as_str(), "org.bluez.Adapter1")
         .await
         .map_err(|e| e.to_string())?;
 
@@ -403,18 +414,16 @@ pub async fn set_discovery(on: bool) -> Result<BluetoothState, String> {
 }
 
 pub async fn connect_device(address: String) -> Result<BluetoothState, String> {
-    let conn = zbus::Connection::system()
-        .await
-        .map_err(|e| e.to_string())?;
-    let dev_path = tokio::time::timeout(ACTION_TIMEOUT, find_device_path(&conn, &address))
+    let conn = system_bus().await?;
+    let dev_path = tokio::time::timeout(ACTION_TIMEOUT, find_device_path(conn, &address))
         .await
         .map_err(|_| "Tiempo de espera agotado buscando dispositivo".to_string())??;
 
-    let dev = zbus::proxy::Proxy::new(&conn, "org.bluez", dev_path.as_str(), "org.bluez.Device1")
+    let dev = zbus::proxy::Proxy::new(conn, "org.bluez", dev_path.as_str(), "org.bluez.Device1")
         .await
         .map_err(|e| e.to_string())?;
     let props = zbus::proxy::Proxy::new(
-        &conn,
+        conn,
         "org.bluez",
         dev_path.as_str(),
         "org.freedesktop.DBus.Properties",
@@ -463,14 +472,12 @@ pub async fn connect_device(address: String) -> Result<BluetoothState, String> {
 }
 
 pub async fn disconnect_device(address: String) -> Result<BluetoothState, String> {
-    let conn = zbus::Connection::system()
-        .await
-        .map_err(|e| e.to_string())?;
-    let dev_path = tokio::time::timeout(ACTION_TIMEOUT, find_device_path(&conn, &address))
+    let conn = system_bus().await?;
+    let dev_path = tokio::time::timeout(ACTION_TIMEOUT, find_device_path(conn, &address))
         .await
         .map_err(|_| "Tiempo de espera agotado buscando dispositivo".to_string())??;
 
-    let dev = zbus::proxy::Proxy::new(&conn, "org.bluez", dev_path.as_str(), "org.bluez.Device1")
+    let dev = zbus::proxy::Proxy::new(conn, "org.bluez", dev_path.as_str(), "org.bluez.Device1")
         .await
         .map_err(|e| e.to_string())?;
 
@@ -487,14 +494,12 @@ pub async fn disconnect_device(address: String) -> Result<BluetoothState, String
 }
 
 pub async fn remove_device(address: String) -> Result<BluetoothState, String> {
-    let conn = zbus::Connection::system()
-        .await
-        .map_err(|e| e.to_string())?;
-    let a_path = find_adapter_path(&conn).await?;
-    let d_path = find_device_path(&conn, &address).await?;
+    let conn = system_bus().await?;
+    let a_path = find_adapter_path(conn).await?;
+    let d_path = find_device_path(conn, &address).await?;
     let obj_path = ObjectPath::try_from(d_path.as_str()).map_err(|e| e.to_string())?;
 
-    let adapter = zbus::proxy::Proxy::new(&conn, "org.bluez", a_path.as_str(), "org.bluez.Adapter1")
+    let adapter = zbus::proxy::Proxy::new(conn, "org.bluez", a_path.as_str(), "org.bluez.Adapter1")
         .await
         .map_err(|e| e.to_string())?;
 
