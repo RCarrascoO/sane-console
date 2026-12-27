@@ -29,20 +29,92 @@ pub struct BluetoothState {
 
 const DBUS_TIMEOUT: Duration = Duration::from_secs(3);
 const ACTION_TIMEOUT: Duration = Duration::from_secs(15);
+const AGENT_PATH: &str = "/org/saneconsole/bt_agent";
+
+struct ConsoleBtAgent;
+
+#[zbus::interface(name = "org.bluez.Agent1")]
+impl ConsoleBtAgent {
+    async fn release(&self) {}
+
+    async fn request_pin_code(&self, _device: ObjectPath<'_>) -> zbus::fdo::Result<String> {
+        Ok("0000".to_string())
+    }
+
+    async fn display_pin_code(&self, _device: ObjectPath<'_>, _pincode: &str) {}
+
+    async fn request_passkey(&self, _device: ObjectPath<'_>) -> zbus::fdo::Result<u32> {
+        Ok(0)
+    }
+
+    async fn display_passkey(&self, _device: ObjectPath<'_>, _passkey: u32, _entered: u16) {}
+
+    async fn request_confirmation(
+        &self,
+        _device: ObjectPath<'_>,
+        _passkey: u32,
+    ) -> zbus::fdo::Result<()> {
+        Ok(())
+    }
+
+    async fn request_authorization(&self, _device: ObjectPath<'_>) -> zbus::fdo::Result<()> {
+        Ok(())
+    }
+
+    async fn authorize_service(
+        &self,
+        _device: ObjectPath<'_>,
+        _uuid: &str,
+    ) -> zbus::fdo::Result<()> {
+        Ok(())
+    }
+
+    async fn cancel(&self) {}
+}
 
 /// Conexión D-Bus persistente: BlueZ detiene `StartDiscovery` automáticamente
-/// en cuanto el cliente que lo invocó cierra su conexión D-Bus.
+/// en cuanto el cliente que lo invocó cierra su conexión D-Bus, y además
+/// mantiene vivo `ConsoleBtAgent` para `sixaxis` USB pairing y SSP "Just Works".
 static SYSTEM_BUS: tokio::sync::OnceCell<zbus::Connection> = tokio::sync::OnceCell::const_new();
+static AGENT_REGISTERED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
 
 async fn system_bus() -> Result<&'static zbus::Connection, String> {
-    SYSTEM_BUS
+    let conn = SYSTEM_BUS
         .get_or_try_init(|| async {
             tokio::time::timeout(DBUS_TIMEOUT, zbus::Connection::system())
                 .await
                 .map_err(|_| "Tiempo de espera agotado conectando a D-Bus".to_string())?
                 .map_err(|e| e.to_string())
         })
-        .await
+        .await?;
+
+    let _ = AGENT_REGISTERED
+        .get_or_try_init(|| async {
+            let _ = conn.object_server().at(AGENT_PATH, ConsoleBtAgent).await;
+            if let Ok(mgr) = zbus::proxy::Proxy::new(
+                conn,
+                "org.bluez",
+                "/org/bluez",
+                "org.bluez.AgentManager1",
+            )
+            .await
+            {
+                if let Ok(path) = ObjectPath::try_from(AGENT_PATH) {
+                    let _: Result<(), _> = mgr
+                        .call("RegisterAgent", &(&path, "NoInputNoOutput"))
+                        .await;
+                    let _: Result<(), _> = mgr.call("RequestDefaultAgent", &(&path,)).await;
+                }
+            }
+            Ok::<(), ()>(())
+        })
+        .await;
+
+    Ok(conn)
+}
+
+pub async fn ensure_agent() {
+    let _ = system_bus().await;
 }
 
 type ManagedObjects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
@@ -384,6 +456,19 @@ pub async fn set_powered(on: bool) -> Result<BluetoothState, String> {
         .await
         .map_err(|e| format!("Error al cambiar estado de Bluetooth: {}", e))?;
 
+    if on {
+        let _: Result<(), _> = props
+            .call(
+                "Set",
+                &(
+                    "org.bluez.Adapter1",
+                    "Pairable",
+                    zbus::zvariant::Value::from(true),
+                ),
+            )
+            .await;
+    }
+
     tokio::time::sleep(Duration::from_millis(250)).await;
     Ok(get_state().await)
 }
@@ -415,6 +500,16 @@ pub async fn set_discovery(on: bool) -> Result<BluetoothState, String> {
 
 pub async fn connect_device(address: String) -> Result<BluetoothState, String> {
     let conn = system_bus().await?;
+
+    // Detener escaneo activo antes de Pair/Connect evita colisiones SDP en adaptadores Realtek.
+    if let Ok(a_path) = find_adapter_path(conn).await {
+        if let Ok(adapter) =
+            zbus::proxy::Proxy::new(conn, "org.bluez", a_path.as_str(), "org.bluez.Adapter1").await
+        {
+            let _: Result<(), _> = adapter.call("StopDiscovery", &()).await;
+        }
+    }
+
     let dev_path = tokio::time::timeout(ACTION_TIMEOUT, find_device_path(conn, &address))
         .await
         .map_err(|_| "Tiempo de espera agotado buscando dispositivo".to_string())??;
@@ -431,6 +526,17 @@ pub async fn connect_device(address: String) -> Result<BluetoothState, String> {
     .await
     .map_err(|e| e.to_string())?;
 
+    let _: Result<(), _> = props
+        .call(
+            "Set",
+            &(
+                "org.bluez.Device1",
+                "Trusted",
+                zbus::zvariant::Value::from(true),
+            ),
+        )
+        .await;
+
     let is_paired = props
         .call::<_, _, OwnedValue>("Get", &("org.bluez.Device1", "Paired"))
         .await
@@ -444,27 +550,22 @@ pub async fn connect_device(address: String) -> Result<BluetoothState, String> {
                 .await
                 .map_err(|_| "Tiempo de espera agotado emparejando".to_string())?;
         if let Err(e) = pair_res {
-            return Err(format!("Error al emparejar: {}", e));
+            let msg = e.to_string();
+            if !msg.contains("AlreadyExists") {
+                return Err(format!("Error al emparejar: {}", msg));
+            }
         }
     }
-
-    let _: Result<(), _> = props
-        .call(
-            "Set",
-            &(
-                "org.bluez.Device1",
-                "Trusted",
-                zbus::zvariant::Value::from(true),
-            ),
-        )
-        .await;
 
     let conn_res: Result<(), zbus::Error> =
         tokio::time::timeout(ACTION_TIMEOUT, dev.call("Connect", &()))
             .await
             .map_err(|_| "Tiempo de espera agotado conectando".to_string())?;
     if let Err(e) = conn_res {
-        return Err(format!("Error al conectar: {}", e));
+        let msg = e.to_string();
+        if !msg.contains("AlreadyConnected") {
+            return Err(format!("Error al conectar: {}", msg));
+        }
     }
 
     tokio::time::sleep(Duration::from_millis(400)).await;

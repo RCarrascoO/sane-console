@@ -1463,6 +1463,7 @@ fn main() {
             let sf_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
                 vesktop::sync_bridge_if_active();
+                bluetooth::ensure_agent().await;
                 spotifast::ensure_background(&sf_bin).await;
                 sanerec::ensure_background(&sr_bin).await;
                 let mut last_live_id: Option<String> = None;
