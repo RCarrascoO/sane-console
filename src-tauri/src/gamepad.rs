@@ -1,11 +1,16 @@
+use crate::controllers;
 use crate::cursor::{self, CursorController};
 use crate::types::GamepadInfo;
+use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Replay, Ticks};
 use gilrs::{Axis, Button, Event, EventType, GamepadId, Gilrs};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+
+const BATTERY_REFRESH_INTERVAL: Duration = Duration::from_secs(15);
 
 /// Zona muerta del stick izquierdo para navegación por direcciones.
 pub const STICK_DEADZONE: f32 = 0.35;
@@ -41,6 +46,8 @@ pub fn detect_layout(name: &str) -> &'static str {
         .any(|key| lower.contains(key))
     {
         "xbox"
+    } else if lower.contains("pepomote") {
+        "pepomote"
     } else {
         "generic"
     }
@@ -244,18 +251,25 @@ fn collect_controllers(gilrs: &Gilrs) -> Vec<GamepadInfo> {
                     id: raw,
                     name,
                     layout: layout_of_gamepad(&gp).to_string(),
+                    connection: String::new(),
+                    battery_pct: None,
+                    charging: false,
+                    address: None,
                 },
             )
         })
         .collect();
     list.sort_by_key(|(raw, _)| *raw);
-    list.into_iter()
+    let mut out: Vec<GamepadInfo> = list
+        .into_iter()
         .enumerate()
         .map(|(player, (_, mut info))| {
             info.id = player;
             info
         })
-        .collect()
+        .collect();
+    controllers::enrich_controllers(&mut out);
+    out
 }
 
 /// Índice de jugador (0..n, en orden estable de IDs de gilrs) y layout.
@@ -273,6 +287,30 @@ fn player_layout(gilrs: &Gilrs, id: GamepadId) -> (usize, &'static str) {
     (player, layout)
 }
 
+struct IdentifyReq {
+    player_id: usize,
+    reply: mpsc::SyncSender<Result<(), String>>,
+}
+
+pub struct GamepadHandle {
+    pub controllers: Arc<Mutex<Vec<GamepadInfo>>>,
+    identify_tx: Sender<IdentifyReq>,
+}
+
+impl GamepadHandle {
+    pub fn identify(&self, player_id: usize) -> Result<(), String> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.identify_tx
+            .send(IdentifyReq {
+                player_id,
+                reply: tx,
+            })
+            .map_err(|_| "Servicio de mandos no disponible".to_string())?;
+        rx.recv_timeout(Duration::from_secs(2))
+            .map_err(|_| "Tiempo de espera agotado al identificar mando".to_string())?
+    }
+}
+
 struct Runtime<F, G, H> {
     gilrs: Gilrs,
     cursor: Arc<CursorController>,
@@ -282,6 +320,9 @@ struct Runtime<F, G, H> {
     on_input: G,
     on_controllers: H,
     controllers: Arc<Mutex<Vec<GamepadInfo>>>,
+    identify_rx: Receiver<IdentifyReq>,
+    active_effects: Vec<(Instant, Effect)>,
+    last_battery_refresh: Instant,
     pads: HashMap<GamepadId, PadState>,
     ids_buf: Vec<GamepadId>,
     cursor_was_enabled: bool,
@@ -308,11 +349,70 @@ where
 
     fn refresh_controllers(&mut self) {
         let list = collect_controllers(&self.gilrs);
-        *self
+        let mut guard = self
             .controllers
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = list.clone();
-        (self.on_controllers)(list);
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let changed = guard.len() != list.len()
+            || guard.iter().zip(&list).any(|(a, b)| {
+                a.id != b.id
+                    || a.name != b.name
+                    || a.layout != b.layout
+                    || a.connection != b.connection
+                    || a.battery_pct != b.battery_pct
+                    || a.charging != b.charging
+                    || a.address != b.address
+            });
+        *guard = list.clone();
+        drop(guard);
+        if changed {
+            (self.on_controllers)(list);
+        }
+    }
+
+    fn process_identify_requests(&mut self, now: Instant) {
+        self.active_effects.retain(|(expires, _)| now < *expires);
+        while let Ok(req) = self.identify_rx.try_recv() {
+            let mut ids: Vec<GamepadId> = self.gilrs.gamepads().map(|(gid, _)| gid).collect();
+            ids.sort_by_key(|gid| usize::from(*gid));
+            let res = match ids.get(req.player_id).copied() {
+                None => Err(format!("Mando P{} no conectado", req.player_id + 1)),
+                Some(gid) => {
+                    let supported = self
+                        .gilrs
+                        .connected_gamepad(gid)
+                        .map(|gp| gp.is_ff_supported())
+                        .unwrap_or(false);
+                    if !supported {
+                        Err("Este mando no soporta vibración".to_string())
+                    } else {
+                        match EffectBuilder::new()
+                            .add_effect(BaseEffect {
+                                kind: BaseEffectType::Strong { magnitude: 45_000 },
+                                scheduling: Replay {
+                                    play_for: Ticks::from_ms(220),
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            })
+                            .gamepads(&[gid])
+                            .finish(&mut self.gilrs)
+                        {
+                            Ok(effect) => match effect.play() {
+                                Ok(()) => {
+                                    self.active_effects
+                                        .push((now + Duration::from_millis(350), effect));
+                                    Ok(())
+                                }
+                                Err(err) => Err(format!("Error al vibrar: {}", err)),
+                            },
+                            Err(err) => Err(format!("Vibración no soportada: {}", err)),
+                        }
+                    }
+                }
+            };
+            let _ = req.reply.send(res);
+        }
     }
 
     fn reset_cursor_axes(&self) {
@@ -540,7 +640,7 @@ where
 pub struct GamepadService;
 
 impl GamepadService {
-    /// Arranca el hilo dedicado de `gilrs`. Devuelve la lista compartida de mandos.
+    /// Arranca el hilo dedicado de `gilrs`. Devuelve el handle compartido de mandos.
     pub fn start<F, G, H>(
         cursor: Arc<CursorController>,
         muted: Arc<AtomicBool>,
@@ -548,7 +648,7 @@ impl GamepadService {
         on_action: F,
         on_input: G,
         on_controllers: H,
-    ) -> Arc<Mutex<Vec<GamepadInfo>>>
+    ) -> GamepadHandle
     where
         F: Fn(usize, &str, &str) + Send + 'static,
         G: Fn(&str, &str) + Send + 'static,
@@ -556,6 +656,7 @@ impl GamepadService {
     {
         let controllers = Arc::new(Mutex::new(Vec::new()));
         let thread_controllers = controllers.clone();
+        let (identify_tx, identify_rx) = mpsc::channel();
 
         let spawned = thread::Builder::new()
             .name("gamepad-gilrs".to_string())
@@ -569,6 +670,7 @@ impl GamepadService {
                     }
                 };
                 let cursor_was_enabled = cursor.is_enabled();
+                let now = Instant::now();
                 let mut runtime = Runtime {
                     gilrs,
                     cursor,
@@ -578,6 +680,9 @@ impl GamepadService {
                     on_input,
                     on_controllers,
                     controllers: thread_controllers,
+                    identify_rx,
+                    active_effects: Vec::new(),
+                    last_battery_refresh: now,
                     pads: HashMap::new(),
                     ids_buf: Vec::with_capacity(4),
                     cursor_was_enabled,
@@ -590,14 +695,25 @@ impl GamepadService {
                     if let Some(ev) = runtime.gilrs.next_event_blocking(Some(POLL_INTERVAL)) {
                         runtime.handle_event(ev);
                     }
-                    runtime.tick(Instant::now());
+                    let now = Instant::now();
+                    runtime.process_identify_requests(now);
+                    if now.saturating_duration_since(runtime.last_battery_refresh)
+                        >= BATTERY_REFRESH_INTERVAL
+                    {
+                        runtime.last_battery_refresh = now;
+                        runtime.refresh_controllers();
+                    }
+                    runtime.tick(now);
                 }
             });
 
         if let Err(err) = spawned {
             eprintln!("[gamepad] no se pudo crear el hilo de mandos: {}", err);
         }
-        controllers
+        GamepadHandle {
+            controllers,
+            identify_tx,
+        }
     }
 }
 
@@ -635,6 +751,7 @@ mod tests {
         ] {
             assert_eq!(detect_layout(name), "switch", "nombre: {}", name);
         }
+        assert_eq!(detect_layout("PepoMote Virtual Gamepad"), "pepomote");
         for name in ["Logitech F310", "Vendor 1234 Gamepad", ""] {
             assert_eq!(detect_layout(name), "generic", "nombre: {}", name);
         }

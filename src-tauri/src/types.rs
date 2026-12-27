@@ -84,7 +84,15 @@ pub struct NowPlaying {
 pub struct GamepadInfo {
     pub id: usize,
     pub name: String,
-    pub layout: String, // "xbox" | "ps" | "generic"
+    pub layout: String, // "xbox" | "ps" | "switch" | "pepomote" | "generic"
+    #[serde(default)]
+    pub connection: String, // "usb" | "bluetooth" | "virtual" | "unknown"
+    #[serde(default)]
+    pub battery_pct: Option<u8>,
+    #[serde(default)]
+    pub charging: bool,
+    #[serde(default)]
+    pub address: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

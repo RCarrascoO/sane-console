@@ -1,5 +1,6 @@
 import { OnScreenKeyboard } from "./osk.js";
 import { sfx } from "./sfx.js";
+import { createConnectivityController } from "./connectivity.js";
 
 const invoke = window.__TAURI__?.core?.invoke;
 const listen = window.__TAURI__?.event?.listen;
@@ -335,7 +336,9 @@ async function call(cmd, args = {}) {
 const osk = new OnScreenKeyboard({
   onEnter: (text) => {
     const value = text ? text.trim() : "";
-    if (osk.targetInput?.id === "upd-pass-input") {
+    if (osk.targetInput?.id === "wifi-pass-input") {
+      connectivity.onWifiPassOskSubmit(text);
+    } else if (osk.targetInput?.id === "upd-pass-input") {
       $("upd-pass-input").value = text || "";
       requestAnimationFrame(() => focusEl($("btn-upd-start")));
     } else if (osk.targetInput?.id === "dl-query") {
@@ -346,6 +349,11 @@ const osk = new OnScreenKeyboard({
     }
   },
   onClose: () => {},
+});
+
+const connectivity = createConnectivityController({
+  state, osk, sfx, invoke, isTauri, toast, focusEl, setTab,
+  isSuspended: () => consoleSuspended,
 });
 
 function stopDownloadsPolling() {
@@ -398,6 +406,7 @@ function setTab(tab) {
   }
   if (tab === "system") {
     refreshUpdates();
+    connectivity.onTabChanged(tab);
   }
   if (tab === "music" && !state.sfResultsLoaded) {
     searchTracks("", false);
@@ -440,7 +449,7 @@ function primaryForTab(tab = state.tab) {
 }
 
 function focusPrimaryForTab() {
-  if (state.overlayOpen || state.protonModalOpen || state.clipModalOpen || state.updateModalOpen || state.dlGameModalOpen) return;
+  if (state.overlayOpen || state.protonModalOpen || state.clipModalOpen || state.updateModalOpen || state.dlGameModalOpen || state.controllersModalOpen || state.wifiPassModalOpen) return;
   focusEl(primaryForTab());
 }
 
@@ -608,6 +617,7 @@ function renderControllers() {
     d.className = `ctrl-dot${i < count ? " on" : ""}`;
     dots.appendChild(d);
   }
+  connectivity.onControllersChanged(state.controllers);
 }
 
 function renderSession() {
@@ -2553,6 +2563,8 @@ function activeRoot() {
   if (state.dlGameModalOpen) return $("dl-game-modal");
   if (state.clipModalOpen) return $("clip-modal");
   if (state.protonModalOpen) return $("proton-modal");
+  if (state.controllersModalOpen) return $("controllers-modal");
+  if (state.wifiPassModalOpen) return $("wifi-pass-modal");
   if (state.overlayOpen) return $("overlay");
   return document.querySelector(".view.active");
 }
@@ -2741,6 +2753,8 @@ function goBack() {
   if (state.dlGameModalOpen) { closeDlGameModal(true); return; }
   if (state.clipModalOpen) { closeClipModal(true); return; }
   if (state.protonModalOpen) { closeProtonModal(true); return; }
+  if (state.controllersModalOpen) { connectivity.closeControllersModal(true); return; }
+  if (state.wifiPassModalOpen) { connectivity.closeWifiPassModal(true); return; }
   if (state.overlayOpen) { resumeFromOverlay(); return; }
   if (state.tab !== "games") { setTab("games"); return; }
   if (state.filter !== "all") { resetFilter(); return; }
@@ -3148,13 +3162,13 @@ function bindEvents() {
     if (e.key === "F12") { e.preventDefault(); lastInputAt = Date.now(); setOverlay(!state.overlayOpen); return; }
     if (e.key === "F10" && isTauri) { e.preventDefault(); call("sanerec_save_clip"); return; }
     if (e.key === "Escape") { e.preventDefault(); lastInputAt = Date.now(); goBack(); return; }
-    if (e.key === "Tab" && !state.overlayOpen && !state.clipModalOpen && !state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen) {
+    if (e.key === "Tab" && !state.overlayOpen && !state.clipModalOpen && !state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen && !state.controllersModalOpen && !state.wifiPassModalOpen) {
       e.preventDefault();
       lastInputAt = Date.now();
       cycleTab(e.shiftKey ? -1 : 1);
       return;
     }
-    if ((e.key === "x" || e.key === "X") && state.tab === "games" && !state.overlayOpen && !state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen) {
+    if ((e.key === "x" || e.key === "X") && state.tab === "games" && !state.overlayOpen && !state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen && !state.controllersModalOpen && !state.wifiPassModalOpen) {
       $("btn-gamescope").click();
       return;
     }
@@ -3188,7 +3202,7 @@ function bindTauriEvents() {
         setClipVolume(state.clipVolume - 0.1, true);
         return;
       }
-      if (!state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen) { lastInputAt = Date.now(); cycleTab(-1); }
+      if (!state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen && !state.controllersModalOpen && !state.wifiPassModalOpen) { lastInputAt = Date.now(); cycleTab(-1); }
       return;
     }
     if (action === "rb") {
@@ -3197,10 +3211,10 @@ function bindTauriEvents() {
         setClipVolume(state.clipVolume + 0.1, true);
         return;
       }
-      if (!state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen) { lastInputAt = Date.now(); cycleTab(1); }
+      if (!state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen && !state.controllersModalOpen && !state.wifiPassModalOpen) { lastInputAt = Date.now(); cycleTab(1); }
       return;
     }
-    if (action === "x" && state.tab === "games" && !state.overlayOpen && !state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen) {
+    if (action === "x" && state.tab === "games" && !state.overlayOpen && !state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen && !state.controllersModalOpen && !state.wifiPassModalOpen) {
       $("btn-gamescope").click();
       return;
     }
@@ -3215,6 +3229,8 @@ function bindTauriEvents() {
         else el.click();
       } else if (el.id === "upd-pass-input") {
         osk.show(el, el.value, { mask: true, submitLabel: "Confirmar" });
+      } else if (el.id === "wifi-pass-input") {
+        osk.show(el, el.value, { mask: true, submitLabel: "Conectar" });
       } else if (el.id === "sf-query" || el.id === "dl-query") {
         osk.show(el, el.value);
       } else if (el.tagName === "BUTTON" || el.tagName === "INPUT") {

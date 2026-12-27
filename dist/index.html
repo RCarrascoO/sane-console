@@ -54,10 +54,24 @@
             <span id="txt-profile">PC</span>
           </button>
 
-          <div id="ctrl-status" class="ctrl-status" title="Mandos conectados">
+          <button id="ctrl-status" class="ctrl-status" title="Mandos conectados">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="6"/><path d="M8 12h4M10 10v4M15 11h.01M17 13h.01"/></svg>
-            <div id="ctrl-dots" class="ctrl-dots"></div>
-          </div>
+            <span id="ctrl-dots" class="ctrl-dots"></span>
+          </button>
+          <span id="ctrl-bat" class="ctrl-bat hidden"></span>
+
+          <button id="pill-net" type="button" class="status-pill net-pill hidden" title="Red">
+            <span id="pill-net-icon" class="pill-ico" aria-hidden="true"></span>
+            <span id="pill-net-txt">Red</span>
+          </button>
+          <button id="pill-bt" type="button" class="status-pill bt-pill hidden" title="Bluetooth">
+            <span id="pill-bt-icon" class="pill-ico" aria-hidden="true"></span>
+            <span id="pill-bt-txt">BT</span>
+          </button>
+          <button id="pill-bat" type="button" class="status-pill bat-pill hidden" title="Batería">
+            <span id="pill-bat-icon" class="pill-ico" aria-hidden="true"></span>
+            <span id="pill-bat-txt">—</span>
+          </button>
 
           <span id="clock" class="clock tabular-nums">00:00</span>
 
@@ -404,6 +418,10 @@
               <p>Cambia de entorno en caliente sin cortar Sunshine / Moonlight.</p>
             </div>
             <div class="head-actions">
+              <button id="btn-controllers" class="cta-ghost" title="Gestionar mandos conectados">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="6"/><path d="M8 12h4M10 10v4M15 11h.01M17 13h.01"/></svg>
+                <span>Mandos</span>
+              </button>
               <button id="btn-pepomote" class="cta-ghost" title="Abrir PepoMote">
                 <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
                 <span>Abrir PepoMote</span>
@@ -469,6 +487,48 @@
               </div>
             </div>
           </div>
+
+          <section id="sys-connectivity" class="connectivity-section" aria-label="Conectividad">
+            <div class="conn-section-head">
+              <h3>Conectividad</h3>
+              <div id="sys-brightness" class="brightness-box hidden" aria-label="Brillo de pantalla">
+                <span class="brightness-label">Brillo</span>
+                <button id="btn-bright-down" type="button" class="brightness-btn" title="Bajar brillo" aria-label="Bajar brillo">−</button>
+                <span id="sys-bright-pct" class="brightness-pct tabular-nums">—</span>
+                <button id="btn-bright-up" type="button" class="brightness-btn" title="Subir brillo" aria-label="Subir brillo">+</button>
+              </div>
+            </div>
+
+            <div class="conn-grid">
+              <div id="conn-bt-card" class="conn-card">
+                <div class="conn-card-head">
+                  <div>
+                    <h4>Bluetooth</h4>
+                    <small id="bt-adapter-status" class="conn-status">Leyendo…</small>
+                  </div>
+                  <div class="conn-card-actions">
+                    <button id="btn-bt-toggle" type="button" class="cta-ghost conn-mini-btn">…</button>
+                    <button id="btn-bt-scan" type="button" class="cta-ghost conn-mini-btn">Escanear</button>
+                  </div>
+                </div>
+                <div id="bt-list" class="conn-list" role="list" aria-live="polite"></div>
+              </div>
+
+              <div id="conn-wifi-card" class="conn-card">
+                <div class="conn-card-head">
+                  <div>
+                    <h4>Wi-Fi</h4>
+                    <small id="wifi-adapter-status" class="conn-status">Leyendo…</small>
+                  </div>
+                  <div class="conn-card-actions">
+                    <button id="btn-wifi-toggle" type="button" class="cta-ghost conn-mini-btn">…</button>
+                    <button id="btn-wifi-scan" type="button" class="cta-ghost conn-mini-btn">Escanear</button>
+                  </div>
+                </div>
+                <div id="wifi-list" class="conn-list" role="list" aria-live="polite"></div>
+              </div>
+            </div>
+          </section>
 
           <div class="system-bottom">
             <div class="updates-card">
@@ -690,6 +750,52 @@
           <button id="dl-game-validate" class="cta-ghost">Verificar archivos</button>
           <button id="dl-game-uninstall" class="cta-danger">Desinstalar</button>
           <button id="dl-game-close" class="cta-ghost" data-action="close-dl-game">Cerrar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal de Mandos estilo Nintendo Switch -->
+    <div id="controllers-modal" class="controllers-modal hidden" role="dialog" aria-modal="true" aria-label="Mandos">
+      <div class="modal-scrim" data-action="close-controllers"></div>
+      <div class="controllers-card">
+        <div class="proton-head">
+          <div>
+            <h2>Mandos</h2>
+            <small id="controllers-meta" class="clip-modal-meta">0 de 4 ranuras ocupadas</small>
+          </div>
+          <button type="button" class="icon-btn" data-action="close-controllers" aria-label="Cerrar">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div id="controllers-grid" class="controllers-grid"></div>
+        <div class="controllers-actions">
+          <button id="btn-connect-bt-pad" type="button" class="cta-primary">+ Conectar mando Bluetooth</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal de contraseña Wi-Fi -->
+    <div id="wifi-pass-modal" class="proton-modal hidden" role="dialog" aria-modal="true" aria-label="Conectar a Wi-Fi">
+      <div class="modal-scrim" data-action="close-wifi-pass"></div>
+      <div class="proton-card wifi-pass-card">
+        <div class="proton-head">
+          <div>
+            <h2 id="wifi-pass-title">Conectar a Wi-Fi</h2>
+            <small id="wifi-pass-sub" class="clip-modal-meta">Ingresa la contraseña de la red</small>
+          </div>
+          <button type="button" class="icon-btn" data-action="close-wifi-pass" aria-label="Cerrar">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div class="wifi-pass-field">
+          <label for="wifi-pass-input" class="upd-label">Contraseña Wi-Fi</label>
+          <input id="wifi-pass-input" type="password" placeholder="Contraseña de la red" autocomplete="off" />
+          <button id="btn-wifi-pass-osk" type="button" class="cta-ghost">Teclado en pantalla</button>
+        </div>
+        <small id="wifi-pass-error" class="upd-auth-error hidden"></small>
+        <div class="clip-modal-actions wifi-pass-actions">
+          <button id="btn-wifi-pass-connect" type="button" class="cta-primary">Conectar</button>
+          <button type="button" class="cta-ghost" data-action="close-wifi-pass">Cancelar</button>
         </div>
       </div>
     </div>

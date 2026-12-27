@@ -1,13 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+mod bluetooth;
 mod config;
+mod controllers;
 mod cursor;
 mod downloads;
 mod gamepad;
 mod launcher;
 mod library;
 mod modes;
+mod network;
 mod overlay;
 mod proton;
 mod sanerec;
@@ -29,7 +32,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 
 use crate::cursor::CursorController;
-use crate::gamepad::GamepadService;
+use crate::gamepad::{GamepadHandle, GamepadService};
 use crate::launcher::SessionManager;
 use crate::modes::InhibitGuard;
 use crate::overlay::QamOverlay;
@@ -46,6 +49,7 @@ struct AppState {
     sessions: SessionManager,
     cursor: Arc<CursorController>,
     controllers: Arc<StdMutex<Vec<GamepadInfo>>>,
+    gamepad_handle: GamepadHandle,
     /// Cuando true, gilrs ignora botones normales para no controlar la UI detrás del juego.
     gamepad_muted: Arc<AtomicBool>,
     /// Cuando true, el usuario abrió el Menú rápido y el watcher de lanzamiento no roba foco.
@@ -1158,6 +1162,84 @@ async fn spotifast_devices(state: State<'_, AppState>) -> Result<String, String>
 }
 
 #[tauri::command]
+async fn identify_controller(state: State<'_, AppState>, player_id: usize) -> Result<(), String> {
+    state.gamepad_handle.identify(player_id)
+}
+
+#[tauri::command]
+async fn bt_get_state() -> bluetooth::BluetoothState {
+    bluetooth::get_state().await
+}
+
+#[tauri::command]
+async fn bt_set_powered(on: bool) -> Result<bluetooth::BluetoothState, String> {
+    bluetooth::set_powered(on).await
+}
+
+#[tauri::command]
+async fn bt_set_discovery(on: bool) -> Result<bluetooth::BluetoothState, String> {
+    bluetooth::set_discovery(on).await
+}
+
+#[tauri::command]
+async fn bt_connect(address: String) -> Result<bluetooth::BluetoothState, String> {
+    bluetooth::connect_device(address).await
+}
+
+#[tauri::command]
+async fn bt_disconnect(address: String) -> Result<bluetooth::BluetoothState, String> {
+    bluetooth::disconnect_device(address).await
+}
+
+#[tauri::command]
+async fn bt_remove(address: String) -> Result<bluetooth::BluetoothState, String> {
+    bluetooth::remove_device(address).await
+}
+
+#[tauri::command]
+async fn wifi_get_state() -> network::NetworkState {
+    network::get_wifi_state(false).await
+}
+
+#[tauri::command]
+async fn wifi_set_enabled(on: bool) -> Result<network::NetworkState, String> {
+    network::set_wifi_enabled(on).await
+}
+
+#[tauri::command]
+async fn wifi_scan() -> network::NetworkState {
+    network::get_wifi_state(true).await
+}
+
+#[tauri::command]
+async fn wifi_connect(
+    ssid: String,
+    password: Option<String>,
+) -> Result<network::NetworkState, String> {
+    network::wifi_connect(ssid, password).await
+}
+
+#[tauri::command]
+async fn wifi_disconnect() -> Result<network::NetworkState, String> {
+    network::wifi_disconnect().await
+}
+
+#[tauri::command]
+async fn wifi_forget(ssid: String) -> Result<network::NetworkState, String> {
+    network::wifi_forget(ssid).await
+}
+
+#[tauri::command]
+async fn system_indicators() -> network::SystemIndicators {
+    network::read_system_indicators()
+}
+
+#[tauri::command]
+async fn set_brightness(pct: u8) -> Result<u8, String> {
+    network::set_brightness(pct)
+}
+
+#[tauri::command]
 async fn set_cursor_mode(state: State<'_, AppState>, enabled: bool) -> Result<bool, String> {
     state.cursor.set_enabled(enabled);
     Ok(state.cursor.is_enabled())
@@ -1253,7 +1335,7 @@ fn main() {
                 });
             });
 
-            let controllers = GamepadService::start(
+            let gamepad_handle = GamepadService::start(
                 Arc::clone(&cursor),
                 muted_gp,
                 qam_open_gp,
@@ -1360,6 +1442,7 @@ fn main() {
 
             let sf_bin = cfg.paths.spotifast_bin.clone();
             let sr_bin = cfg.paths.sanerec_bin.clone();
+            let controllers = gamepad_handle.controllers.clone();
             app.manage(AppState {
                 cfg,
                 mode: Mutex::new(default_mode),
@@ -1368,6 +1451,7 @@ fn main() {
                 sessions: SessionManager::new(),
                 cursor,
                 controllers,
+                gamepad_handle,
                 gamepad_muted,
                 overlay_active,
                 launch_gen,
@@ -1553,6 +1637,21 @@ fn main() {
             spotifast_devices,
             set_cursor_mode,
             power_action,
+            identify_controller,
+            bt_get_state,
+            bt_set_powered,
+            bt_set_discovery,
+            bt_connect,
+            bt_disconnect,
+            bt_remove,
+            wifi_get_state,
+            wifi_set_enabled,
+            wifi_scan,
+            wifi_connect,
+            wifi_disconnect,
+            wifi_forget,
+            system_indicators,
+            set_brightness,
         ])
         .build(tauri::generate_context!())
         .expect("error building sane-console")
