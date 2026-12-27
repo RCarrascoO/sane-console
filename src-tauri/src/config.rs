@@ -51,6 +51,8 @@ pub fn default_config() -> AppConfig {
                 "run".to_string(),
                 "rocks.shy.VacuumTube".to_string(),
             ],
+            netflix_cmd: vec![],
+            crunchyroll_cmd: vec![],
         },
         gamescope: GamescopeConfig {
             default_width: 1360,

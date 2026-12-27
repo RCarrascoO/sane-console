@@ -160,6 +160,10 @@ pub struct PathsConfig {
     pub vesktop_bin: String,
     pub web_browser_bin: String,
     pub vacuumtube_cmd: Vec<String>,
+    #[serde(default)]
+    pub netflix_cmd: Vec<String>,
+    #[serde(default)]
+    pub crunchyroll_cmd: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

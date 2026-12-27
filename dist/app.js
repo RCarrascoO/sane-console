@@ -1770,8 +1770,19 @@ function renderMedia() {
   grid.innerHTML = "";
   const badges = {
     youtube: "Sin anuncios · SponsorBlock · Joystick nativo",
-    crunchyroll: "Web Kiosk · Cursor por mando automático",
-    netflix: "Web Kiosk · Cursor por mando automático",
+    crunchyroll: {
+      native: "Interfaz TV · Joystick nativo · Perfiles",
+      web: "Web Kiosk · Cursor por mando automático",
+    },
+    netflix: {
+      native: "Interfaz TV 1080p · Joystick nativo",
+      web: "Web Kiosk · Cursor por mando automático",
+    },
+  };
+  const badgeFor = (app) => {
+    const badge = badges[app.id];
+    if (badge && typeof badge === "object") return badge[app.kind] || app.exec;
+    return badge || app.exec;
   };
   for (const app of state.media) {
     const btn = document.createElement("button");
@@ -1784,7 +1795,7 @@ function renderMedia() {
       <div><h2></h2><p></p></div>
     `;
     btn.querySelector("h2").textContent = app.title;
-    btn.querySelector("p").textContent = badges[app.id] || app.exec;
+    btn.querySelector("p").textContent = badgeFor(app);
     btn.addEventListener("click", () => launchMedia(app.id, app.title));
     grid.appendChild(btn);
   }

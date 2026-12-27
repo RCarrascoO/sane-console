@@ -419,6 +419,8 @@ mod tests {
                 vesktop_bin: String::new(),
                 web_browser_bin: String::new(),
                 vacuumtube_cmd: Vec::new(),
+                netflix_cmd: Vec::new(),
+                crunchyroll_cmd: Vec::new(),
             },
             gamescope: GamescopeConfig {
                 default_width: 1360,

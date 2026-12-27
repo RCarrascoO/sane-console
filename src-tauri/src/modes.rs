@@ -247,6 +247,24 @@ pub fn render_active_mode_kdl_for(
             );
             push_rule(
                 &mut out,
+                "VacuumFlix (Netflix) -> primary fullscreen",
+                &[
+                    ("app-id", r"(?i)vacuumflix|netflix"),
+                    ("title", r"(?i)vacuumflix|netflix"),
+                ],
+                &gaming_props,
+            );
+            push_rule(
+                &mut out,
+                "Crunchy Deck (Crunchyroll) -> primary fullscreen",
+                &[
+                    ("app-id", r"(?i)crunchy.?deck|crunchyroll"),
+                    ("title", r"(?i)crunchy.?deck|crunchyroll"),
+                ],
+                &gaming_props,
+            );
+            push_rule(
+                &mut out,
                 "sane-rec -> primary sin forzar fullscreen",
                 &[("app-id", r"(?i)sane-rec")],
                 &[primary_out.as_str()],
@@ -606,6 +624,10 @@ fn is_target_game_app_id(app_id: &str) -> bool {
         || lower.contains("projectdream")
         || lower.contains("project-dream")
         || lower.contains("fortnite")
+        || lower.contains("vacuumflix")
+        || lower.contains("crunchy-deck")
+        || lower.contains("crunchydeck")
+        || lower.contains("crunchyroll")
 }
 
 /// Espera hasta ~90s (120s en Epic) a que arranque el juego/app (ignorando Steam y opcionalmente EGLv2)

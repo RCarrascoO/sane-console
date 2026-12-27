@@ -849,8 +849,67 @@ pub fn scan_all(cfg: &AppConfig) -> Vec<GameEntry> {
     scan_all_with_recent(cfg, &load_recent_games())
 }
 
-/// Apps de medios disponibles: YouTube nativo, Crunchyroll y Netflix en kiosco web.
-pub fn list_media_apps(cfg: &AppConfig) -> Vec<MediaApp> {
+fn detect_native_media_in(
+    configured: &[String],
+    flatpak_desktops: &[PathBuf],
+    apps_dir: &Path,
+    appimage_needles: &[&str],
+    bin_candidates: &[PathBuf],
+) -> Option<(String, Vec<String>)> {
+    if let Some((exec, args)) = configured.split_first() {
+        return Some((expand_tilde(exec), args.to_vec()));
+    }
+
+    for desktop in flatpak_desktops {
+        if !desktop.is_file() {
+            continue;
+        }
+        if let Some(app_id) = desktop.file_stem().and_then(|s| s.to_str()) {
+            return Some((
+                "flatpak".to_string(),
+                vec!["run".to_string(), app_id.to_string()],
+            ));
+        }
+    }
+
+    if apps_dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(apps_dir) {
+            let mut files: Vec<PathBuf> = entries
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.is_file())
+                .collect();
+            files.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+            for path in files {
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                let lower = name.to_ascii_lowercase();
+                if lower.ends_with(".appimage")
+                    && appimage_needles.iter().any(|needle| lower.contains(needle))
+                {
+                    return Some((path.to_string_lossy().into_owned(), Vec::new()));
+                }
+            }
+        }
+    }
+
+    for candidate in bin_candidates {
+        if candidate.is_file() {
+            return Some((candidate.to_string_lossy().into_owned(), Vec::new()));
+        }
+    }
+
+    None
+}
+
+/// Apps de medios disponibles: YouTube nativo, Crunchyroll y Netflix con
+/// autodetección de clientes nativos y fallback a kiosco web.
+pub fn list_media_apps_in(
+    cfg: &AppConfig,
+    apps_dir: &Path,
+    flatpak_dirs: &[PathBuf],
+    bin_dirs: &[PathBuf],
+) -> Vec<MediaApp> {
     let mut apps = Vec::new();
 
     if let Some((exec, args)) = cfg.paths.vacuumtube_cmd.split_first() {
@@ -865,21 +924,105 @@ pub fn list_media_apps(cfg: &AppConfig) -> Vec<MediaApp> {
     }
 
     let web = cfg.paths.web_browser_bin.clone();
-    for (id, title, url) in [
-        ("crunchyroll", "Crunchyroll", "https://www.crunchyroll.com"),
-        ("netflix", "Netflix", "https://www.netflix.com"),
-    ] {
+    let bin_candidates = |names: &[&str]| -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for name in names {
+            for dir in bin_dirs {
+                out.push(dir.join(name));
+            }
+        }
+        out
+    };
+
+    // Crunchyroll: Crunchy Deck / crunchyroll-linux con fallback web.
+    let crunchy_cfg = &cfg.paths.crunchyroll_cmd;
+    let crunchy_bins = bin_candidates(&["crunchy-deck", "crunchyroll-linux"]);
+    if let Some((exec, args)) = detect_native_media_in(
+        crunchy_cfg,
+        &[],
+        apps_dir,
+        &["crunchy-deck", "crunchydeck", "crunchyroll"],
+        &crunchy_bins,
+    ) {
+        let lower = exec.to_ascii_lowercase();
+        let title = if lower.contains("crunchy-deck") || lower.contains("crunchydeck") {
+            "Crunchyroll (Crunchy Deck)"
+        } else {
+            "Crunchyroll (TV)"
+        };
         apps.push(MediaApp {
-            id: id.to_string(),
+            id: "crunchyroll".to_string(),
             title: title.to_string(),
+            kind: "native".to_string(),
+            exec,
+            args,
+            url: None,
+        });
+    } else {
+        apps.push(MediaApp {
+            id: "crunchyroll".to_string(),
+            title: "Crunchyroll".to_string(),
             kind: "web".to_string(),
             exec: web.clone(),
-            args: vec!["--kiosk".to_string(), url.to_string()],
-            url: Some(url.to_string()),
+            args: vec![
+                "--kiosk".to_string(),
+                "https://www.crunchyroll.com".to_string(),
+            ],
+            url: Some("https://www.crunchyroll.com".to_string()),
+        });
+    }
+
+    // Netflix: VacuumFlix (Flatpak/AppImage/bin) con fallback web.
+    let netflix_cfg = &cfg.paths.netflix_cmd;
+    let netflix_desktops: Vec<PathBuf> = flatpak_dirs
+        .iter()
+        .map(|dir| dir.join("io.vacuumflix.Vacuumflix.desktop"))
+        .collect();
+    let netflix_bins = bin_candidates(&["vacuumflix"]);
+    if let Some((exec, args)) = detect_native_media_in(
+        netflix_cfg,
+        &netflix_desktops,
+        apps_dir,
+        &["vacuumflix", "netflix-tv"],
+        &netflix_bins,
+    ) {
+        apps.push(MediaApp {
+            id: "netflix".to_string(),
+            title: "Netflix (VacuumFlix)".to_string(),
+            kind: "native".to_string(),
+            exec,
+            args,
+            url: None,
+        });
+    } else {
+        apps.push(MediaApp {
+            id: "netflix".to_string(),
+            title: "Netflix".to_string(),
+            kind: "web".to_string(),
+            exec: web,
+            args: vec!["--kiosk".to_string(), "https://www.netflix.com".to_string()],
+            url: Some("https://www.netflix.com".to_string()),
         });
     }
 
     apps
+}
+
+/// Apps de medios disponibles usando las rutas reales del sistema.
+pub fn list_media_apps(cfg: &AppConfig) -> Vec<MediaApp> {
+    let apps_dir = PathBuf::from(expand_tilde("~/Applications"));
+    let flatpak_dirs = vec![
+        PathBuf::from(expand_tilde(
+            "~/.local/share/flatpak/exports/share/applications",
+        )),
+        PathBuf::from("/var/lib/flatpak/exports/share/applications"),
+    ];
+    let bin_dirs = vec![
+        PathBuf::from(expand_tilde("~/.local/bin")),
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/usr/bin"),
+    ];
+    list_media_apps_in(cfg, &apps_dir, &flatpak_dirs, &bin_dirs)
 }
 
 #[cfg(test)]
@@ -934,6 +1077,8 @@ mod tests {
                     "run".to_string(),
                     "rocks.shy.VacuumTube".to_string(),
                 ],
+                netflix_cmd: Vec::new(),
+                crunchyroll_cmd: Vec::new(),
             },
             gamescope: GamescopeConfig {
                 default_width: 1360,
@@ -1271,7 +1416,8 @@ ISOPath5 = /no/debe/salir
     #[test]
     fn media_apps_are_listed() {
         let cfg = base_config();
-        let apps = list_media_apps(&cfg);
+        let empty_apps = temp_dir("media-empty");
+        let apps = list_media_apps_in(&cfg, &empty_apps, &[], &[]);
         assert_eq!(apps.len(), 3);
         assert_eq!(apps[0].id, "youtube");
         assert_eq!(apps[0].title, "YouTube (VacuumTube)");
@@ -1298,6 +1444,79 @@ ISOPath5 = /no/debe/salir
         assert_eq!(apps[2].id, "netflix");
         assert_eq!(apps[2].url.as_deref(), Some("https://www.netflix.com"));
         assert_eq!(apps[2].args[0], "--kiosk");
+        let _ = fs::remove_dir_all(&empty_apps);
+    }
+
+    #[test]
+    fn media_apps_autodetect_native_clients() {
+        let root = temp_dir("media-native");
+        let apps_dir = root.join("Applications");
+        let flatpak_dir = root.join("flatpak");
+        fs::create_dir_all(&apps_dir).unwrap();
+        touch(&apps_dir.join("CrunchyDeck-1.0.AppImage"));
+        touch(&apps_dir.join("CrunchyDeck-2.0.AppImage"));
+        touch(&apps_dir.join("otra-cosa.AppImage"));
+        touch(&flatpak_dir.join("io.vacuumflix.Vacuumflix.desktop"));
+
+        let cfg = base_config();
+        let apps = list_media_apps_in(&cfg, &apps_dir, &[flatpak_dir.clone()], &[]);
+        assert_eq!(apps.len(), 3);
+
+        let crunchy = &apps[1];
+        assert_eq!(crunchy.id, "crunchyroll");
+        assert_eq!(crunchy.title, "Crunchyroll (Crunchy Deck)");
+        assert_eq!(crunchy.kind, "native");
+        assert!(crunchy.exec.ends_with("CrunchyDeck-2.0.AppImage"));
+        assert!(crunchy.args.is_empty());
+        assert_eq!(crunchy.url, None);
+
+        let netflix = &apps[2];
+        assert_eq!(netflix.id, "netflix");
+        assert_eq!(netflix.title, "Netflix (VacuumFlix)");
+        assert_eq!(netflix.kind, "native");
+        assert_eq!(netflix.exec, "flatpak");
+        assert_eq!(
+            netflix.args,
+            vec!["run".to_string(), "io.vacuumflix.Vacuumflix".to_string()]
+        );
+        assert_eq!(netflix.url, None);
+
+        // Override explícito por config tiene prioridad.
+        let mut cfg = base_config();
+        cfg.paths.crunchyroll_cmd = vec!["crunchy-deck".to_string(), "--tv".to_string()];
+        cfg.paths.netflix_cmd = vec!["~/bin/vacuumflix".to_string(), "--fullscreen".to_string()];
+        let apps = list_media_apps_in(&cfg, &apps_dir, &[flatpak_dir.clone()], &[]);
+        let crunchy = &apps[1];
+        assert_eq!(crunchy.title, "Crunchyroll (Crunchy Deck)");
+        assert_eq!(crunchy.kind, "native");
+        assert_eq!(crunchy.exec, "crunchy-deck");
+        assert_eq!(crunchy.args, vec!["--tv".to_string()]);
+        let netflix = &apps[2];
+        assert_eq!(netflix.title, "Netflix (VacuumFlix)");
+        assert_eq!(netflix.kind, "native");
+        assert_eq!(netflix.exec, expand_tilde("~/bin/vacuumflix"));
+        assert_eq!(netflix.args, vec!["--fullscreen".to_string()]);
+        assert_eq!(netflix.url, None);
+
+        // Binario en PATH de usuario sin AppImage -> título TV nativo.
+        let bin_dir = root.join("bin");
+        touch(&bin_dir.join("crunchyroll-linux"));
+        let cfg = base_config();
+        let apps = list_media_apps_in(&cfg, &empty_dir(&root), &[], &[bin_dir]);
+        assert_eq!(apps[1].title, "Crunchyroll (TV)");
+        assert_eq!(apps[1].kind, "native");
+        assert_eq!(
+            apps[1].exec,
+            root.join("bin/crunchyroll-linux").to_string_lossy()
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn empty_dir(root: &Path) -> PathBuf {
+        let dir = root.join("vacia");
+        fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     #[test]
