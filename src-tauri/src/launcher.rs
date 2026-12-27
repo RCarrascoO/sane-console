@@ -298,8 +298,49 @@ fn silent_command(program: &str, args: &[String]) -> Command {
     cmd
 }
 
+fn is_appimage_path(program: &str) -> bool {
+    program.to_ascii_lowercase().ends_with(".appimage")
+}
+
+fn has_libfuse2() -> bool {
+    [
+        "/usr/lib/libfuse.so.2",
+        "/usr/lib64/libfuse.so.2",
+        "/lib/x86_64-linux-gnu/libfuse.so.2",
+        "/usr/lib/x86_64-linux-gnu/libfuse.so.2",
+    ]
+    .iter()
+    .any(|p| Path::new(p).exists())
+}
+
+fn appimage_needs_extract_and_run(program: &str, fuse2_present: bool) -> bool {
+    is_appimage_path(program) && !fuse2_present
+}
+
+fn extra_appimage_args(program: &str, args: &[String], extract_and_run: bool) -> Vec<String> {
+    if !extract_and_run {
+        return vec![];
+    }
+    let lower = program.to_lowercase();
+    let is_crunchy = lower.contains("crunchy-deck")
+        || lower.contains("crunchydeck")
+        || lower.contains("crunchyroll");
+    if is_crunchy && !args.iter().any(|a| a == "--no-sandbox") {
+        vec!["--no-sandbox".to_string()]
+    } else {
+        vec![]
+    }
+}
+
 fn spawn_silent(program: &str, args: &[String]) -> Result<Child, std::io::Error> {
-    silent_command(program, args).spawn()
+    let extract_and_run = appimage_needs_extract_and_run(program, has_libfuse2());
+    let mut cmd = silent_command(program, args);
+    if extract_and_run {
+        cmd.env("APPIMAGE_EXTRACT_AND_RUN", "1");
+        let extra = extra_appimage_args(program, args, extract_and_run);
+        cmd.args(extra);
+    }
+    cmd.spawn()
 }
 
 fn in_path(bin: &str) -> bool {
@@ -504,5 +545,37 @@ mod tests {
     fn pepomote_and_scope_helpers_do_not_panic() {
         assert!(in_path("sh") || in_path("/bin/sh"));
         assert!(!in_path("binario-que-no-existe-sane-console"));
+    }
+
+    #[test]
+    fn appimage_extract_and_run_detection() {
+        assert!(is_appimage_path("/opt/crunchy-deck.AppImage"));
+        assert!(is_appimage_path("/opt/foo.appimage"));
+        assert!(!is_appimage_path("/usr/bin/netflix"));
+
+        assert!(appimage_needs_extract_and_run("/opt/crunchy-deck.AppImage", false));
+        assert!(!appimage_needs_extract_and_run("/opt/crunchy-deck.AppImage", true));
+        assert!(!appimage_needs_extract_and_run("/usr/bin/netflix", false));
+    }
+
+    #[test]
+    fn crunchy_appimage_without_fuse_gets_no_sandbox() {
+        let empty: Vec<String> = vec![];
+        assert_eq!(
+            extra_appimage_args("/opt/crunchy-deck.AppImage", &empty, true),
+            vec!["--no-sandbox".to_string()]
+        );
+        assert_eq!(
+            extra_appimage_args("/opt/CrunchyDeck.AppImage", &empty, true),
+            vec!["--no-sandbox".to_string()]
+        );
+        assert_eq!(
+            extra_appimage_args("/opt/crunchyroll.AppImage", &empty, true),
+            vec!["--no-sandbox".to_string()]
+        );
+        let with_flag = vec!["--no-sandbox".to_string()];
+        assert!(extra_appimage_args("/opt/crunchy-deck.AppImage", &with_flag, true).is_empty());
+        assert!(extra_appimage_args("/opt/crunchy-deck.AppImage", &empty, false).is_empty());
+        assert!(extra_appimage_args("/opt/otra.AppImage", &empty, true).is_empty());
     }
 }

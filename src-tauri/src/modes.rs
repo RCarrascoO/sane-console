@@ -625,6 +625,7 @@ fn is_target_game_app_id(app_id: &str) -> bool {
         || lower.contains("project-dream")
         || lower.contains("fortnite")
         || lower.contains("vacuumflix")
+        || lower.contains("netflix")
         || lower.contains("crunchy-deck")
         || lower.contains("crunchydeck")
         || lower.contains("crunchyroll")
@@ -1501,5 +1502,12 @@ mod tests {
             find_epic_game_window(&with_generic, &[6]),
             Some((8, "FortniteClient-Win64-Shipping.exe".to_string()))
         );
+    }
+
+    #[test]
+    fn target_game_app_ids_include_vacuumflix_netflix_and_crunchy() {
+        assert!(is_target_game_app_id("netflix"));
+        assert!(is_target_game_app_id("vacuumflix"));
+        assert!(is_target_game_app_id("crunchy-deck"));
     }
 }
