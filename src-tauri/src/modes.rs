@@ -1149,6 +1149,7 @@ pub async fn power_action(action: &str) -> Result<(), String> {
     match action {
         "reboot" => run("systemctl", &["reboot"]).await.map(|_| ()),
         "poweroff" => run("systemctl", &["poweroff"]).await.map(|_| ()),
+        "suspend" => run("systemctl", &["suspend"]).await.map(|_| ()),
         "quit" => Ok(()),
         other => Err(format!("acción de energía desconocida: {other}")),
     }

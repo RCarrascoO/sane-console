@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audio;
 mod config;
 mod cursor;
 mod downloads;
@@ -82,10 +83,11 @@ async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String 
         },
     };
     let profile = *state.profile.lock().await;
-    let (np, rec, vs) = tokio::join!(
+    let (np, rec, vs, sys_audio) = tokio::join!(
         spotifast::get_status_mpris_only(),
         sanerec::get_status(&state.cfg.paths.sanerec_bin),
         vesktop::get_state(),
+        audio::get_state(),
     );
     let sf_track = if np.available && !np.title.is_empty() {
         if np.artist.is_empty() {
@@ -113,6 +115,13 @@ async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String 
         "recMaxMemoryMb": rec.max_memory_mb,
         "recRamMb": rec.ram_usage_mb,
         "recElapsedSecs": rec.recording_elapsed_secs,
+        "recCaptureDesktop": rec.capture_desktop,
+        "recCaptureMic": rec.capture_mic,
+        "sysAudioAvailable": sys_audio.available,
+        "sysVolPct": sys_audio.volume_pct,
+        "sysMuted": sys_audio.muted,
+        "sysSinkLabel": sys_audio.default_sink_label,
+        "sysSinkCount": sys_audio.sinks.len(),
         "vesktopConnected": vs.bridge_connected,
         "vesktopInVoice": vs.in_voice,
         "vesktopChannel": vs.channel_name,
@@ -227,6 +236,47 @@ async fn handle_qam_action(app: AppHandle, action: String) {
                 Err(err) => {
                     state.qam.show_toast("Error sane-rec", &err, "error").await;
                 }
+            }
+            let json = build_qam_json(&state, None).await;
+            state.qam.set_state(&json).await;
+        }
+        "rec-toggle-desktop" | "rec-toggle-mic" => {
+            let bin = &state.cfg.paths.sanerec_bin;
+            let cur = sanerec::get_status(bin).await;
+            let res = if action == "rec-toggle-desktop" {
+                sanerec::set_capture_desktop(bin, !cur.capture_desktop).await
+            } else {
+                sanerec::set_capture_mic(bin, !cur.capture_mic).await
+            };
+            match res {
+                Ok(res) => {
+                    let _ = app.emit("sanerec-changed", &res.status);
+                }
+                Err(err) => {
+                    state.qam.show_toast("sane-rec", &err, "error").await;
+                }
+            }
+            let json = build_qam_json(&state, None).await;
+            state.qam.set_state(&json).await;
+        }
+        "sys-vol-down" | "sys-vol-up" => {
+            let delta = if action == "sys-vol-down" { -5 } else { 5 };
+            if let Err(err) = audio::change_volume(delta).await {
+                state.qam.show_toast("Audio", &err, "error").await;
+            }
+            let json = build_qam_json(&state, None).await;
+            state.qam.set_state(&json).await;
+        }
+        "sys-mute" => {
+            if let Err(err) = audio::toggle_mute().await {
+                state.qam.show_toast("Audio", &err, "error").await;
+            }
+            let json = build_qam_json(&state, None).await;
+            state.qam.set_state(&json).await;
+        }
+        "sys-sink-next" => {
+            if let Err(err) = audio::cycle_sink().await {
+                state.qam.show_toast("Audio", &err, "error").await;
             }
             let json = build_qam_json(&state, None).await;
             state.qam.set_state(&json).await;
@@ -355,6 +405,11 @@ async fn handle_qam_action(app: AppHandle, action: String) {
             let mut inhibit = state.inhibit.lock().await;
             let _ = modes::apply_mode(target, profile, &state.cfg, &mut inhibit).await;
             app.exit(0);
+        }
+        "suspend" => {
+            state.qam.close_panel().await;
+            state.overlay_active.store(false, Ordering::SeqCst);
+            let _ = modes::power_action("suspend").await;
         }
         "reboot" | "poweroff" | "quit" => {
             state.qam.stop();
@@ -662,6 +717,48 @@ async fn sanerec_set_max_memory(
     let res = sanerec::set_max_memory(&state.cfg.paths.sanerec_bin, mb).await?;
     let _ = app.emit("sanerec-changed", &res.status);
     Ok(res)
+}
+
+#[tauri::command]
+async fn sanerec_set_capture_desktop(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<sanerec::SaneRecActionResult, String> {
+    let res = sanerec::set_capture_desktop(&state.cfg.paths.sanerec_bin, enabled).await?;
+    let _ = app.emit("sanerec-changed", &res.status);
+    Ok(res)
+}
+
+#[tauri::command]
+async fn sanerec_set_capture_mic(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<sanerec::SaneRecActionResult, String> {
+    let res = sanerec::set_capture_mic(&state.cfg.paths.sanerec_bin, enabled).await?;
+    let _ = app.emit("sanerec-changed", &res.status);
+    Ok(res)
+}
+
+#[tauri::command]
+async fn audio_status() -> Result<audio::SystemAudioState, String> {
+    Ok(audio::get_state().await)
+}
+
+#[tauri::command]
+async fn audio_change_volume(delta_pct: i32) -> Result<audio::SystemAudioState, String> {
+    audio::change_volume(delta_pct).await
+}
+
+#[tauri::command]
+async fn audio_toggle_mute() -> Result<audio::SystemAudioState, String> {
+    audio::toggle_mute().await
+}
+
+#[tauri::command]
+async fn audio_cycle_sink() -> Result<audio::SystemAudioState, String> {
+    audio::cycle_sink().await
 }
 
 #[tauri::command]
@@ -1411,6 +1508,12 @@ fn main() {
             sanerec_toggle_replay,
             sanerec_set_duration,
             sanerec_set_max_memory,
+            sanerec_set_capture_desktop,
+            sanerec_set_capture_mic,
+            audio_status,
+            audio_change_volume,
+            audio_toggle_mute,
+            audio_cycle_sink,
             sanerec_list_clips,
             sanerec_delete_clip,
             sanerec_copy_clip,

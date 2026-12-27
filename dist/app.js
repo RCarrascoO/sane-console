@@ -205,6 +205,7 @@ const state = {
     ram_usage_mb: 0,
     active_profile: "",
     output_dir: "",
+    capture_desktop: true,
     capture_mic: false,
   },
   clips: [],
@@ -801,11 +802,22 @@ function renderSanerecStatus() {
       : "Discord";
   }
 
-  for (const id of ["btn-rec-save", "btn-rec-record", "btn-rec-replay", "btn-rec-open"]) {
+  for (const id of ["btn-rec-save", "btn-rec-record", "btn-rec-replay", "btn-rec-open", "btn-rec-desktop", "btn-rec-mic"]) {
     const el = $(id);
     if (el) el.disabled = notInstalled;
   }
   document.querySelectorAll(".dur-chip").forEach((b) => { b.disabled = notInstalled; });
+
+  const capDesktop = r.capture_desktop !== false;
+  const capMic = Boolean(r.capture_mic);
+  if ($("btn-rec-desktop")) {
+    $("btn-rec-desktop").textContent = `Audio clip: ${capDesktop ? "ON" : "OFF"}`;
+    $("btn-rec-desktop").classList.toggle("active", capDesktop);
+  }
+  if ($("btn-rec-mic")) {
+    $("btn-rec-mic").textContent = `Mic clip: ${capMic ? "ON" : "OFF"}`;
+    $("btn-rec-mic").classList.toggle("active", capMic);
+  }
 
   const dur = r.duration_secs || 30;
   const buf = r.current_buffer_secs || 0;
@@ -2804,6 +2816,14 @@ function bindEvents() {
     if (res?.status) { state.rec = res.status; renderSanerecStatus(); toast(res.message); }
   });
   $("btn-rec-open")?.addEventListener("click", () => call("sanerec_open_app"));
+  $("btn-rec-desktop")?.addEventListener("click", async () => {
+    const res = await call("sanerec_set_capture_desktop", { enabled: !(state.rec?.capture_desktop !== false) });
+    if (res?.status) { state.rec = res.status; renderSanerecStatus(); toast(res.message || "Captura de escritorio actualizada"); }
+  });
+  $("btn-rec-mic")?.addEventListener("click", async () => {
+    const res = await call("sanerec_set_capture_mic", { enabled: !state.rec?.capture_mic });
+    if (res?.status) { state.rec = res.status; renderSanerecStatus(); toast(res.message || "Captura de micrófono actualizada"); }
+  });
   document.querySelectorAll("[data-clip-filter]").forEach((c) => {
     c.addEventListener("click", () => {
       state.clipFilter = c.dataset.clipFilter;

@@ -16,11 +16,14 @@ ShellRoot {
     property bool sfPlaying: false
     property string sfTrack: ""
     property int sfVolPct: 100
+    property string pendingConfirmId: ""
 
     // Estado vivo de sane-rec
     property bool recAvailable: false
     property bool recRunning: false
     property bool recRecording: false
+    property bool recCaptureDesktop: true
+    property bool recCaptureMic: false
     property int recDurationSecs: 30
     property int recBufferSecs: 0
     property int recMaxMemoryMb: 150
@@ -33,6 +36,13 @@ ShellRoot {
     property string vesktopChannel: ""
     property bool vesktopMute: false
     property bool vesktopDeaf: false
+
+    // Audio del sistema
+    property bool sysAudioAvailable: true
+    property int sysVolPct: 50
+    property bool sysMuted: false
+    property string sysSinkLabel: ""
+    property int sysSinkCount: 1
 
     // Toast estilo Nintendo Switch (arriba-izquierda)
     property bool toastVisible: false
@@ -47,22 +57,26 @@ ShellRoot {
         [0],
         [1, 2, 11, 12],
         [3, 13],
-        [4, 5, 6, 14],
-        [7, 8, 15, 16, 17],
-        [9, 10]
+        [18, 19, 20, 21, 22],
+        [4, 5, 6, 23],
+        [7, 8, 14],
+        [9, 10, 24, 15, 16, 17]
     ]
 
     readonly property var narrowRows: [
         [0],
         [1, 2],
         [3],
+        [18, 19],
         [4, 5, 6],
         [7, 8],
         [9, 10],
         [11, 12],
         [13],
+        [20, 21, 22],
+        [23],
         [14],
-        [15, 16, 17]
+        [24, 15, 16, 17]
     ]
 
     function formatElapsed(secs) {
@@ -90,7 +104,7 @@ ShellRoot {
         return "#C9A9F0";
     }
 
-    // Lista dinámica de elementos navegables en el QAM (índices 0..17)
+    // Lista dinámica de elementos navegables en el QAM (índices 0..24)
     readonly property var items: [
         { id: "resume",            label: "Volver a " + root.gameTitle,                                                                  tone: "primary" },
         { id: "rec-save",          label: saveClipLabel(),                                                                               tone: "grape" },
@@ -105,14 +119,29 @@ ShellRoot {
         { id: "sf-vol-up",         label: "Vol +5% (" + root.sfVolPct + "%)",                                                            tone: "neutral" },
         { id: "profile",           label: "Submodo: " + root.profileLabel,                                                               tone: "neutral" },
         { id: "cursor",            label: "Cursor mando: " + (root.cursorOn ? "ON" : "OFF"),                                             tone: "neutral" },
-        { id: "close-session",     label: "Cerrar juego / app actual",                                                                   tone: "danger" },
+        { id: "close-session",     label: root.pendingConfirmId === "close-session" ? "¿Confirmar?" : "Cerrar juego / app actual",       tone: "danger" },
         { id: "mode-all",          label: "Cambiar a ALL (Escritorio)",                                                                  tone: "neutral" },
-        { id: "reboot",            label: "Reiniciar",                                                                                   tone: "neutral" },
-        { id: "poweroff",          label: "Apagar",                                                                                      tone: "danger" },
-        { id: "quit",              label: "Salir",                                                                                       tone: "neutral" }
+        { id: "reboot",            label: root.pendingConfirmId === "reboot" ? "¿Confirmar?" : "Reiniciar",                               tone: root.pendingConfirmId === "reboot" ? "danger" : "neutral" },
+        { id: "poweroff",          label: root.pendingConfirmId === "poweroff" ? "¿Confirmar?" : "Apagar",                               tone: "danger" },
+        { id: "quit",              label: "Salir",                                                                                       tone: "neutral" },
+        { id: "rec-toggle-desktop", label: root.recCaptureDesktop ? "Audio clip: ON" : "Audio clip: OFF",                                 tone: root.recCaptureDesktop ? "mint" : "danger" },
+        { id: "rec-toggle-mic",     label: root.recCaptureMic ? "Mic clip: ON" : "Mic clip: OFF",                                         tone: root.recCaptureMic ? "mint" : "neutral" },
+        { id: "sys-vol-down",       label: "Vol −5%",                                                                                     tone: "neutral" },
+        { id: "sys-mute",           label: root.sysMuted ? "MUTE (" + root.sysVolPct + "%)" : ("Vol " + root.sysVolPct + "%"),             tone: root.sysMuted ? "danger" : "neutral" },
+        { id: "sys-vol-up",         label: "Vol +5%",                                                                                     tone: "neutral" },
+        { id: "sys-sink-next",      label: root.sysSinkLabel.length > 0 ? ("Salida: " + root.sysSinkLabel) : "Cambiar salida",           tone: "neutral" },
+        { id: "suspend",            label: "Suspender",                                                                                   tone: "neutral" }
     ]
 
     function emitAction(actionId) {
+        if (["close-session", "reboot", "poweroff"].indexOf(actionId) >= 0) {
+            if (root.pendingConfirmId !== actionId) {
+                root.pendingConfirmId = actionId;
+                console.log("SANE_QAM_SFX:move");
+                return;
+            }
+        }
+        root.pendingConfirmId = "";
         if (actionId !== "resume") console.log("SANE_QAM_SFX:confirm");
         console.log("SANE_QAM_ACTION:" + actionId);
     }
@@ -130,6 +159,8 @@ ShellRoot {
             if (typeof s.recAvailable === "boolean") root.recAvailable = s.recAvailable;
             if (typeof s.recRunning === "boolean") root.recRunning = s.recRunning;
             if (typeof s.recRecording === "boolean") root.recRecording = s.recRecording;
+            if (typeof s.recCaptureDesktop === "boolean") root.recCaptureDesktop = s.recCaptureDesktop;
+            if (typeof s.recCaptureMic === "boolean") root.recCaptureMic = s.recCaptureMic;
             if (typeof s.recDurationSecs === "number") root.recDurationSecs = Math.round(s.recDurationSecs);
             if (typeof s.recBufferSecs === "number") root.recBufferSecs = Math.round(s.recBufferSecs);
             if (typeof s.recMaxMemoryMb === "number") root.recMaxMemoryMb = Math.round(s.recMaxMemoryMb);
@@ -140,6 +171,11 @@ ShellRoot {
             if (typeof s.vesktopChannel === "string") root.vesktopChannel = s.vesktopChannel;
             if (typeof s.vesktopMute === "boolean") root.vesktopMute = s.vesktopMute;
             if (typeof s.vesktopDeaf === "boolean") root.vesktopDeaf = s.vesktopDeaf;
+            if (typeof s.sysAudioAvailable === "boolean") root.sysAudioAvailable = s.sysAudioAvailable;
+            if (typeof s.sysVolPct === "number") root.sysVolPct = Math.round(s.sysVolPct);
+            if (typeof s.sysMuted === "boolean") root.sysMuted = s.sysMuted;
+            if (typeof s.sysSinkLabel === "string") root.sysSinkLabel = s.sysSinkLabel;
+            if (typeof s.sysSinkCount === "number") root.sysSinkCount = Math.round(s.sysSinkCount);
         } catch (e) {
             console.log("SANE_QAM_ERR:" + e);
         }
@@ -152,6 +188,7 @@ ShellRoot {
     function handleNav(action) {
         if (!root.open) return;
         const prevIdx = root.selectedIndex;
+        if (action !== "confirm") root.pendingConfirmId = "";
         const rows = activeMatrix();
         let rIdx = -1;
         let cIdx = -1;
@@ -220,6 +257,7 @@ ShellRoot {
         function openPanel(stateJson: string) {
             root.applyStateJson(stateJson);
             root.selectedIndex = 0;
+            root.pendingConfirmId = "";
             root.open = true;
             console.log("SANE_QAM_STATE:OPEN");
         }
@@ -229,6 +267,7 @@ ShellRoot {
         }
 
         function closePanel() {
+            root.pendingConfirmId = "";
             root.open = false;
             console.log("SANE_QAM_STATE:CLOSED");
         }
@@ -499,6 +538,12 @@ ShellRoot {
                                 QamBtn { idx: 2; compact: true }
                             }
                             QamBtn { idx: 3; compact: true }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                QamBtn { idx: 18; compact: true }
+                                QamBtn { idx: 19; compact: true }
+                            }
 
                             Text {
                                 text: "Voz · Vesktop"
@@ -562,6 +607,23 @@ ShellRoot {
                             QamBtn { idx: 13; compact: true }
 
                             Text {
+                                text: "Audio del sistema"
+                                color: "#B3ACBE"
+                                font.pixelSize: 11
+                                font.bold: true
+                                Layout.topMargin: 4
+                                Layout.leftMargin: 4
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                QamBtn { idx: 20; compact: true }
+                                QamBtn { idx: 21; compact: true }
+                                QamBtn { idx: 22; compact: true }
+                            }
+                            QamBtn { idx: 23; compact: true }
+
+                            Text {
                                 text: "Sistema y energía"
                                 color: "#B3ACBE"
                                 font.pixelSize: 11
@@ -573,6 +635,7 @@ ShellRoot {
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 6
+                                QamBtn { idx: 24; compact: true }
                                 QamBtn { idx: 15; compact: true }
                                 QamBtn { idx: 16; compact: true }
                                 QamBtn { idx: 17; compact: true }

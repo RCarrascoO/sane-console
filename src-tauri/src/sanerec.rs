@@ -18,6 +18,10 @@ fn default_discord_target_mb() -> u32 {
     20
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SaneRecStatus {
     pub available: bool,
@@ -34,6 +38,8 @@ pub struct SaneRecStatus {
     pub output_dir: String,
     #[serde(default)]
     pub capture_mic: bool,
+    #[serde(default = "default_true")]
+    pub capture_desktop: bool,
     #[serde(default = "default_discord_target_mb")]
     pub discord_target_mb: u32,
 }
@@ -53,6 +59,7 @@ impl Default for SaneRecStatus {
             active_profile: String::new(),
             output_dir: String::new(),
             capture_mic: false,
+            capture_desktop: true,
             discord_target_mb: default_discord_target_mb(),
         }
     }
@@ -235,6 +242,10 @@ pub fn parse_status_json(data: &Value) -> SaneRecStatus {
             .get("capture_mic")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        capture_desktop: data
+            .get("capture_desktop")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
         discord_target_mb: data
             .get("discord_target_mb")
             .and_then(Value::as_u64)
@@ -497,6 +508,62 @@ pub async fn set_max_memory(bin: &str, mb: u32) -> Result<SaneRecActionResult, S
     let message = resp
         .message
         .unwrap_or_else(|| format!("Límite de RAM fijado a {clamped} MB"));
+    if ok {
+        Ok(SaneRecActionResult {
+            ok,
+            message,
+            path: None,
+            saved_duration_sec: None,
+            status,
+        })
+    } else {
+        Err(message)
+    }
+}
+
+pub async fn set_capture_desktop(
+    bin: &str,
+    enabled: bool,
+) -> Result<SaneRecActionResult, String> {
+    ensure_ready(bin).await?;
+    let resp = send_ipc(format!("set_capture_desktop:{enabled}"), Duration::from_secs(6)).await?;
+    let status = get_status(bin).await;
+    let ok = resp.status == "ok";
+    let message = resp.message.unwrap_or_else(|| {
+        if enabled {
+            "Captura de escritorio activada".to_string()
+        } else {
+            "Captura de escritorio desactivada".to_string()
+        }
+    });
+    if ok {
+        Ok(SaneRecActionResult {
+            ok,
+            message,
+            path: None,
+            saved_duration_sec: None,
+            status,
+        })
+    } else {
+        Err(message)
+    }
+}
+
+pub async fn set_capture_mic(
+    bin: &str,
+    enabled: bool,
+) -> Result<SaneRecActionResult, String> {
+    ensure_ready(bin).await?;
+    let resp = send_ipc(format!("set_capture_mic:{enabled}"), Duration::from_secs(6)).await?;
+    let status = get_status(bin).await;
+    let ok = resp.status == "ok";
+    let message = resp.message.unwrap_or_else(|| {
+        if enabled {
+            "Captura de micrófono activada".to_string()
+        } else {
+            "Captura de micrófono desactivada".to_string()
+        }
+    });
     if ok {
         Ok(SaneRecActionResult {
             ok,
@@ -1159,6 +1226,24 @@ mod tests {
         assert!((st.ram_usage_mb - 42.5).abs() < f64::EPSILON);
         assert_eq!(st.active_profile, "amd-vaapi");
         assert_eq!(st.output_dir, "/mnt/Files/Videos/Replays");
+    }
+
+    #[test]
+    fn parse_status_json_capture_toggles() {
+        let defaults = serde_json::json!({ "capture_mic": true });
+        let st = parse_status_json(&defaults);
+        assert!(st.capture_desktop);
+        assert!(st.capture_mic);
+
+        let explicit = serde_json::json!({
+            "capture_desktop": false,
+            "capture_mic": false
+        });
+        let st = parse_status_json(&explicit);
+        assert!(!st.capture_desktop);
+        assert!(!st.capture_mic);
+        assert!(SaneRecStatus::default().capture_desktop);
+        assert!(!SaneRecStatus::default().capture_mic);
     }
 
     #[test]
