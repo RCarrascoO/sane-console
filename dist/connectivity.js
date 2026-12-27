@@ -473,7 +473,7 @@ export function createConnectivityController(opts = {}) {
   function btStatusText() {
     if (!btLoaded) return "Leyendo…";
     if (!bt.available) return "Sin adaptador Bluetooth";
-    if (bt.blocked) return "Bluetooth bloqueado por el sistema";
+    if (bt.blocked && !bt.powered) return "Apagado · Pulsa Encender para desbloquear";
     const adapter = bt.adapter_name ? `${bt.adapter_name} · ` : "";
     if (bt.discovering) return `${adapter}Buscando dispositivos…`;
     return `${adapter}${bt.powered ? "Encendido" : "Apagado"}`;
@@ -498,7 +498,7 @@ export function createConnectivityController(opts = {}) {
     const toggle = byId("btn-bt-toggle");
     if (toggle) {
       toggle.textContent = !btLoaded ? "…" : bt.powered ? "Apagar" : "Encender";
-      toggle.disabled = !btLoaded || !bt.available || bt.blocked || btBusy;
+      toggle.disabled = !btLoaded || !bt.available || btBusy;
       toggle.classList.toggle("active", btLoaded && bt.powered);
       toggle.title = bt.powered ? "Apagar Bluetooth" : "Encender Bluetooth";
       toggle.setAttribute("aria-pressed", String(Boolean(bt.powered)));
@@ -506,7 +506,7 @@ export function createConnectivityController(opts = {}) {
     const scan = byId("btn-bt-scan");
     if (scan) {
       scan.textContent = bt.discovering ? "Detener" : "Escanear";
-      scan.disabled = !btLoaded || !bt.available || !bt.powered || bt.blocked || btBusy;
+      scan.disabled = !btLoaded || !bt.available || !bt.powered || btBusy;
       scan.classList.toggle("active", Boolean(bt.discovering));
       scan.title = bt.discovering ? "Detener búsqueda Bluetooth" : "Buscar dispositivos Bluetooth";
       scan.setAttribute("aria-pressed", String(Boolean(bt.discovering)));
@@ -609,11 +609,11 @@ export function createConnectivityController(opts = {}) {
     if (status) status.textContent = wifiStatusText();
     const toggle = byId("btn-wifi-toggle");
     if (toggle) {
-      toggle.textContent = wifiLoaded ? (wifi.wifi_enabled ? "Wi-Fi ON" : "Wi-Fi OFF") : "…";
+      toggle.textContent = !wifiLoaded ? "…" : !wifi.wifi_available ? "No disponible" : wifi.wifi_enabled ? "Wi-Fi ON" : "Wi-Fi OFF";
       toggle.disabled = !wifiLoaded || !wifi.wifi_available || wifiBusy;
-      toggle.classList.toggle("active", wifiLoaded && wifi.wifi_enabled);
-      toggle.title = wifi.wifi_enabled ? "Apagar Wi-Fi" : "Encender Wi-Fi";
-      toggle.setAttribute("aria-pressed", String(Boolean(wifi.wifi_enabled)));
+      toggle.classList.toggle("active", wifiLoaded && wifi.wifi_available && wifi.wifi_enabled);
+      toggle.title = !wifi.wifi_available ? "Sin adaptador Wi-Fi" : wifi.wifi_enabled ? "Apagar Wi-Fi" : "Encender Wi-Fi";
+      toggle.setAttribute("aria-pressed", String(Boolean(wifi.wifi_available && wifi.wifi_enabled)));
     }
     const scan = byId("btn-wifi-scan");
     if (scan) {
@@ -918,10 +918,24 @@ export function createConnectivityController(opts = {}) {
     if (target && isVisible(target)) focus(target);
   }
 
+  function setSystemPane(pane = "general") {
+    const valid = ["general", "connectivity", "updates"].includes(pane) ? pane : "general";
+    document.querySelectorAll("#view-system [data-sys-tab]").forEach((btn) => {
+      const on = btn.dataset.sysTab === valid;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-selected", String(on));
+    });
+    document.querySelectorAll("#view-system [data-sys-pane]").forEach((el) => {
+      el.classList.toggle("hidden", el.dataset.sysPane !== valid);
+    });
+    if (valid === "connectivity" && !suspended()) refreshAll();
+  }
+
   async function openConnectivity(kind = "wifi") {
     if (state?.controllersModalOpen) closeControllersModal(false);
     if (state?.wifiPassModalOpen) closeWifiPassModal(false);
     switchTab("system");
+    setSystemPane("connectivity");
     if (!suspended()) await refreshAll();
     requestAnimationFrame(() => focusCard(kind));
   }
@@ -1015,6 +1029,7 @@ export function createConnectivityController(opts = {}) {
   async function connectBluetoothFromModal() {
     closeControllersModal(false);
     switchTab("system");
+    setSystemPane("connectivity");
     if (suspended()) return;
     await refreshAll();
     if (!isTauri) {
@@ -1028,8 +1043,6 @@ export function createConnectivityController(opts = {}) {
       notify("No se pudo consultar Bluetooth");
     } else if (!bt.available) {
       notify("Sin adaptador Bluetooth");
-    } else if (bt.blocked) {
-      notify("Bluetooth bloqueado por el sistema");
     } else {
       invalidatePolls();
       if (!bt.powered) {
@@ -1048,7 +1061,7 @@ export function createConnectivityController(opts = {}) {
 
   // ── Bluetooth actions ────────────────────────────────────────────────────
   async function toggleBtPower() {
-    if (btBusy || !btLoaded || !bt.available || bt.blocked) return;
+    if (btBusy || !btLoaded || !bt.available) return;
     if (!isTauri) {
       bt.powered = !bt.powered;
       if (!bt.powered) bt.discovering = false;
@@ -1072,7 +1085,7 @@ export function createConnectivityController(opts = {}) {
   }
 
   async function toggleBtScan() {
-    if (btBusy || !btLoaded || !bt.available || !bt.powered || bt.blocked) return;
+    if (btBusy || !btLoaded || !bt.available || !bt.powered) return;
     if (!isTauri) {
       bt.discovering = !bt.discovering;
       renderAll();
@@ -1450,6 +1463,9 @@ export function createConnectivityController(opts = {}) {
   function bindEvents() {
     byId("ctrl-status")?.addEventListener("click", openControllersModal);
     byId("btn-controllers")?.addEventListener("click", openControllersModal);
+    document.querySelectorAll("#view-system [data-sys-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => setSystemPane(btn.dataset.sysTab));
+    });
     byId("pill-net")?.addEventListener("click", () => openConnectivity("wifi"));
     byId("pill-bt")?.addEventListener("click", () => openConnectivity("bt"));
     byId("pill-bat")?.addEventListener("click", () => {
@@ -1501,6 +1517,7 @@ export function createConnectivityController(opts = {}) {
   return {
     refreshAll,
     onTabChanged,
+    setSystemPane,
     onControllersChanged,
     openControllersModal,
     closeControllersModal,

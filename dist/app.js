@@ -2779,6 +2779,7 @@ function bindEvents() {
   $("brand-btn").addEventListener("click", () => setTab("system"));
   $("pill-updates")?.addEventListener("click", () => {
     setTab("system");
+    connectivity.setSystemPane("updates");
     requestAnimationFrame(() => focusEl($("btn-upd-launch")));
   });
   $("pill-vesktop").addEventListener("click", () => setTab("voice"));

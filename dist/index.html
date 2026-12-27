@@ -429,6 +429,13 @@
             </div>
           </div>
 
+          <div class="filter-row sys-subtabs" role="tablist" aria-label="Subsecciones de Sistema">
+            <button class="chip active" role="tab" aria-selected="true" data-sys-tab="general">General</button>
+            <button class="chip" role="tab" aria-selected="false" data-sys-tab="connectivity">Conectividad</button>
+            <button class="chip" role="tab" aria-selected="false" data-sys-tab="updates">Actualizaciones y Puente</button>
+          </div>
+
+          <div id="sys-pane-general" class="sys-pane" data-sys-pane="general">
           <div class="modes-grid">
             <button class="mode-tile active" data-mode="gaming">
               <svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="6" width="20" height="12" rx="6"/><path d="M8 12h4M10 10v4M15 11h.01M17 13h.01"/></svg>
@@ -487,7 +494,9 @@
               </div>
             </div>
           </div>
+          </div>
 
+          <div id="sys-pane-connectivity" class="sys-pane hidden" data-sys-pane="connectivity">
           <section id="sys-connectivity" class="connectivity-section" aria-label="Conectividad">
             <div class="conn-section-head">
               <h3>Conectividad</h3>
@@ -529,7 +538,9 @@
               </div>
             </div>
           </section>
+          </div>
 
+          <div id="sys-pane-updates" class="sys-pane hidden" data-sys-pane="updates">
           <div class="system-bottom">
             <div class="updates-card">
               <div class="updates-head">
@@ -558,6 +569,7 @@
                 </div>
               </div>
             </div>
+          </div>
           </div>
         </section>
       </main>

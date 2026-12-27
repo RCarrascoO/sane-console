@@ -2439,3 +2439,22 @@ html[data-profile="mobile"] .status-pill { padding: 0.26rem 0.5rem; font-size: 0
 html[data-profile="tv"] .controllers-card { width: min(980px, 94vw); }
 html[data-profile="mobile"] .controllers-card,
 html[data-profile="mobile"] .wifi-pass-card { width: min(560px, 96vw); }
+
+/* ── Subsecciones limpias de Sistema ── */
+.sys-subtabs {
+  margin: 0 0 18px;
+}
+
+.sys-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.sys-pane.hidden {
+  display: none;
+}
+
+#sys-pane-connectivity .connectivity-section {
+  margin-top: 0;
+}
