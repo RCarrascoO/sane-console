@@ -109,11 +109,16 @@ Por ello el script incluido en [`scripts/ds4-clone-connect.sh`](../scripts/ds4-c
 3. Ejecuta `btmgmt pair -c 3 -t 0 <MAC>` (con el mando en **`Share + PS`**).
 4. Ejecuta `bluetoothctl connect <MAC>` → `hid_playstation` levanta luz azul fija P1 + `/dev/input/js0` + batería.
 
-### Uso manual
+### Uso manual (portable en cualquier PC Linux sin `sane-console`)
+El script [`scripts/ds4-clone-connect.sh`](../scripts/ds4-clone-connect.sh) no depende de `sane-console` (solo usa `bash`, `bluetoothctl`, `btmgmt` y `systemctl`, incluidos en `bluez`):
+
 ```bash
-./scripts/ds4-clone-connect.sh 8C:41:F2:0E:C4:D0
+chmod +x ds4-clone-connect.sh
+./ds4-clone-connect.sh 8C:41:F2:0E:C4:D0
 ```
-*(Admite `-n` para dry-run, `-r <N>` para reintentos y `-a <ADAPTER_MAC>` si tienes más de un adaptador Bluetooth).*
+*(Admite `-n` para dry-run, `-r <N>` para reintentos y `-a <ADAPTER_MAC>` si hay más de un adaptador Bluetooth. Si no recuerdas la MAC en otro PC, obténla con `bluetoothctl --timeout 6 scan on` mientras el mando está en `Share + PS`).*
+
+> **Nota práctica en dongles Realtek (`RTL8761B`):** si acabas de ejecutar `Olvidar` + `Escanear` activo, el primer intento tras reiniciar `bluetooth.service` puede chocar en banda base (`Input/output error (5)`) dejando el mando ya guardado como `EMPAREJADO`; basta repetir `Share + PS` + **Conectar** una vez (sin escaneo previo) para que enganche al instante. En uso diario (sin olvidar el mando), conecta a la primera en 1 clic.
 
 ---
 
