@@ -379,6 +379,7 @@ wizard = initWizard({
   onConfigUpdated: handleConfigUpdated,
   onGamesUpdated: handleGamesUpdated,
   setFocusTo: focusEl,
+  focusFallback: () => focusPrimaryForTab(),
 });
 
 async function handleConfigUpdated(cfg) {
@@ -520,10 +521,15 @@ function setTab(tab) {
 
 function primaryForTab(tab = state.tab) {
   if (tab === "games") {
-    return (
+    const tile =
       document.querySelector(`.game-tile[data-id="${state.selectedId}"]`) ||
-      document.querySelector("#view-games .game-tile") ||
-      $("btn-play")
+      document.querySelector("#view-games .game-tile");
+    if (tile) return tile;
+    const play = $("btn-play");
+    if (play && !play.disabled) return play;
+    return (
+      document.querySelector("#view-games .filter-row .chip.active") ||
+      document.querySelector(".tab.active")
     );
   }
   if (tab === "clips") return $("btn-rec-save");

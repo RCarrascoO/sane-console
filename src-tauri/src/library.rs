@@ -721,7 +721,7 @@ pub fn scan_custom(cfg: &AppConfig) -> Vec<GameEntry> {
                 id: game.id.clone(),
                 title: game.title.clone(),
                 source: GameSource::Custom,
-                installed: !exec.is_empty() && Path::new(&exec).exists(),
+                installed: !exec.is_empty() && (Path::new(&exec).exists() || (!exec.contains('/') && crate::system_extras::has_bin(&exec))),
                 exec,
                 args: game.args.clone(),
                 cover,
@@ -1681,5 +1681,21 @@ ISOPath5 = /no/debe/salir
         assert_eq!(recent_titles, vec!["Cyberpunk", "Zelda", "Apex", "Batman"]);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn custom_game_checks_path_env_for_bare_command() {
+        let mut cfg = base_config();
+        cfg.custom_games.push(crate::types::CustomGameConfig {
+            id: "custom:sh-test".to_string(),
+            title: "Shell Test".to_string(),
+            exec: "sh".to_string(),
+            args: Vec::new(),
+            cover: None,
+            use_gamescope: false,
+        });
+        let games = scan_custom(&cfg);
+        let entry = games.iter().find(|g| g.id == "custom:sh-test").unwrap();
+        assert!(entry.installed);
     }
 }

@@ -213,10 +213,12 @@ export function initWizard(opts = {}) {
     onConfigUpdated,
     onGamesUpdated,
     setFocusTo,
+    focusFallback,
   } = opts;
 
   const notify = typeof showToast === "function" ? showToast : () => {};
   const focus = typeof setFocusTo === "function" ? setFocusTo : (el) => { try { el?.focus?.(); } catch {} };
+  const restoreSafeFocus = typeof focusFallback === "function" ? focusFallback : null;
   const openKeyboard = typeof openOsk === "function" ? openOsk : () => {};
   const rawInvoke = typeof invoke === "function" ? invoke : null;
 
@@ -815,11 +817,33 @@ export function initWizard(opts = {}) {
     previewConfig.wizard_completed = patch.wizard_completed !== false;
   }
 
+  function pickSafeFallback() {
+    if (restoreSafeFocus) {
+      restoreSafeFocus();
+      return;
+    }
+    const safe = Array.from(document.querySelectorAll(".view.active button, .view.active input")).find(
+      (el) =>
+        !el.disabled &&
+        el.offsetParent !== null &&
+        !el.closest("#hw-voice, .hw-voice-card, [data-hw-vk]") &&
+        !el.hasAttribute("data-power")
+    );
+    if (safe) focus(safe);
+  }
+
   function focusWizardFallback() {
     const prev = wizardReturnFocus;
     wizardReturnFocus = null;
     requestAnimationFrame(() => {
-      if (prev && prev.isConnected && prev.offsetParent !== null) {
+      if (
+        prev &&
+        prev.isConnected &&
+        prev.offsetParent !== null &&
+        !prev.disabled &&
+        !prev.closest("#hw-voice, .hw-voice-card, [data-hw-vk]") &&
+        !prev.hasAttribute("data-power")
+      ) {
         focus(prev);
         return;
       }
@@ -828,8 +852,7 @@ export function initWizard(opts = {}) {
         focus(fallback);
         return;
       }
-      const active = document.querySelector(".view.active button, .view.active input");
-      if (active) focus(active);
+      pickSafeFallback();
     });
   }
 
@@ -1160,7 +1183,14 @@ export function initWizard(opts = {}) {
     const prev = addGameReturnFocus;
     addGameReturnFocus = null;
     requestAnimationFrame(() => {
-      if (prev && prev.isConnected && prev.offsetParent !== null) {
+      if (
+        prev &&
+        prev.isConnected &&
+        prev.offsetParent !== null &&
+        !prev.disabled &&
+        !prev.closest("#hw-voice, .hw-voice-card, [data-hw-vk]") &&
+        !prev.hasAttribute("data-power")
+      ) {
         focus(prev);
         return;
       }
@@ -1169,8 +1199,7 @@ export function initWizard(opts = {}) {
         focus(fallback);
         return;
       }
-      const active = document.querySelector(".view.active button, .view.active input");
-      if (active) focus(active);
+      pickSafeFallback();
     });
   }
 

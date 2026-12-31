@@ -60,6 +60,8 @@ cargo build --release --manifest-path src-tauri/Cargo.toml
 makepkg -si
 ```
 
+> Nota: mientras el repositorio sea privado, para compilar localmente desde tu clone reemplaza temporalmente `source=` por `source=("sane-console::git+file://$PWD")` en una copia del `PKGBUILD`.
+
 Instala el binario en `/usr/bin/sane-console`, el panel QML en `/usr/share/sane-console/overlay/shell.qml`, la configuración de ejemplo, el helper DS4 y el archivo `.desktop` junto al icono SVG.
 
 ## Configuración y primer arranque
