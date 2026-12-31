@@ -32,7 +32,7 @@
         </div>
 
         <div class="topbar-right">
-          <button id="pill-updates" class="status-pill warn hidden" title="Actualizaciones pendientes (cachy-update)">
+          <button id="pill-updates" class="status-pill warn hidden" title="Actualizaciones pendientes">
             <span class="pill-dot"></span>
             <span id="pill-updates-txt">0 act.</span>
           </button>
@@ -157,7 +157,7 @@
                   </div>
                   <div class="hw-meta">
                     <strong id="hw-sf-title">Sin reproducción</strong>
-                    <span id="hw-sf-artist">Spotifast</span>
+                    <span id="hw-sf-artist">Música</span>
                     <div class="hw-prog"><div id="hw-sf-fill" class="hw-prog-fill"></div></div>
                   </div>
                 </div>
@@ -297,7 +297,7 @@
           <div id="media-grid" class="media-grid"></div>
         </section>
 
-        <!-- MUSIC (Spotifast) -->
+        <!-- MUSIC (Música) -->
         <section id="view-music" class="view" data-view="music">
           <div class="music-layout">
             <div class="now-card">
@@ -310,9 +310,9 @@
               <div class="now-meta">
                 <div class="now-title-row">
                   <h1 id="sf-title" class="music-title">Sin reproducción</h1>
-                  <span id="sf-badge" class="meta-tag">SPOTIFAST</span>
+                  <span id="sf-badge" class="meta-tag">MÚSICA</span>
                 </div>
-                <p id="sf-artist" class="music-artist">Abre Spotifast o busca una canción abajo.</p>
+                <p id="sf-artist" class="music-artist">Pulsa «Abrir música» para iniciar.</p>
                 <div class="progress-row">
                   <span id="sf-cur" class="tabular-nums">0:00</span>
                   <div class="progress-track"><div id="sf-fill" class="progress-fill"></div></div>
@@ -334,12 +334,12 @@
                   <button class="t-btn" data-sf="repeat" title="Repetir" aria-label="Repetir">
                     <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
                   </button>
-                  <button class="t-btn" data-sf="like" title="Me gusta" aria-label="Guardar favorita">
+                  <button class="t-btn" data-sf="like" title="Me gusta" aria-label="Me gusta">
                     <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
                   </button>
-                  <button class="cta-ghost" data-sf="show">Abrir Spotifast</button>
+                  <button class="cta-ghost" data-sf="show">Abrir música</button>
                 </div>
-                <div class="volume-row" aria-label="Volumen de Spotifast">
+                <div class="volume-row" aria-label="Volumen de música">
                   <button class="vol-btn" data-sf="mute" title="Silenciar" aria-label="Silenciar">
                     <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
                   </button>
@@ -351,8 +351,8 @@
               </div>
             </div>
 
-            <div class="search-bar">
-              <input id="sf-query" type="text" placeholder="Buscar canción, artista o álbum..." aria-label="Buscar en Spotifast" />
+            <div id="sf-search-bar" class="search-bar">
+              <input id="sf-query" type="text" placeholder="Buscar canción, artista o álbum..." aria-label="Buscar música" />
               <button id="sf-search-btn" class="cta-primary">Buscar</button>
               <button id="sf-osk-btn" class="cta-ghost" title="Teclado en pantalla">Teclado</button>
             </div>
@@ -436,11 +436,11 @@
           </div>
 
           <div id="sys-pane-general" class="sys-pane" data-sys-pane="general">
-          <div class="modes-grid">
+          <div id="sys-modes-grid" class="modes-grid">
             <button class="mode-tile active" data-mode="gaming">
               <svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="6" width="20" height="12" rx="6"/><path d="M8 12h4M10 10v4M15 11h.01M17 13h.01"/></svg>
               <h2>Gaming</h2>
-              <p>Consola completa en DVI-D-1 con Direct Scanout limpio y sin reposo.</p>
+              <p>Consola completa en la pantalla principal con Direct Scanout limpio y sin reposo.</p>
             </button>
             <button class="mode-tile" data-mode="all">
               <svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
@@ -453,6 +453,9 @@
               <p>En pausa para V2; ALL cubre el flujo de escritorio actual.</p>
             </button>
           </div>
+          <div id="sys-modes-fallback" class="conn-empty hidden" role="status">
+            <span id="sys-modes-fallback-text">Este entorno no soporta el cambio de modos de sesión. Puedes salir al escritorio o usar los perfiles de la consola.</span>
+          </div>
 
           <div class="modes-subs">
             <div class="modes-group">
@@ -460,7 +463,7 @@
               <div class="sub-grid">
                 <button class="sub-tile active" data-profile="pc">
                   <strong>PC</strong>
-                  <span>2 monitores · HDMI-A-1 seguro</span>
+                  <span>2 monitores · monitor secundario seguro</span>
                 </button>
                 <button class="sub-tile" data-profile="tv">
                   <strong>TV</strong>
@@ -494,6 +497,45 @@
               </div>
             </div>
           </div>
+
+          <section id="sys-extras" class="extras-section" aria-label="Entorno y extras">
+            <div class="conn-section-head">
+              <h3>Entorno y extras</h3>
+              <div class="extras-actions">
+                <button id="btn-open-wizard" type="button" class="cta-ghost conn-mini-btn" title="Abrir asistente de configuración">Asistente</button>
+                <button id="btn-add-game" type="button" class="cta-primary conn-mini-btn" title="Añadir juego a la biblioteca">+ Añadir juego</button>
+              </div>
+            </div>
+            <div class="extras-grid">
+              <div id="extras-sunshine-card" class="conn-card extras-card">
+                <div class="conn-card-head">
+                  <div>
+                    <h4>Sunshine</h4>
+                    <small id="sunshine-status" class="conn-status">Leyendo…</small>
+                  </div>
+                  <div class="conn-card-actions">
+                    <button id="btn-sunshine-toggle" type="button" class="cta-ghost conn-mini-btn" disabled>…</button>
+                    <button id="btn-sunshine-refresh" type="button" class="cta-ghost conn-mini-btn">Actualizar</button>
+                  </div>
+                </div>
+                <small id="sunshine-detail" class="extras-detail">Comprobando estado de Sunshine…</small>
+              </div>
+              <div id="extras-tailscale-card" class="conn-card extras-card">
+                <div class="conn-card-head">
+                  <div>
+                    <h4>Tailscale</h4>
+                    <small id="tailscale-status" class="conn-status">Leyendo…</small>
+                  </div>
+                  <div class="conn-card-actions">
+                    <button id="btn-tailscale-copy" type="button" class="cta-ghost conn-mini-btn" disabled>Copiar IP</button>
+                    <button id="btn-tailscale-refresh" type="button" class="cta-ghost conn-mini-btn">Actualizar</button>
+                  </div>
+                </div>
+                <small id="tailscale-detail" class="extras-detail">Comprobando estado de Tailscale…</small>
+              </div>
+            </div>
+            <div id="extras-integrations" class="extras-integrations" aria-live="polite"></div>
+          </section>
           </div>
 
           <div id="sys-pane-connectivity" class="sys-pane hidden" data-sys-pane="connectivity">
@@ -545,8 +587,8 @@
             <div class="updates-card">
               <div class="updates-head">
                 <div>
-                  <h3 id="upd-title">Actualizaciones CachyOS</h3>
-                  <p id="upd-sub" class="voice-sub">Leyendo estado de cachy-update…</p>
+                  <h3 id="upd-title">Actualizaciones del sistema</h3>
+                  <p id="upd-sub" class="voice-sub">Leyendo estado de actualizaciones…</p>
                 </div>
                 <div class="head-actions">
                   <button id="btn-upd-check" class="cta-ghost">Comprobar ahora</button>
@@ -577,7 +619,7 @@
       <footer class="bottombar">
         <button id="mini-music" class="mini-music hidden" data-action="open-music" title="Abrir Música">
           <span class="mini-dot"></span>
-          <span id="mini-text">Spotifast</span>
+          <span id="mini-text">Música</span>
         </button>
 
         <div class="glyphs" aria-label="Controles">
@@ -623,7 +665,7 @@
               <button class="ov-item" data-ov="vk-mute"><span id="ov-vk-mute">Vesktop Mic</span></button>
               <button class="ov-item" data-ov="vk-deaf"><span id="ov-vk-deaf">Vesktop Audio</span></button>
             </div>
-            <span class="ov-section">Música · Spotifast</span>
+            <span id="ov-music-label" class="ov-section">Música</span>
             <div class="ov-row-2">
               <button class="ov-item" data-ov="sf-toggle"><span id="ov-sf">Reproducir</span></button>
               <button class="ov-item" data-ov="sf-next">Siguiente</button>
@@ -647,7 +689,7 @@
             </div>
             <button class="ov-item" data-ov="sys-sink-next"><span id="ov-sys-sink">Cambiar salida</span></button>
             <span class="ov-section">Sistema y energía</span>
-            <button class="ov-item" data-ov="mode-all">Cambiar a ALL (Escritorio)</button>
+            <button id="overlay-mode-all" class="ov-item" data-ov="mode-all">Salir al escritorio</button>
             <div class="ov-row-4">
               <button class="ov-item" data-ov="suspend">Suspender</button>
               <button class="ov-item" data-ov="reboot">Reiniciar</button>
@@ -665,7 +707,7 @@
       <div class="update-modal-card">
         <div class="proton-head">
           <div>
-            <h2 id="upd-modal-title">Actualizar CachyOS</h2>
+            <h2 id="upd-modal-title">Actualizar sistema</h2>
             <small id="upd-modal-meta" class="clip-modal-meta tabular-nums">Preparando resumen…</small>
           </div>
           <button id="btn-upd-close-x" class="icon-btn" data-action="close-update" aria-label="Cerrar">
@@ -737,7 +779,7 @@
         <div class="clip-modal-actions">
           <button id="clip-btn-variant" class="cta-ghost hidden">Ver versión Discord</button>
           <button id="clip-btn-share" class="cta-grape">Enviar a Vesktop</button>
-          <button id="clip-btn-external" class="cta-ghost">Abrir en mpv</button>
+          <button id="clip-btn-external" class="cta-ghost">Abrir externo</button>
           <button id="clip-btn-copy" class="cta-ghost">Copiar archivo</button>
           <button id="clip-btn-delete" class="cta-danger">Eliminar</button>
         </div>
@@ -808,6 +850,185 @@
         <div class="clip-modal-actions wifi-pass-actions">
           <button id="btn-wifi-pass-connect" type="button" class="cta-primary">Conectar</button>
           <button type="button" class="cta-ghost" data-action="close-wifi-pass">Cancelar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Asistente de primer arranque (4 pasos) -->
+    <div id="wizard-modal" class="proton-modal hidden" role="dialog" aria-modal="true" aria-label="Asistente de configuración">
+      <div class="modal-scrim" data-action="close-wizard"></div>
+      <div class="proton-card wizard-card">
+        <div class="proton-head">
+          <div>
+            <h2 id="wizard-title">Asistente de configuración</h2>
+            <small id="wizard-sub" class="clip-modal-meta">Paso 1 de 4 · Entorno</small>
+          </div>
+          <button id="wizard-close-x" type="button" class="icon-btn" data-action="close-wizard" aria-label="Cerrar asistente">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div id="wizard-steps" class="wizard-steps" aria-hidden="true">
+          <span class="wizard-step-dot active" data-wizard-dot="0">1 · Entorno</span>
+          <span class="wizard-step-dot" data-wizard-dot="1">2 · Pantallas</span>
+          <span class="wizard-step-dot" data-wizard-dot="2">3 · Música</span>
+          <span class="wizard-step-dot" data-wizard-dot="3">4 · Resumen</span>
+        </div>
+        <div id="wizard-body" class="wizard-body">
+          <section id="wizard-step-1" class="wizard-step" data-wizard-step="0">
+            <p class="wizard-lead">Revisa el entorno detectado y ajusta lo básico. Podrás cambiarlo después en Sistema.</p>
+            <div class="wizard-info-grid">
+              <div class="wizard-info">
+                <span>Entorno detectado</span>
+                <strong id="wizard-env-backend">—</strong>
+              </div>
+              <div class="wizard-info">
+                <span>Salidas de pantalla</span>
+                <strong id="wizard-env-outputs">—</strong>
+              </div>
+              <div class="wizard-info">
+                <span>Navegadores</span>
+                <strong id="wizard-env-browsers">—</strong>
+              </div>
+              <div class="wizard-info">
+                <span>Reproductores</span>
+                <strong id="wizard-env-players">—</strong>
+              </div>
+            </div>
+            <div class="wizard-info">
+              <span>Integraciones</span>
+              <div id="wizard-env-integrations" class="extras-integrations"></div>
+            </div>
+          </section>
+
+          <section id="wizard-step-2" class="wizard-step hidden" data-wizard-step="1">
+            <div class="wizard-field">
+              <label>Monitor principal</label>
+              <div id="wizard-primary-options" class="wizard-choice-group" role="radiogroup" aria-label="Monitor principal"></div>
+              <small class="wizard-hint">Automático usa la detección del sistema.</small>
+            </div>
+            <div class="wizard-field">
+              <label>Monitor secundario</label>
+              <div id="wizard-secondary-options" class="wizard-choice-group" role="radiogroup" aria-label="Monitor secundario"></div>
+            </div>
+            <label class="wizard-check">
+              <input id="wizard-disable-secondary" type="checkbox" />
+              <span>Desactivar el monitor secundario en perfiles TV y Móvil</span>
+            </label>
+          </section>
+
+          <section id="wizard-step-3" class="wizard-step hidden" data-wizard-step="2">
+            <div class="wizard-field">
+              <label>Música</label>
+              <div id="wizard-music-options" class="wizard-choice-group" role="radiogroup" aria-label="Backend de música"></div>
+              <small class="wizard-hint">El backend define cómo se controla la reproducción local.</small>
+            </div>
+            <div class="wizard-field">
+              <label for="wizard-preferred-player">Reproductor preferido (opcional)</label>
+              <div id="wizard-player-options" class="wizard-choice-group" role="radiogroup" aria-label="Reproductor preferido"></div>
+              <div class="wizard-input-row">
+                <input id="wizard-preferred-player" type="text" placeholder="Vacío = cualquiera disponible" autocomplete="off" />
+                <button type="button" class="cta-ghost wizard-osk-btn" data-osk-for="wizard-preferred-player">Teclado</button>
+              </div>
+            </div>
+            <div class="wizard-field">
+              <label for="wizard-browser">Navegador web</label>
+              <div id="wizard-browser-options" class="wizard-choice-group" role="radiogroup" aria-label="Navegador web"></div>
+              <div class="wizard-input-row">
+                <input id="wizard-browser" type="text" placeholder="firefox" autocomplete="off" />
+                <button type="button" class="cta-ghost wizard-osk-btn" data-osk-for="wizard-browser">Teclado</button>
+              </div>
+            </div>
+          </section>
+
+          <section id="wizard-step-4" class="wizard-step hidden" data-wizard-step="3">
+            <div class="wizard-field">
+              <label for="wizard-steam-libraries">Bibliotecas de Steam</label>
+              <div class="wizard-input-row">
+                <input id="wizard-steam-libraries" type="text" placeholder="~/.local/share/Steam" autocomplete="off" />
+                <button type="button" class="cta-ghost wizard-osk-btn" data-osk-for="wizard-steam-libraries">Teclado</button>
+              </div>
+              <small class="wizard-hint">Separa varias rutas con coma.</small>
+            </div>
+            <div id="wizard-summary" class="wizard-summary"></div>
+          </section>
+        </div>
+        <small id="wizard-error" class="upd-auth-error hidden"></small>
+        <div class="clip-modal-actions wizard-actions">
+          <button id="btn-wizard-back" type="button" class="cta-ghost">Atrás</button>
+          <button id="btn-wizard-skip" type="button" class="cta-ghost">Omitir</button>
+          <button id="btn-wizard-next" type="button" class="cta-primary">Siguiente</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Añadir juego (detectados + entrada manual) -->
+    <div id="add-game-modal" class="proton-modal hidden" role="dialog" aria-modal="true" aria-label="Añadir juego">
+      <div class="modal-scrim" data-action="close-add-game"></div>
+      <div class="proton-card add-game-card">
+        <div class="proton-head">
+          <div>
+            <h2>Añadir juego</h2>
+            <small class="clip-modal-meta">Elige una app detectada o crea una entrada manual.</small>
+          </div>
+          <button type="button" class="icon-btn" data-action="close-add-game" aria-label="Cerrar">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div class="add-game-body">
+          <section class="add-game-section">
+            <div class="add-game-section-head">
+              <h3>Detectados</h3>
+              <button id="btn-add-game-rescan" type="button" class="cta-ghost conn-mini-btn">Volver a escanear</button>
+            </div>
+            <div id="add-game-candidates" class="add-game-list" aria-live="polite"></div>
+          </section>
+
+          <section class="add-game-section">
+            <h3>Entrada manual</h3>
+            <div class="add-game-form">
+              <div class="wizard-field">
+                <label for="add-game-title">Título</label>
+                <div class="wizard-input-row">
+                  <input id="add-game-title" class="add-game-input" type="text" placeholder="Mi juego" autocomplete="off" />
+                  <button type="button" class="cta-ghost wizard-osk-btn" data-osk-for="add-game-title">Teclado</button>
+                </div>
+              </div>
+              <div class="wizard-field">
+                <label for="add-game-exec">Comando o ejecutable</label>
+                <div class="wizard-input-row">
+                  <input id="add-game-exec" class="add-game-input" type="text" placeholder="/usr/bin/juego" autocomplete="off" />
+                  <button type="button" class="cta-ghost wizard-osk-btn" data-osk-for="add-game-exec">Teclado</button>
+                </div>
+              </div>
+              <div class="wizard-field">
+                <label for="add-game-args">Argumentos (opcional)</label>
+                <div class="wizard-input-row">
+                  <input id="add-game-args" class="add-game-input" type="text" placeholder="--fullscreen" autocomplete="off" />
+                  <button type="button" class="cta-ghost wizard-osk-btn" data-osk-for="add-game-args">Teclado</button>
+                </div>
+              </div>
+              <div class="wizard-field">
+                <label for="add-game-cover">Portada (opcional)</label>
+                <div class="wizard-input-row">
+                  <input id="add-game-cover" class="add-game-input" type="text" placeholder="https://… o ruta local" autocomplete="off" />
+                  <button type="button" class="cta-ghost wizard-osk-btn" data-osk-for="add-game-cover">Teclado</button>
+                </div>
+              </div>
+              <label class="wizard-check">
+                <input id="add-game-gamescope" type="checkbox" />
+                <span>Lanzar con Gamescope</span>
+              </label>
+            </div>
+            <small id="add-game-error" class="upd-auth-error hidden"></small>
+            <div class="add-game-form-actions">
+              <button id="btn-add-game-submit" type="button" class="cta-primary">Añadir juego</button>
+            </div>
+          </section>
+
+          <section class="add-game-section">
+            <h3>Juegos personalizados</h3>
+            <div id="add-game-custom-list" class="add-game-list" aria-live="polite"></div>
+          </section>
         </div>
       </div>
     </div>

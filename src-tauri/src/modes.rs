@@ -1171,11 +1171,6 @@ pub async fn query_window_state_with_focus(
     )
 }
 
-/// Una sola lectura a `$NIRI_SOCKET` devolviendo `(sesión_juego_viva, consola_en_foco)`.
-pub async fn query_window_state() -> (Option<crate::types::ActiveSession>, bool) {
-    query_window_state_with_focus(true).await
-}
-
 fn is_window_fullscreen(w: &Value, primary_size: Option<(i64, i64)>) -> bool {
     if let Some(fs) = w.get("is_fullscreen").and_then(Value::as_bool) {
         return fs;

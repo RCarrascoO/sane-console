@@ -16,6 +16,7 @@ mod proton;
 mod sanerec;
 mod sfx;
 mod spotifast;
+mod system_extras;
 mod types;
 mod updates;
 mod vesktop;
@@ -1315,6 +1316,87 @@ async fn set_cursor_mode(state: State<'_, AppState>, enabled: bool) -> Result<bo
 }
 
 #[tauri::command]
+async fn detect_environment(
+    state: State<'_, AppState>,
+) -> Result<system_extras::EnvironmentReport, String> {
+    let cfg = cfg_snapshot(&state).await;
+    Ok(system_extras::detect_environment(&cfg).await)
+}
+
+#[tauri::command]
+async fn save_wizard_config(
+    state: State<'_, AppState>,
+    patch: system_extras::WizardConfigPatch,
+) -> Result<system_extras::EnvironmentReport, String> {
+    let current = cfg_snapshot(&state).await;
+    let next = system_extras::apply_wizard_patch(&current, patch)?;
+    config::save_config(&next)?;
+    {
+        let mut guard = state.cfg.write().await;
+        *guard = next.clone();
+    }
+    Ok(system_extras::detect_environment(&next).await)
+}
+
+#[tauri::command]
+async fn sunshine_status() -> Result<system_extras::SunshineStatus, String> {
+    Ok(system_extras::sunshine_status().await)
+}
+
+#[tauri::command]
+async fn sunshine_toggle(enable: bool) -> Result<system_extras::SunshineStatus, String> {
+    system_extras::sunshine_toggle(enable).await
+}
+
+#[tauri::command]
+async fn tailscale_status() -> Result<system_extras::TailscaleStatus, String> {
+    Ok(system_extras::tailscale_status().await)
+}
+
+#[tauri::command]
+async fn copy_text(text: String) -> Result<(), String> {
+    sanerec::copy_text_to_clipboard(&text).await
+}
+
+#[tauri::command]
+async fn scan_addable_apps(
+    state: State<'_, AppState>,
+) -> Result<Vec<system_extras::AppCandidate>, String> {
+    let cfg = cfg_snapshot(&state).await;
+    Ok(system_extras::scan_addable_apps(&cfg))
+}
+
+#[tauri::command]
+async fn add_custom_game(
+    state: State<'_, AppState>,
+    game: crate::types::CustomGameConfig,
+) -> Result<AppConfig, String> {
+    let current = cfg_snapshot(&state).await;
+    let next = system_extras::validate_and_add_custom_game(&current, game)?;
+    config::save_config(&next)?;
+    {
+        let mut guard = state.cfg.write().await;
+        *guard = next.clone();
+    }
+    Ok(next)
+}
+
+#[tauri::command]
+async fn remove_custom_game(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AppConfig, String> {
+    let current = cfg_snapshot(&state).await;
+    let next = system_extras::remove_custom_game(&current, &id)?;
+    config::save_config(&next)?;
+    {
+        let mut guard = state.cfg.write().await;
+        *guard = next.clone();
+    }
+    Ok(next)
+}
+
+#[tauri::command]
 async fn power_action(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1742,6 +1824,15 @@ fn main() {
             wifi_forget,
             system_indicators,
             set_brightness,
+            detect_environment,
+            save_wizard_config,
+            sunshine_status,
+            sunshine_toggle,
+            tailscale_status,
+            copy_text,
+            scan_addable_apps,
+            add_custom_game,
+            remove_custom_game,
         ])
         .build(tauri::generate_context!())
         .expect("error building sane-console")

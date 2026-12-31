@@ -1,6 +1,7 @@
 import { OnScreenKeyboard } from "./osk.js";
 import { sfx } from "./sfx.js";
 import { createConnectivityController } from "./connectivity.js";
+import { initWizard } from "./wizard.js";
 
 const invoke = window.__TAURI__?.core?.invoke;
 const listen = window.__TAURI__?.event?.listen;
@@ -148,6 +149,11 @@ const PREVIEW_UPDATES = {
   last_checked: "2026-12-25 05:00:01",
   last_run: "2026-12-23",
   checking: false,
+  available: true,
+  backend: "pacman",
+  backend_label: "Pacman",
+  system_count: 2,
+  needs_sudo: true,
   packages: [
     { name: "antigravity", old_ver: "2.42.0-2", new_ver: "2.43.1-1", source: "pacman" },
     { name: "mesa", old_ver: "26.1.0-1", new_ver: "26.1.1-1", source: "pacman" },
@@ -191,7 +197,7 @@ const state = {
   cursor: false,
   controllers: [],
   session: null,
-  sf: { available: false, playing: false, title: "", artist: "", art_url: "", position_sec: 0, duration_sec: 0, volume: 1 },
+  sf: { available: false, playing: false, title: "", artist: "", album: "", art_url: "", position_sec: 0, duration_sec: 0, volume: 1, player_name: "", supports_search: false, supports_like: false },
   sysAudio: { available: false, volume_pct: 50, muted: false, default_sink_label: "", sinks: [] },
   sfResults: [],
   sfResultsQuery: "",
@@ -238,6 +244,11 @@ const state = {
     last_checked: "",
     last_run: "",
     checking: false,
+    available: true,
+    backend: "",
+    backend_label: "",
+    system_count: 0,
+    needs_sudo: false,
     packages: [],
   },
   overlayOpen: false,
@@ -333,10 +344,14 @@ async function call(cmd, args = {}) {
   }
 }
 
+let wizard = null;
+
 const osk = new OnScreenKeyboard({
   onEnter: (text) => {
     const value = text ? text.trim() : "";
-    if (osk.targetInput?.id === "wifi-pass-input") {
+    if (osk.targetInput?.closest?.("#wizard-modal, #add-game-modal")) {
+      wizard?.onOskSubmit(text);
+    } else if (osk.targetInput?.id === "wifi-pass-input") {
       connectivity.onWifiPassOskSubmit(text);
     } else if (osk.targetInput?.id === "upd-pass-input") {
       $("upd-pass-input").value = text || "";
@@ -355,6 +370,63 @@ const connectivity = createConnectivityController({
   state, osk, sfx, invoke, isTauri, toast, focusEl, setTab,
   isSuspended: () => consoleSuspended,
 });
+
+wizard = initWizard({
+  invoke: (cmd, args) => (isTauri ? invoke(cmd, args) : Promise.resolve(null)),
+  isPreview: !isTauri,
+  showToast: toast,
+  openOsk: (input, opts = {}) => osk.show(input, input?.value || "", opts),
+  onConfigUpdated: handleConfigUpdated,
+  onGamesUpdated: handleGamesUpdated,
+  setFocusTo: focusEl,
+});
+
+async function handleConfigUpdated(cfg) {
+  if (!cfg || typeof cfg !== "object") return;
+  if (isTauri) {
+    const sf = await call("spotifast_status");
+    if (sf) { state.sf = sf; renderSpotifast(); }
+  } else {
+    renderSpotifast();
+  }
+  renderHomeWidgets();
+}
+
+async function handleGamesUpdated(cfg) {
+  if (isTauri) {
+    const games = await call("list_games");
+    if (Array.isArray(games)) {
+      state.games = games;
+      if (!state.games.some((g) => g.id === state.selectedId)) {
+        state.selectedId = state.games[0]?.id || null;
+      }
+      renderShelf();
+      renderHero();
+    }
+    return;
+  }
+  const custom = Array.isArray(cfg?.custom_games) ? cfg.custom_games : [];
+  const base = state.games.filter((g) => g.source !== "custom");
+  const mapped = custom.map((item) => ({
+    id: item.id,
+    title: item.title,
+    source: "custom",
+    exec: item.exec,
+    args: Array.isArray(item.args) ? item.args : [],
+    cover: item.cover || null,
+    hero: null,
+    installed: true,
+    use_gamescope: Boolean(item.use_gamescope),
+    app_id: null,
+    rom_path: null,
+  }));
+  state.games = [...base, ...mapped];
+  if (!state.games.some((g) => g.id === state.selectedId)) {
+    state.selectedId = state.games[0]?.id || null;
+  }
+  renderShelf();
+  renderHero();
+}
 
 function stopDownloadsPolling() {
   if (dlPollTimer) {
@@ -407,6 +479,7 @@ function setTab(tab) {
   if (tab === "system") {
     refreshUpdates();
     connectivity.onTabChanged(tab);
+    wizard?.onTabChanged?.(tab);
   }
   if (tab === "music" && !state.sfResultsLoaded) {
     searchTracks("", false);
@@ -440,16 +513,30 @@ function primaryForTab(tab = state.tab) {
   if (tab === "music") return $("sf-play-btn");
   if (tab === "downloads") return $("btn-open-steam-dl");
   if (tab === "system") {
+    const mode =
+      document.querySelector("#sys-modes-grid:not(.hidden) .mode-tile.active") ||
+      document.querySelector("#sys-modes-grid:not(.hidden) .mode-tile");
+    if (mode) return mode;
     return (
-      document.querySelector("#view-system .mode-tile.active") ||
-      document.querySelector("#view-system .mode-tile")
+      document.querySelector(".sys-pane:not(.hidden) button:not(:disabled):not(.hidden)") ||
+      $("btn-open-wizard") ||
+      $("btn-add-game")
     );
   }
   return null;
 }
 
+function isModalOpenById(id) {
+  const el = $(id);
+  return Boolean(el && !el.classList.contains("hidden"));
+}
+
+function anyExtraModalOpen() {
+  return isModalOpenById("wizard-modal") || isModalOpenById("add-game-modal");
+}
+
 function focusPrimaryForTab() {
-  if (state.overlayOpen || state.protonModalOpen || state.clipModalOpen || state.updateModalOpen || state.dlGameModalOpen || state.controllersModalOpen || state.wifiPassModalOpen) return;
+  if (anyExtraModalOpen() || state.overlayOpen || state.protonModalOpen || state.clipModalOpen || state.updateModalOpen || state.dlGameModalOpen || state.controllersModalOpen || state.wifiPassModalOpen) return;
   focusEl(primaryForTab());
 }
 
@@ -506,6 +593,7 @@ async function refreshSysAudio() {
 }
 
 function setOverlay(open) {
+  if (open && anyExtraModalOpen()) return;
   const wasOpen = state.overlayOpen;
   if (open && !wasOpen) sfx.overlayOpen();
   else if (!open && wasOpen) sfx.overlayClose();
@@ -602,8 +690,21 @@ function renderProfile() {
 }
 
 function renderModes() {
+  const env = wizard?.getEnvReport?.();
+  const supports = env?.backend ? Boolean(env.backend.supports_modes) : true;
+  const grid = $("sys-modes-grid");
+  const fallback = $("sys-modes-fallback");
+  const fallbackText = $("sys-modes-fallback-text");
+  if (grid) grid.classList.toggle("hidden", !supports);
+  if (fallback) fallback.classList.toggle("hidden", supports);
+  if (fallbackText && env?.backend) {
+    fallbackText.textContent = `${env.backend.label || "Este entorno"} no soporta el cambio de modos de sesión. Puedes salir al escritorio o usar los perfiles de la consola.`;
+  }
+  const allBtn = $("overlay-mode-all");
+  if (allBtn) allBtn.textContent = supports ? "Cambiar a ALL (Escritorio)" : "Salir al escritorio";
   document.querySelectorAll("#view-system [data-mode]").forEach((b) => {
-    b.classList.toggle("active", b.dataset.mode === state.mode);
+    b.classList.toggle("active", supports && b.dataset.mode === state.mode);
+    b.disabled = !supports;
   });
 }
 
@@ -1174,7 +1275,7 @@ function renderHomeWidgets() {
     musicWidget.classList.toggle("hidden", !showMusicWidget);
     if (showMusicWidget) {
       $("hw-sf-title").textContent = sf.title || "Sin reproducción";
-      $("hw-sf-artist").textContent = sf.artist || "Spotifast";
+      $("hw-sf-artist").textContent = sf.artist || sf.player_name || "Música";
       const dur = sf.duration_sec || 0;
       const pos = sf.position_sec || 0;
       $("hw-sf-fill").style.width = dur > 0 ? `${Math.min(100, (pos / dur) * 100)}%` : "0%";
@@ -1523,7 +1624,7 @@ function renderVesktop() {
   renderHomeWidgets();
 }
 
-// ── Actualizaciones Arch / CachyOS (cachy-update) ────────────────────────────
+// ── Actualizaciones del sistema ──────────────────────────────────────────────
 const UPDATE_LOG_MAX_LINES = 180;
 
 function diskShortLabel(libPath) {
@@ -1535,11 +1636,12 @@ function diskShortLabel(libPath) {
 
 function renderUpdates() {
   const u = state.updates || {};
+  const available = u.available !== false;
   const total = Number(u.total || 0);
   const pill = $("pill-updates");
   const pillTxt = $("pill-updates-txt");
   if (pill && pillTxt) {
-    pill.classList.toggle("hidden", total === 0);
+    pill.classList.toggle("hidden", !available || total === 0);
     pillTxt.textContent = total === 1 ? "1 act." : `${total} act.`;
   }
 
@@ -1547,6 +1649,21 @@ function renderUpdates() {
   const subEl = $("upd-sub");
   const listEl = $("upd-list");
   if (!titleEl || !subEl || !listEl) return;
+
+  const checkBtn = $("btn-upd-check");
+  const launchBtn = $("btn-upd-launch");
+  if (!available) {
+    if (checkBtn) checkBtn.disabled = true;
+    if (launchBtn) launchBtn.disabled = true;
+    titleEl.textContent = "Actualizaciones no disponibles en esta distro";
+    subEl.textContent = u.backend_label
+      ? `Backend: ${u.backend_label}`
+      : "Backend no soportado en esta distro.";
+    listEl.innerHTML = '<div class="dl-empty">Actualizaciones no disponibles en esta distro.</div>';
+    return;
+  }
+  if (checkBtn) checkBtn.disabled = false;
+  if (launchBtn) launchBtn.disabled = false;
 
   titleEl.textContent =
     total === 0
@@ -1561,14 +1678,16 @@ function renderUpdates() {
   if (u.flatpak_count) breakdown.push(`${u.flatpak_count} Flatpak`);
   const metaParts = [];
   if (breakdown.length) metaParts.push(breakdown.join(" · "));
+  if (u.system_count) metaParts.push(`${u.system_count} sistema`);
+  if (u.backend_label) metaParts.push(`Backend: ${u.backend_label}`);
   if (u.last_checked) metaParts.push(`Revisado: ${u.last_checked}`);
   if (u.last_run) metaParts.push(`Última: ${u.last_run}`);
-  subEl.textContent = metaParts.join(" · ") || "Sin datos previos de cachy-update.";
+  subEl.textContent = metaParts.join(" · ") || "Sin datos previos.";
 
   listEl.innerHTML = "";
   const pkgs = Array.isArray(u.packages) ? u.packages : [];
   if (!pkgs.length) {
-    listEl.innerHTML = '<div class="dl-empty">No hay paquetes pendientes según cachy-update.</div>';
+    listEl.innerHTML = '<div class="dl-empty">No hay paquetes pendientes.</div>';
     return;
   }
   for (const pkg of pkgs.slice(0, 60)) {
@@ -1592,12 +1711,14 @@ function packagesLookLikeReboot(pkgs) {
     const n = String(p?.name || "").toLowerCase();
     return (
       n === "linux" ||
-      n.startsWith("linux-cachyos") ||
+      n.startsWith("linux-image-") ||
+      n.includes("kernel") ||
       n.startsWith("linux-zen") ||
       n.startsWith("linux-lts") ||
       n === "systemd" ||
       n.startsWith("systemd-boot") ||
       n === "glibc" ||
+      n === "libc6" ||
       n === "mesa" ||
       n === "amd-ucode" ||
       n === "intel-ucode"
@@ -1619,15 +1740,21 @@ function appendUpdateLog(line) {
 
 async function openUpdateModal() {
   const u = state.updates || {};
+  if (u.available === false) {
+    toast("Actualizaciones no disponibles en esta distro");
+    return;
+  }
   const pkgs = Array.isArray(u.packages) ? u.packages : [];
   const total = Number(u.total || pkgs.length || 0);
   const parts = [];
   if (u.pacman_count) parts.push(`${u.pacman_count} pacman`);
   if (u.aur_count) parts.push(`${u.aur_count} AUR`);
   if (u.flatpak_count) parts.push(`${u.flatpak_count} Flatpak`);
+  if (u.system_count) parts.push(`${u.system_count} sistema`);
+  if (u.backend_label) parts.push(`Backend: ${u.backend_label}`);
   $("upd-modal-title").textContent =
-    total > 0 ? `Actualizar ${total} paquete${total === 1 ? "" : "s"}` : "Actualizar CachyOS";
-  $("upd-modal-meta").textContent = parts.length ? parts.join(" · ") : "Sincronizar repositorios con pacman";
+    total > 0 ? `Actualizar ${total} paquete${total === 1 ? "" : "s"}` : "Actualizar sistema";
+  $("upd-modal-meta").textContent = parts.length ? parts.join(" · ") : "Sincronizar repositorios del sistema";
 
   state.updateNeedsReboot = packagesLookLikeReboot(pkgs);
   $("upd-reboot-banner").classList.toggle("hidden", !state.updateNeedsReboot);
@@ -1815,7 +1942,7 @@ function renderMedia() {
 const PREVIEW_DOWNLOADS = {
   disks: [
     { label: "SSD Principal", mount: "/", free_gb: 234, total_gb: 300 },
-    { label: "BigCabezon", mount: "/mnt/BigCabezon", free_gb: 409, total_gb: 458 },
+    { label: "Disco de datos", mount: "/mnt/datos", free_gb: 409, total_gb: 458 },
   ],
   downloads: [
     { name: "Cyberpunk 2077", app_id: "1091500", progress: 100, downloaded_gb: 72.9, total_gb: 72.9, state: "installed" },
@@ -2243,13 +2370,30 @@ async function searchSteamCatalog(query = "", focusFirst = false) {
   }
 }
 
-// ── Spotifast ────────────────────────────────────────────────────────────────
+// ── Música ───────────────────────────────────────────────────────────────────
 function renderSpotifast() {
   const sf = state.sf || {};
-  $("sf-badge").textContent = sf.available ? (sf.playing ? "REPRODUCIENDO" : "PAUSADO") : "SPOTIFAST CERRADO";
+  const playerLabel = sf.player_name || "Música";
+  $("sf-badge").textContent = sf.available ? (sf.playing ? "REPRODUCIENDO" : "PAUSADO") : "MÚSICA CERRADA";
   $("sf-title").textContent = sf.title || "Sin reproducción";
-  $("sf-artist").textContent = sf.artist || (sf.available ? "Spotifast" : "Pulsa «Abrir Spotifast» para iniciar música.");
+  $("sf-artist").textContent = sf.artist || (sf.available ? playerLabel : "Pulsa «Abrir música» para iniciar.");
+  const musicLabel = $("ov-music-label");
+  if (musicLabel) musicLabel.textContent = playerLabel;
   $("ov-sf").textContent = sf.playing ? "Pausar" : "Reproducir";
+
+  const searchSupported = !(sf.available && !sf.supports_search);
+  const searchBar = $("sf-search-bar");
+  if (searchBar) searchBar.classList.toggle("hidden", !searchSupported);
+  for (const id of ["sf-query", "sf-search-btn", "sf-osk-btn"]) {
+    const el = $(id);
+    if (el) el.disabled = !searchSupported;
+  }
+  const likeBtn = document.querySelector('[data-sf="like"]');
+  if (likeBtn) {
+    const likeSupported = !(sf.available && !sf.supports_like);
+    likeBtn.disabled = !likeSupported;
+    likeBtn.classList.toggle("hidden", !likeSupported);
+  }
 
   const playSvg = sf.playing
     ? '<svg class="icon" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'
@@ -2280,6 +2424,7 @@ function renderSpotifast() {
 }
 
 async function sfCmd(action, value) {
+  if (action === "like" && state.sf?.available && !state.sf?.supports_like) return;
   const args = value !== undefined ? { action, value: String(value) } : { action };
   const np = await call("spotifast_cmd", args);
   if (np) { state.sf = np; renderSpotifast(); }
@@ -2295,6 +2440,17 @@ function renderResults() {
   const grid = $("sf-results");
   const label = $("sf-results-label");
   if (!grid || !label) return;
+  const sf = state.sf || {};
+  const playerLabel = sf.player_name || "Música";
+  if (sf.available && !sf.supports_search) {
+    label.textContent = "Búsqueda no disponible";
+    grid.innerHTML = "";
+    const empty = document.createElement("div");
+    empty.className = "results-empty";
+    empty.textContent = `Este reproductor (${playerLabel}) no permite búsqueda desde la consola.`;
+    grid.appendChild(empty);
+    return;
+  }
   const q = state.sfResultsQuery;
   label.textContent = q ? `Resultados para «${q}»` : "Escuchado recientemente";
   grid.innerHTML = "";
@@ -2302,7 +2458,7 @@ function renderResults() {
     const empty = document.createElement("div");
     empty.className = "results-empty";
     empty.textContent = q
-      ? "Sin coincidencias. Prueba otro término o abre Spotifast."
+      ? `Sin coincidencias. Prueba otro término o abre ${playerLabel}.`
       : "No hay historial todavía. Usa el buscador para encontrar canciones.";
     grid.appendChild(empty);
     return;
@@ -2319,7 +2475,7 @@ function renderResults() {
     meta.className = "result-meta";
     meta.innerHTML = "<strong></strong><span></span>";
     meta.querySelector("strong").textContent = item.title;
-    meta.querySelector("span").textContent = (item.album ? `${item.artist} · ${item.album}` : item.artist) || "Spotifast";
+    meta.querySelector("span").textContent = (item.album ? `${item.artist} · ${item.album}` : item.artist) || state.sf?.player_name || "Música";
     const side = document.createElement("div");
     side.className = "result-side";
     side.innerHTML = `<small class="tabular-nums">${fmtTime(item.duration_sec)}</small><span class="result-badge">${item.source === "historial" ? "HISTORIAL" : "CATÁLOGO"}</span>`;
@@ -2330,9 +2486,14 @@ function renderResults() {
 }
 
 async function searchTracks(query, focusFirst = true) {
+  state.sfResultsLoaded = true;
+  if (state.sf?.available && !state.sf?.supports_search) {
+    state.sfResults = [];
+    renderResults();
+    return;
+  }
   const q = (query || "").trim();
   state.sfResultsQuery = q;
-  state.sfResultsLoaded = true;
   if ($("sf-results-label") && q) $("sf-results-label").textContent = `Buscando «${q}»...`;
   const results = await call("spotifast_search", { query: q, limit: 8 });
   state.sfResults = Array.isArray(results) ? results : [];
@@ -2559,6 +2720,8 @@ function focusEl(el) {
 }
 
 function activeRoot() {
+  if (isModalOpenById("wizard-modal")) return $("wizard-modal");
+  if (isModalOpenById("add-game-modal")) return $("add-game-modal");
   if (state.updateModalOpen) return $("update-modal");
   if (state.dlGameModalOpen) return $("dl-game-modal");
   if (state.clipModalOpen) return $("clip-modal");
@@ -2642,17 +2805,21 @@ function moveSpatial(dir) {
 
   const cur = document.activeElement;
   if (!cur || !items.includes(cur)) {
-    const primary = state.updateModalOpen
-      ? (state.updateNeedsSudo ? $("upd-pass-input") : $("btn-upd-start"))
-      : state.dlGameModalOpen
-        ? $("dl-game-play")
-        : state.clipModalOpen
-          ? $("clip-btn-play")
-          : state.protonModalOpen
-            ? root.querySelector(".proton-opt")
-            : state.overlayOpen
-              ? root.querySelector(".ov-item")
-              : primaryForTab();
+    const primary = isModalOpenById("wizard-modal")
+      ? (root.querySelector(".wizard-step:not(.hidden) button:not(:disabled), .wizard-step:not(.hidden) input:not(:disabled)") || $("btn-wizard-next"))
+      : isModalOpenById("add-game-modal")
+        ? (root.querySelector("#add-game-candidates button:not(:disabled)") || $("add-game-title") || $("btn-add-game-rescan"))
+        : state.updateModalOpen
+          ? (state.updateNeedsSudo ? $("upd-pass-input") : $("btn-upd-start"))
+          : state.dlGameModalOpen
+            ? $("dl-game-play")
+            : state.clipModalOpen
+              ? $("clip-btn-play")
+              : state.protonModalOpen
+                ? root.querySelector(".proton-opt")
+                : state.overlayOpen
+                  ? root.querySelector(".ov-item")
+                  : primaryForTab();
     const target = items.includes(primary) ? primary : items[0];
     if (target && target !== cur) { sfx.move(); focusEl(target); }
     return;
@@ -2746,6 +2913,7 @@ function resetFilter() {
 
 function goBack() {
   sfx.back();
+  if (wizard?.handleWizardBack?.()) return;
   if (state.updateModalOpen) {
     if (!state.updating) closeUpdateModal(true);
     return;
@@ -2775,6 +2943,7 @@ function renderSfxButton() {
 }
 
 function bindEvents() {
+  document.addEventListener("sane-env-report", () => renderModes());
   document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
   $("brand-btn").addEventListener("click", () => setTab("system"));
   $("pill-updates")?.addEventListener("click", () => {
@@ -2798,12 +2967,17 @@ function bindEvents() {
     else vesktopCmd("disconnect");
   });
   $("btn-upd-check")?.addEventListener("click", async () => {
-    toast("Comprobando actualizaciones con cachy-update…", 3500);
+    if (state.updates?.available === false) {
+      toast("Actualizaciones no disponibles en esta distro");
+      return;
+    }
+    toast("Comprobando actualizaciones…", 3500);
     const st = await call("updates_check_now");
     if (st) {
       state.updates = st;
       renderUpdates();
-      toast(st.total ? `${st.total} actualizaciones disponibles.` : "Sistema al día.");
+      if (st.available === false) toast("Actualizaciones no disponibles en esta distro");
+      else toast(st.total ? `${st.total} actualizaciones disponibles.` : "Sistema al día.");
     }
   });
   $("btn-upd-launch")?.addEventListener("click", () => openUpdateModal());
@@ -2816,7 +2990,7 @@ function bindEvents() {
   });
   $("btn-upd-reboot")?.addEventListener("click", () => call("power_action", { action: "reboot" }));
   $("btn-upd-terminal")?.addEventListener("click", () => {
-    toast("Abriendo cachy-update en kitty…");
+    toast("Abriendo actualizador en terminal…");
     call("updates_launch_terminal");
   });
   document.querySelectorAll('[data-action="close-update"]').forEach((el) =>
@@ -2958,7 +3132,7 @@ function bindEvents() {
   $("clip-btn-external")?.addEventListener("click", async () => {
     if (!state.activeClip) return;
     await call("sanerec_open_external", { path: state.activeClip.path });
-    toast("Abriendo clip en mpv…");
+    toast("Abriendo clip en reproductor externo…");
   });
   $("clip-btn-copy")?.addEventListener("click", async () => {
     if (!state.activeClip) return;
@@ -3163,13 +3337,13 @@ function bindEvents() {
     if (e.key === "F12") { e.preventDefault(); lastInputAt = Date.now(); setOverlay(!state.overlayOpen); return; }
     if (e.key === "F10" && isTauri) { e.preventDefault(); call("sanerec_save_clip"); return; }
     if (e.key === "Escape") { e.preventDefault(); lastInputAt = Date.now(); goBack(); return; }
-    if (e.key === "Tab" && !state.overlayOpen && !state.clipModalOpen && !state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen && !state.controllersModalOpen && !state.wifiPassModalOpen) {
+    if (e.key === "Tab" && !anyExtraModalOpen() && !state.overlayOpen && !state.clipModalOpen && !state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen && !state.controllersModalOpen && !state.wifiPassModalOpen) {
       e.preventDefault();
       lastInputAt = Date.now();
       cycleTab(e.shiftKey ? -1 : 1);
       return;
     }
-    if ((e.key === "x" || e.key === "X") && state.tab === "games" && !state.overlayOpen && !state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen && !state.controllersModalOpen && !state.wifiPassModalOpen) {
+    if ((e.key === "x" || e.key === "X") && state.tab === "games" && !anyExtraModalOpen() && !state.overlayOpen && !state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen && !state.controllersModalOpen && !state.wifiPassModalOpen) {
       $("btn-gamescope").click();
       return;
     }
@@ -3179,7 +3353,7 @@ function bindEvents() {
       moveSpatial(e.key.slice(5).toLowerCase());
       return;
     }
-    if (!state.overlayOpen && !state.clipModalOpen && state.tab === "games" && e.key === "Enter" && document.activeElement === document.body) {
+    if (!anyExtraModalOpen() && !state.overlayOpen && !state.clipModalOpen && state.tab === "games" && e.key === "Enter" && document.activeElement === document.body) {
       launchSelected();
     }
   });
@@ -3203,7 +3377,7 @@ function bindTauriEvents() {
         setClipVolume(state.clipVolume - 0.1, true);
         return;
       }
-      if (!state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen && !state.controllersModalOpen && !state.wifiPassModalOpen) { lastInputAt = Date.now(); cycleTab(-1); }
+      if (!anyExtraModalOpen() && !state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen && !state.controllersModalOpen && !state.wifiPassModalOpen) { lastInputAt = Date.now(); cycleTab(-1); }
       return;
     }
     if (action === "rb") {
@@ -3212,10 +3386,10 @@ function bindTauriEvents() {
         setClipVolume(state.clipVolume + 0.1, true);
         return;
       }
-      if (!state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen && !state.controllersModalOpen && !state.wifiPassModalOpen) { lastInputAt = Date.now(); cycleTab(1); }
+      if (!anyExtraModalOpen() && !state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen && !state.controllersModalOpen && !state.wifiPassModalOpen) { lastInputAt = Date.now(); cycleTab(1); }
       return;
     }
-    if (action === "x" && state.tab === "games" && !state.overlayOpen && !state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen && !state.controllersModalOpen && !state.wifiPassModalOpen) {
+    if (action === "x" && state.tab === "games" && !anyExtraModalOpen() && !state.overlayOpen && !state.protonModalOpen && !state.updateModalOpen && !state.dlGameModalOpen && !state.controllersModalOpen && !state.wifiPassModalOpen) {
       $("btn-gamescope").click();
       return;
     }
@@ -3225,6 +3399,11 @@ function bindTauriEvents() {
       const root = activeRoot();
       const el = document.activeElement;
       if (!root || !el || !root.contains(el)) return;
+      if (el.closest("#wizard-modal, #add-game-modal") && el.tagName === "INPUT") {
+        if (el.type === "checkbox") el.click();
+        else wizard?.openOskFor?.(el);
+        return;
+      }
       if (el.classList.contains("game-tile")) {
         if (el.dataset.id === state.selectedId) launchSelected();
         else el.click();
@@ -3367,11 +3546,24 @@ async function init() {
     ];
     state.media = [
       { id: "youtube", title: "YouTube (VacuumTube)", kind: "native", exec: "flatpak" },
-      { id: "crunchyroll", title: "Crunchyroll", kind: "web", exec: "zen-browser" },
-      { id: "netflix", title: "Netflix", kind: "web", exec: "zen-browser" },
+      { id: "crunchyroll", title: "Crunchyroll", kind: "web", exec: "firefox" },
+      { id: "netflix", title: "Netflix", kind: "web", exec: "firefox" },
     ];
-    state.sf = { available: true, playing: true, title: "Dedicated", artist: "Sweet Trip", position_sec: 74, duration_sec: 221, volume: 0.72 };
-    state.rec = { available: true, is_running: true, is_recording: false, duration_secs: 30, current_buffer_secs: 30, recording_elapsed_secs: 0, max_memory_mb: 150, ram_usage_mb: 68, active_profile: "amd-vaapi", output_dir: "/mnt/Files/Videos/Replays", capture_mic: false };
+    state.sf = {
+      available: true,
+      playing: true,
+      title: "Dedicated",
+      artist: "Sweet Trip",
+      album: "You Will Never Know Why",
+      art_url: "",
+      position_sec: 74,
+      duration_sec: 221,
+      volume: 0.72,
+      player_name: "Reproductor local",
+      supports_search: true,
+      supports_like: true,
+    };
+    state.rec = { available: true, is_running: true, is_recording: false, duration_secs: 30, current_buffer_secs: 30, recording_elapsed_secs: 0, max_memory_mb: 150, ram_usage_mb: 68, active_profile: "amd-vaapi", output_dir: "~/.local/share/sane-console/replays", capture_mic: false };
     state.vesktop = PREVIEW_VESKTOP;
     state.updates = PREVIEW_UPDATES;
   }
@@ -3393,6 +3585,8 @@ async function init() {
   renderUpdates();
   renderSfxButton();
   renderClipVolume();
+  await wizard.init();
+  renderModes();
   if (isTauri) call("sfx_set_muted", { muted: sfx.isMuted() });
   requestAnimationFrame(() => focusPrimaryForTab());
 }

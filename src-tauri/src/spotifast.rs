@@ -644,11 +644,6 @@ async fn cli_status(bin: &str) -> NowPlaying {
     NowPlaying::default()
 }
 
-/// Estado solo por MPRIS D-Bus (sin lanzar el binario CLI; seguro para polling).
-pub async fn get_status_mpris_only() -> NowPlaying {
-    get_status_mpris_with_config(&MusicConfig::default()).await
-}
-
 async fn is_running() -> bool {
     Command::new("pgrep")
         .args(["-x", "spotifast"])
@@ -750,10 +745,6 @@ pub async fn ensure_fallback_watcher() -> bool {
 }
 
 /// Arranca spotifast oculto en segundo plano/tray (creando tray watcher mínimo si falta).
-pub async fn ensure_background(bin: &str) {
-    ensure_background_with_config(bin, &MusicConfig::default()).await
-}
-
 pub async fn ensure_background_with_config(bin: &str, music: &MusicConfig) {
     if music.backend.eq_ignore_ascii_case("mpris") || !bin_exists(bin) {
         return;
