@@ -1,5 +1,5 @@
 use crate::config::expand_tilde;
-use crate::types::{AppConfig, GamingProfile, Mode, OutputInfo};
+use crate::types::{AppConfig, EnvironmentBackendInfo, GamingProfile, Mode, OutputInfo};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -11,6 +11,105 @@ use std::time::{Duration, Instant};
 use tokio::process::{Child, Command};
 
 const QUICKSHELL_PATTERN: &str = "quickshell -c sane-shell";
+
+// ── Detección de backend de ventanas ─────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackendKind {
+    Niri,
+    Hyprland,
+    Sway,
+    GenericWayland,
+    X11,
+}
+
+pub fn detect_backend_from_env(
+    niri: Option<&str>,
+    hypr: Option<&str>,
+    sway: Option<&str>,
+    wayland: Option<&str>,
+    display: Option<&str>,
+    session_type: Option<&str>,
+) -> BackendKind {
+    let non_empty = |v: Option<&str>| v.is_some_and(|s| !s.is_empty());
+    if non_empty(niri) {
+        BackendKind::Niri
+    } else if non_empty(hypr) {
+        BackendKind::Hyprland
+    } else if non_empty(sway) {
+        BackendKind::Sway
+    } else if non_empty(wayland) {
+        BackendKind::GenericWayland
+    } else if non_empty(display)
+        || session_type.is_some_and(|s| s.eq_ignore_ascii_case("x11"))
+    {
+        BackendKind::X11
+    } else if session_type.is_some_and(|s| s.eq_ignore_ascii_case("wayland")) {
+        BackendKind::GenericWayland
+    } else {
+        BackendKind::X11
+    }
+}
+
+pub fn detect_backend() -> BackendKind {
+    let niri = std::env::var("NIRI_SOCKET").ok();
+    let hypr = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok();
+    let sway = std::env::var("SWAYSOCK").ok();
+    let wayland = std::env::var("WAYLAND_DISPLAY").ok();
+    let display = std::env::var("DISPLAY").ok();
+    let session_type = std::env::var("XDG_SESSION_TYPE").ok();
+    detect_backend_from_env(
+        niri.as_deref(),
+        hypr.as_deref(),
+        sway.as_deref(),
+        wayland.as_deref(),
+        display.as_deref(),
+        session_type.as_deref(),
+    )
+}
+
+#[allow(dead_code)]
+pub fn backend_info() -> EnvironmentBackendInfo {
+    let backend = detect_backend();
+    let (kind, label, supports_modes, supports_window_tracking, supports_output_toggle) =
+        match backend {
+            BackendKind::Niri => ("niri", "Niri (Wayland)", true, true, true),
+            BackendKind::Hyprland => ("hyprland", "Hyprland (Wayland)", false, true, false),
+            BackendKind::Sway => ("sway", "Sway (Wayland)", false, true, false),
+            BackendKind::GenericWayland => {
+                ("generic-wayland", "Wayland genérico", false, false, false)
+            }
+            BackendKind::X11 => ("x11", "X11", false, false, false),
+        };
+    EnvironmentBackendInfo {
+        kind: kind.to_string(),
+        label: label.to_string(),
+        supports_modes,
+        supports_window_tracking,
+        supports_output_toggle,
+    }
+}
+
+fn backend_supports_tracking(backend: BackendKind) -> bool {
+    matches!(
+        backend,
+        BackendKind::Niri | BackendKind::Hyprland | BackendKind::Sway
+    )
+}
+
+pub fn supports_window_tracking() -> bool {
+    backend_supports_tracking(detect_backend())
+}
+
+fn backend_name(backend: BackendKind) -> &'static str {
+    match backend {
+        BackendKind::Niri => "niri",
+        BackendKind::Hyprland => "hyprland",
+        BackendKind::Sway => "sway",
+        BackendKind::GenericWayland => "wayland",
+        BackendKind::X11 => "x11",
+    }
+}
 
 // ── Inhibición de idle/sleep durante Gaming ──────────────────────────────────
 
@@ -448,7 +547,7 @@ fn parse_outputs(raw: &str) -> Vec<OutputInfo> {
         .unwrap_or_default()
 }
 
-pub async fn get_niri_outputs() -> Vec<OutputInfo> {
+async fn fetch_niri_outputs() -> Vec<OutputInfo> {
     match query_niri_outputs_raw().await {
         Some(val) => parse_outputs_value(&val),
         None => {
@@ -458,6 +557,268 @@ pub async fn get_niri_outputs() -> Vec<OutputInfo> {
     }
 }
 
+fn normalize_transform(raw: &str) -> String {
+    let key: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect();
+    match key.as_str() {
+        "normal" | "0" => "Normal".to_string(),
+        "90" | "left" => "90".to_string(),
+        "180" | "inverted" => "180".to_string(),
+        "270" | "right" => "270".to_string(),
+        "flipped" => "Flipped".to_string(),
+        "flipped90" => "Flipped90".to_string(),
+        "flipped180" => "Flipped180".to_string(),
+        "flipped270" => "Flipped270".to_string(),
+        _ => raw.to_string(),
+    }
+}
+
+fn hyprland_transform(value: &Value) -> String {
+    match value {
+        Value::Number(n) => match n.as_i64() {
+            Some(0) => "Normal".to_string(),
+            Some(1) => "90".to_string(),
+            Some(2) => "180".to_string(),
+            Some(3) => "270".to_string(),
+            Some(4) => "Flipped".to_string(),
+            Some(5) => "Flipped90".to_string(),
+            Some(6) => "Flipped180".to_string(),
+            Some(7) => "Flipped270".to_string(),
+            _ => n.to_string(),
+        },
+        Value::String(s) => normalize_transform(s),
+        _ => "Normal".to_string(),
+    }
+}
+
+fn parse_hyprland_monitors(raw: &str) -> Vec<OutputInfo> {
+    let Ok(value) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(arr) = value.as_array() else {
+        return Vec::new();
+    };
+    let mut outputs: Vec<OutputInfo> = arr
+        .iter()
+        .filter_map(|monitor| {
+            let name = monitor.get("name").and_then(Value::as_str)?;
+            let disabled = monitor
+                .get("disabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            Some(OutputInfo {
+                name: name.to_string(),
+                width: monitor.get("width").and_then(Value::as_i64).unwrap_or(0) as i32,
+                height: monitor.get("height").and_then(Value::as_i64).unwrap_or(0) as i32,
+                x: monitor.get("x").and_then(Value::as_i64).unwrap_or(0) as i32,
+                y: monitor.get("y").and_then(Value::as_i64).unwrap_or(0) as i32,
+                transform: monitor
+                    .get("transform")
+                    .map(hyprland_transform)
+                    .unwrap_or_else(|| "Normal".to_string()),
+                enabled: !disabled,
+            })
+        })
+        .collect();
+    outputs.sort_by(|a, b| a.name.cmp(&b.name));
+    outputs
+}
+
+fn parse_sway_outputs(raw: &str) -> Vec<OutputInfo> {
+    let Ok(value) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(arr) = value.as_array() else {
+        return Vec::new();
+    };
+    let mut outputs: Vec<OutputInfo> = arr
+        .iter()
+        .filter_map(|output| {
+            let name = output.get("name").and_then(Value::as_str)?;
+            let rect = output.get("rect");
+            let current = output.get("current_mode").filter(|v| !v.is_null());
+            let width = rect
+                .and_then(|r| r.get("width"))
+                .or_else(|| current.and_then(|m| m.get("width")))
+                .and_then(Value::as_i64)
+                .unwrap_or(0) as i32;
+            let height = rect
+                .and_then(|r| r.get("height"))
+                .or_else(|| current.and_then(|m| m.get("height")))
+                .and_then(Value::as_i64)
+                .unwrap_or(0) as i32;
+            Some(OutputInfo {
+                name: name.to_string(),
+                width,
+                height,
+                x: rect
+                    .and_then(|r| r.get("x"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0) as i32,
+                y: rect
+                    .and_then(|r| r.get("y"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0) as i32,
+                transform: output
+                    .get("transform")
+                    .and_then(Value::as_str)
+                    .map(normalize_transform)
+                    .unwrap_or_else(|| "Normal".to_string()),
+                enabled: output
+                    .get("active")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
+            })
+        })
+        .collect();
+    outputs.sort_by(|a, b| a.name.cmp(&b.name));
+    outputs
+}
+
+fn parse_wlr_randr_outputs(raw: &str) -> Vec<OutputInfo> {
+    let Ok(value) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(arr) = value.as_array() else {
+        return Vec::new();
+    };
+    let mut outputs: Vec<OutputInfo> = arr
+        .iter()
+        .filter_map(|output| {
+            let name = output.get("name").and_then(Value::as_str)?;
+            let current = output.get("current_mode").filter(|v| !v.is_null());
+            let mode = current.or_else(|| {
+                output
+                    .get("modes")
+                    .and_then(Value::as_array)
+                    .and_then(|m| m.first())
+            });
+            let position = output.get("position");
+            Some(OutputInfo {
+                name: name.to_string(),
+                width: mode
+                    .and_then(|m| m.get("width"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0) as i32,
+                height: mode
+                    .and_then(|m| m.get("height"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0) as i32,
+                x: position
+                    .and_then(|p| p.get("x"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0) as i32,
+                y: position
+                    .and_then(|p| p.get("y"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0) as i32,
+                transform: output
+                    .get("transform")
+                    .and_then(Value::as_str)
+                    .map(normalize_transform)
+                    .unwrap_or_else(|| "Normal".to_string()),
+                enabled: output
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(current.is_some()),
+            })
+        })
+        .collect();
+    outputs.sort_by(|a, b| a.name.cmp(&b.name));
+    outputs
+}
+
+fn parse_xrandr_geometry(token: &str) -> Option<(i32, i32, i32, i32)> {
+    let (dims, pos) = token.split_once('+')?;
+    let (w, h) = dims.split_once('x')?;
+    let (x, y) = pos.split_once('+')?;
+    Some((w.parse().ok()?, h.parse().ok()?, x.parse().ok()?, y.parse().ok()?))
+}
+
+fn parse_xrandr_outputs(raw: &str) -> Vec<OutputInfo> {
+    let mut outputs = Vec::new();
+    for line in raw.lines() {
+        if line.is_empty() || line.chars().next().is_some_and(char::is_whitespace) {
+            continue;
+        }
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        if tokens.len() < 2 || (tokens[1] != "connected" && tokens[1] != "disconnected") {
+            continue;
+        }
+        let name = tokens[0];
+        let connected = tokens[1] == "connected";
+        let mut width = 0;
+        let mut height = 0;
+        let mut x = 0;
+        let mut y = 0;
+        let mut transform = "Normal".to_string();
+        if connected {
+            if let Some((idx, geometry)) = tokens
+                .iter()
+                .enumerate()
+                .find_map(|(i, token)| parse_xrandr_geometry(token).map(|g| (i, g)))
+            {
+                (width, height, x, y) = geometry;
+                if let Some(next) = tokens.get(idx + 1) {
+                    if matches!(*next, "normal" | "left" | "inverted" | "right") {
+                        transform = normalize_transform(next);
+                    }
+                }
+            }
+        }
+        outputs.push(OutputInfo {
+            name: name.to_string(),
+            width,
+            height,
+            x,
+            y,
+            transform,
+            enabled: connected,
+        });
+    }
+    outputs.sort_by(|a, b| a.name.cmp(&b.name));
+    outputs
+}
+
+pub async fn get_outputs() -> Vec<OutputInfo> {
+    match detect_backend() {
+        BackendKind::Niri => fetch_niri_outputs().await,
+        BackendKind::Hyprland => match run("hyprctl", &["-j", "monitors"]).await {
+            Ok(raw) => parse_hyprland_monitors(&raw),
+            Err(e) => {
+                eprintln!("sane-console: no se pudieron obtener salidas de Hyprland: {e}");
+                Vec::new()
+            }
+        },
+        BackendKind::Sway => match run("swaymsg", &["-t", "get_outputs"]).await {
+            Ok(raw) => parse_sway_outputs(&raw),
+            Err(e) => {
+                eprintln!("sane-console: no se pudieron obtener salidas de Sway: {e}");
+                Vec::new()
+            }
+        },
+        BackendKind::GenericWayland | BackendKind::X11 => {
+            if let Ok(raw) = run("wlr-randr", &["--json"]).await {
+                let outputs = parse_wlr_randr_outputs(&raw);
+                if !outputs.is_empty() {
+                    return outputs;
+                }
+            }
+            if let Ok(raw) = run("xrandr", &["--query"]).await {
+                return parse_xrandr_outputs(&raw);
+            }
+            Vec::new()
+        }
+    }
+}
+
+pub async fn get_niri_outputs() -> Vec<OutputInfo> {
+    get_outputs().await
+}
+
 pub async fn set_output_enabled(output: &str, enabled: bool) -> Result<(), String> {
     let action = if enabled { "on" } else { "off" };
     run("niri", &["msg", "output", output, action])
@@ -465,14 +826,247 @@ pub async fn set_output_enabled(output: &str, enabled: bool) -> Result<(), Strin
         .map(|_| ())
 }
 
+fn make_window(
+    id: u64,
+    app_id: &str,
+    title: &str,
+    focused: bool,
+    fullscreen: bool,
+) -> Value {
+    serde_json::json!({
+        "id": id,
+        "app_id": app_id,
+        "title": title,
+        "is_focused": focused,
+        "is_fullscreen": fullscreen,
+    })
+}
+
+fn parse_hyprland_clients(raw: &str) -> Vec<Value> {
+    let Ok(value) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(arr) = value.as_array() else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|client| {
+            let address = client.get("address").and_then(Value::as_str)?;
+            let hex = address
+                .strip_prefix("0x")
+                .or_else(|| address.strip_prefix("0X"))
+                .unwrap_or(address);
+            let id = u64::from_str_radix(hex, 16).ok()?;
+            let app_id = client
+                .get("class")
+                .and_then(Value::as_str)
+                .or_else(|| client.get("initialClass").and_then(Value::as_str))
+                .unwrap_or("");
+            let title = client.get("title").and_then(Value::as_str).unwrap_or("");
+            let focused = client
+                .get("focusing")
+                .and_then(Value::as_bool)
+                .or_else(|| client.get("focused").and_then(Value::as_bool))
+                .unwrap_or_else(|| {
+                    client.get("focusHistoryID").and_then(Value::as_i64) == Some(0)
+                });
+            let fullscreen = client
+                .get("fullscreen")
+                .map(|v| {
+                    v.as_bool().unwrap_or_else(|| {
+                        v.as_i64().map(|n| n != 0).unwrap_or(false)
+                    })
+                })
+                .unwrap_or(false);
+            let mut window = make_window(id, app_id, title, focused, fullscreen);
+            window["address"] = Value::String(address.to_string());
+            Some(window)
+        })
+        .collect()
+}
+
+fn collect_sway_windows(node: &Value, out: &mut Vec<Value>) {
+    if let Some(arr) = node.as_array() {
+        for child in arr {
+            collect_sway_windows(child, out);
+        }
+        return;
+    }
+    let Some(obj) = node.as_object() else {
+        return;
+    };
+    let props = obj.get("window_properties").and_then(Value::as_object);
+    let app_id_direct = obj.get("app_id").and_then(Value::as_str).unwrap_or("");
+    let class = props
+        .and_then(|p| p.get("class"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let instance = props
+        .and_then(|p| p.get("instance"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let has_window = !app_id_direct.is_empty()
+        || !class.is_empty()
+        || !instance.is_empty()
+        || obj.get("window").is_some_and(|w| !w.is_null());
+    if has_window {
+        let id = obj
+            .get("id")
+            .and_then(Value::as_u64)
+            .or_else(|| obj.get("con_id").and_then(Value::as_u64));
+        if let Some(id) = id {
+            let app_id = if !app_id_direct.is_empty() {
+                app_id_direct
+            } else if !class.is_empty() {
+                class
+            } else {
+                instance
+            };
+            let title = obj.get("name").and_then(Value::as_str).unwrap_or("");
+            let focused = obj.get("focused").and_then(Value::as_bool).unwrap_or(false);
+            let fullscreen = obj
+                .get("fullscreen_mode")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                != 0;
+            out.push(make_window(id, app_id, title, focused, fullscreen));
+        }
+    }
+    for key in ["nodes", "floating_nodes"] {
+        if let Some(children) = obj.get(key) {
+            collect_sway_windows(children, out);
+        }
+    }
+}
+
+fn parse_sway_tree_windows(raw: &str) -> Vec<Value> {
+    let Ok(value) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    let mut windows = Vec::new();
+    collect_sway_windows(&value, &mut windows);
+    windows
+}
+
+async fn query_hyprland_clients() -> Option<Vec<Value>> {
+    let raw = run("hyprctl", &["-j", "clients"]).await.ok()?;
+    Some(parse_hyprland_clients(&raw))
+}
+
+async fn query_sway_tree_windows() -> Option<Vec<Value>> {
+    let raw = run("swaymsg", &["-t", "get_tree"]).await.ok()?;
+    Some(parse_sway_tree_windows(&raw))
+}
+
+async fn query_windows(backend: BackendKind) -> Option<Vec<Value>> {
+    match backend {
+        BackendKind::Niri => query_niri_windows().await,
+        BackendKind::Hyprland => query_hyprland_clients().await,
+        BackendKind::Sway => query_sway_tree_windows().await,
+        BackendKind::GenericWayland | BackendKind::X11 => None,
+    }
+}
+
+fn window_id(w: &Value) -> Option<u64> {
+    w.get("id").and_then(Value::as_u64)
+}
+
+fn hyprland_address(w: &Value) -> Option<String> {
+    w.get("address")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| window_id(w).map(|id| format!("0x{id:x}")))
+}
+
+async fn focus_window_value(backend: BackendKind, w: &Value) -> Result<(), String> {
+    match backend {
+        BackendKind::Niri => {
+            let id = window_id(w).ok_or_else(|| "ventana sin id".to_string())?;
+            run(
+                "niri",
+                &["msg", "action", "focus-window", "--id", &id.to_string()],
+            )
+            .await
+            .map(|_| ())
+        }
+        BackendKind::Hyprland => {
+            let address =
+                hyprland_address(w).ok_or_else(|| "ventana sin dirección".to_string())?;
+            run(
+                "hyprctl",
+                &["dispatch", "focuswindow", &format!("address:{address}")],
+            )
+            .await
+            .map(|_| ())
+        }
+        BackendKind::Sway => {
+            let id = window_id(w).ok_or_else(|| "ventana sin id".to_string())?;
+            let selector = format!("[con_id={id}]");
+            run("swaymsg", &[&selector, "focus"]).await.map(|_| ())
+        }
+        BackendKind::GenericWayland | BackendKind::X11 => Ok(()),
+    }
+}
+
+async fn fullscreen_window_value(backend: BackendKind, w: &Value) -> Result<(), String> {
+    match backend {
+        BackendKind::Niri => run("niri", &["msg", "action", "fullscreen-window"])
+            .await
+            .map(|_| ()),
+        BackendKind::Hyprland => run("hyprctl", &["dispatch", "fullscreen", "0"])
+            .await
+            .map(|_| ()),
+        BackendKind::Sway => {
+            let id = window_id(w).ok_or_else(|| "ventana sin id".to_string())?;
+            let selector = format!("[con_id={id}]");
+            run("swaymsg", &[&selector, "fullscreen", "enable"])
+                .await
+                .map(|_| ())
+        }
+        BackendKind::GenericWayland | BackendKind::X11 => Ok(()),
+    }
+}
+
+async fn close_window_value(backend: BackendKind, w: &Value) -> Result<(), String> {
+    match backend {
+        BackendKind::Niri => {
+            let id = window_id(w).ok_or_else(|| "ventana sin id".to_string())?;
+            run(
+                "niri",
+                &["msg", "action", "close-window", "--id", &id.to_string()],
+            )
+            .await
+            .map(|_| ())
+        }
+        BackendKind::Hyprland => {
+            let address =
+                hyprland_address(w).ok_or_else(|| "ventana sin dirección".to_string())?;
+            run(
+                "hyprctl",
+                &["dispatch", "closewindow", &format!("address:{address}")],
+            )
+            .await
+            .map(|_| ())
+        }
+        BackendKind::Sway => {
+            let id = window_id(w).ok_or_else(|| "ventana sin id".to_string())?;
+            let selector = format!("[con_id={id}]");
+            run("swaymsg", &[&selector, "kill"]).await.map(|_| ())
+        }
+        BackendKind::GenericWayland | BackendKind::X11 => Ok(()),
+    }
+}
+
+fn is_console_window_info(w: &Value) -> bool {
+    let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
+    let title = w.get("title").and_then(Value::as_str).unwrap_or("");
+    app_id == "sane-console" || title == "sane-console" || app_id == "dev.sane.console"
+}
+
 fn find_console_window_in(windows: &[Value]) -> Option<i64> {
     windows
         .iter()
-        .find(|w| {
-            let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
-            let title = w.get("title").and_then(Value::as_str).unwrap_or("");
-            app_id == "sane-console" || title == "sane-console" || app_id == "dev.sane.console"
-        })
+        .find(|w| is_console_window_info(w))
         .and_then(|w| w.get("id"))
         .and_then(Value::as_i64)
 }
@@ -483,27 +1077,53 @@ fn find_console_window(raw: &str) -> Option<i64> {
     find_console_window_in(&windows)
 }
 
+pub async fn focus_window_by_app_ids(app_ids: &[&str]) -> Result<bool, String> {
+    let backend = detect_backend();
+    if !backend_supports_tracking(backend) {
+        return Ok(false);
+    }
+    let windows = query_windows(backend)
+        .await
+        .ok_or_else(|| {
+            format!(
+                "no se pudieron consultar ventanas de {}",
+                backend_name(backend)
+            )
+        })?;
+    let Some(window) = windows.iter().find(|w| {
+        let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
+        app_ids.iter().any(|app| app_id.eq_ignore_ascii_case(app))
+    }) else {
+        return Ok(false);
+    };
+    focus_window_value(backend, window).await?;
+    Ok(true)
+}
+
 pub async fn focus_console() -> Result<(), String> {
-    let windows = query_niri_windows()
+    let backend = detect_backend();
+    if !backend_supports_tracking(backend) {
+        return Ok(());
+    }
+    let windows = query_windows(backend)
         .await
-        .ok_or_else(|| "no se pudieron consultar ventanas de niri".to_string())?;
-    let id = find_console_window_in(&windows)
+        .ok_or_else(|| {
+            format!(
+                "no se pudieron consultar ventanas de {}",
+                backend_name(backend)
+            )
+        })?;
+    let window = windows
+        .iter()
+        .find(|w| is_console_window_info(w))
         .ok_or_else(|| "ventana de sane-console no encontrada".to_string())?;
-    let id = id.to_string();
-    run("niri", &["msg", "action", "focus-window", "--id", &id])
-        .await
-        .map(|_| ())
+    focus_window_value(backend, window).await
 }
 
 fn is_console_focused_in(windows: &[Value]) -> bool {
     windows.iter().any(|w| {
         let focused = w.get("is_focused").and_then(Value::as_bool).unwrap_or(false);
-        if !focused {
-            return false;
-        }
-        let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
-        let title = w.get("title").and_then(Value::as_str).unwrap_or("");
-        app_id == "sane-console" || title == "sane-console" || app_id == "dev.sane.console"
+        focused && is_console_window_info(w)
     })
 }
 
@@ -530,15 +1150,30 @@ fn detect_live_game_session_from(windows: &[Value]) -> Option<crate::types::Acti
     })
 }
 
-/// Una sola lectura a `$NIRI_SOCKET` devolviendo `(sesión_juego_viva, consola_en_foco)`.
-pub async fn query_window_state() -> (Option<crate::types::ActiveSession>, bool) {
-    let Some(windows) = query_niri_windows().await else {
-        return (None, false);
+pub async fn query_window_state_with_focus(
+    console_window_focused: bool,
+) -> (Option<crate::types::ActiveSession>, bool) {
+    let backend = detect_backend();
+    if !backend_supports_tracking(backend) {
+        return (None, console_window_focused);
+    }
+    let Some(windows) = query_windows(backend).await else {
+        let fallback = if backend == BackendKind::Niri {
+            false
+        } else {
+            console_window_focused
+        };
+        return (None, fallback);
     };
     (
         detect_live_game_session_from(&windows),
         is_console_focused_in(&windows),
     )
+}
+
+/// Una sola lectura a `$NIRI_SOCKET` devolviendo `(sesión_juego_viva, consola_en_foco)`.
+pub async fn query_window_state() -> (Option<crate::types::ActiveSession>, bool) {
+    query_window_state_with_focus(true).await
 }
 
 fn is_window_fullscreen(w: &Value, primary_size: Option<(i64, i64)>) -> bool {
@@ -560,49 +1195,50 @@ fn is_window_fullscreen(w: &Value, primary_size: Option<(i64, i64)>) -> bool {
 
 /// Devuelve el foco a la ventana del juego/app activa (prioriza fullscreen/juego).
 pub async fn focus_game_window() -> Result<(), String> {
-    let windows = query_niri_windows()
-        .await
-        .ok_or_else(|| "no se pudieron consultar ventanas de niri".to_string())?;
-    let primary_size = get_niri_outputs()
+    let backend = detect_backend();
+    if !backend_supports_tracking(backend) {
+        return Ok(());
+    }
+    let windows = query_windows(backend).await.ok_or_else(|| {
+        format!(
+            "no se pudieron consultar ventanas de {}",
+            backend_name(backend)
+        )
+    })?;
+    let primary_size = get_outputs()
         .await
         .into_iter()
         .find(|o| o.enabled && o.width >= o.height)
         .map(|o| (o.width as i64, o.height as i64));
-    let candidates: Vec<(bool, u64)> = windows
+    let candidates: Vec<(bool, &Value)> = windows
         .iter()
         .filter_map(|w| {
             let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
             if app_id == "sane-console" || is_epic_launcher_app_id(app_id) {
                 return None;
             }
-            let id = w.get("id").and_then(Value::as_u64)?;
+            window_id(w)?;
             let is_game = is_target_game_app_id(app_id) || is_window_fullscreen(w, primary_size);
-            Some((is_game, id))
+            Some((is_game, w))
         })
         .collect();
-    let id = candidates
+    let (_, window) = candidates
         .iter()
         .find(|(is_game, _)| *is_game)
         .or_else(|| candidates.first())
-        .map(|(_, id)| *id)
         .ok_or_else(|| "no hay ventana de juego abierta".to_string())?;
-    run(
-        "niri",
-        &["msg", "action", "focus-window", "--id", &id.to_string()],
-    )
-    .await
-    .map(|_| ())
+    focus_window_value(backend, window).await
 }
 
-/// IDs de ventanas abiertas en niri (para detectar una ventana recién lanzada).
+/// IDs de ventanas abiertas en el compositor (para detectar una ventana recién lanzada).
 pub async fn list_window_ids() -> Vec<u64> {
-    query_niri_windows()
+    let backend = detect_backend();
+    if !backend_supports_tracking(backend) {
+        return Vec::new();
+    }
+    query_windows(backend)
         .await
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|w| w.get("id").and_then(Value::as_u64))
-                .collect()
-        })
+        .map(|arr| arr.iter().filter_map(window_id).collect())
         .unwrap_or_default()
 }
 
@@ -644,7 +1280,12 @@ pub async fn fullscreen_new_window<F>(
 ) where
     F: Fn(&str, &str) + Send + 'static,
 {
-    let primary_size = get_niri_outputs()
+    let backend = detect_backend();
+    if !backend_supports_tracking(backend) {
+        on_phase("ready", "");
+        return;
+    }
+    let primary_size = get_outputs()
         .await
         .into_iter()
         .find(|o| o.enabled && o.width >= o.height)
@@ -677,7 +1318,7 @@ pub async fn fullscreen_new_window<F>(
             return;
         }
 
-        let Some(windows) = query_niri_windows().await else {
+        let Some(windows) = query_windows(backend).await else {
             continue;
         };
 
@@ -687,7 +1328,7 @@ pub async fn fullscreen_new_window<F>(
         let new_best = windows
             .iter()
             .filter_map(|w| {
-                let id = w.get("id").and_then(Value::as_u64)?;
+                let id = window_id(w)?;
                 let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
                 if app_id == "sane-console"
                     || app_id == "steam"
@@ -698,23 +1339,23 @@ pub async fn fullscreen_new_window<F>(
                 {
                     return None;
                 }
-                Some((is_target_game_app_id(app_id), id, w.clone()))
+                Some((is_target_game_app_id(app_id), id, w))
             })
             .max_by_key(|(is_target, _, _)| *is_target);
 
         if let Some((is_target, id, w)) = new_best {
             let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
-            let is_fullscreen = is_window_fullscreen(&w, primary_size);
-            let id_str = id.to_string();
-            let _ = run("niri", &["msg", "action", "focus-window", "--id", &id_str]).await;
+            let is_fullscreen = is_window_fullscreen(w, primary_size);
+            let _ = focus_window_value(backend, w).await;
             if !is_fullscreen {
-                let _ = run("niri", &["msg", "action", "fullscreen-window"]).await;
+                let _ = fullscreen_window_value(backend, w).await;
             }
             focused_ids.insert(id);
             last_focused_at = Some(Instant::now());
             last_focused_app = app_id.to_string();
             eprintln!(
-                "[niri] focused new window id={id} app_id={app_id} target={is_target} was_fullscreen={is_fullscreen}"
+                "[{}] focused new window id={id} app_id={app_id} target={is_target} was_fullscreen={is_fullscreen}",
+                backend_name(backend)
             );
             on_phase("focused", app_id);
             continue;
@@ -724,7 +1365,7 @@ pub async fn fullscreen_new_window<F>(
         //    recupera la ventana de juego viva.
         if last_focused_at.is_some() && console_focused {
             if let Some(w) = windows.iter().find(|w| {
-                let Some(id) = w.get("id").and_then(Value::as_u64) else {
+                let Some(id) = window_id(w) else {
                     return false;
                 };
                 let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
@@ -732,49 +1373,54 @@ pub async fn fullscreen_new_window<F>(
                     && !existing_ids.contains(&id)
                     && is_target_game_app_id(app_id)
             }) {
-                let id = w.get("id").and_then(Value::as_u64).unwrap_or(0);
+                let id = window_id(w).unwrap_or(0);
                 let app_id = w.get("app_id").and_then(Value::as_str).unwrap_or("");
                 let is_fullscreen = is_window_fullscreen(w, primary_size);
-                let id_str = id.to_string();
-                let _ = run("niri", &["msg", "action", "focus-window", "--id", &id_str]).await;
+                let _ = focus_window_value(backend, w).await;
                 if !is_fullscreen {
-                    let _ = run("niri", &["msg", "action", "fullscreen-window"]).await;
+                    let _ = fullscreen_window_value(backend, w).await;
                 }
                 last_focused_at = Some(Instant::now());
                 last_focused_app = app_id.to_string();
-                eprintln!("[niri] refocused live game window id={id} app_id={app_id}");
+                eprintln!(
+                    "[{}] refocused live game window id={id} app_id={app_id}",
+                    backend_name(backend)
+                );
                 on_phase("focused", app_id);
             }
         }
     }
 }
 
-/// Detecta una ventana de juego/app viva en niri (útil tras reiniciar sane-console
+/// Detecta una ventana de juego/app viva (útil tras reiniciar sane-console
 /// o si el juego se lanzó desde Steam directamente).
 pub async fn detect_live_game_session() -> Option<crate::types::ActiveSession> {
-    let windows = query_niri_windows().await?;
+    let backend = detect_backend();
+    if !backend_supports_tracking(backend) {
+        return None;
+    }
+    let windows = query_windows(backend).await?;
     detect_live_game_session_from(&windows)
 }
 
-/// Cierra la ventana del juego/app activa en niri sin matar el cliente de Steam.
+/// Cierra la ventana del juego/app activa sin matar el cliente de Steam.
 pub async fn close_game_window() -> Result<(), String> {
-    let windows = query_niri_windows()
-        .await
-        .ok_or_else(|| "no se pudieron consultar ventanas de niri".to_string())?;
-    let target = windows.iter().find_map(|w| {
-        let aid = w.get("app_id").and_then(Value::as_str).unwrap_or("");
-        if is_target_game_app_id(aid) {
-            w.get("id").and_then(Value::as_u64)
-        } else {
-            None
-        }
-    });
-    if let Some(id) = target {
-        let _ = run(
-            "niri",
-            &["msg", "action", "close-window", "--id", &id.to_string()],
+    let backend = detect_backend();
+    if !backend_supports_tracking(backend) {
+        return Ok(());
+    }
+    let windows = query_windows(backend).await.ok_or_else(|| {
+        format!(
+            "no se pudieron consultar ventanas de {}",
+            backend_name(backend)
         )
-        .await;
+    })?;
+    let target = windows.iter().find(|w| {
+        let aid = w.get("app_id").and_then(Value::as_str).unwrap_or("");
+        is_target_game_app_id(aid)
+    });
+    if let Some(w) = target {
+        let _ = close_window_value(backend, w).await;
     }
     Ok(())
 }
@@ -782,6 +1428,11 @@ pub async fn close_game_window() -> Result<(), String> {
 /// Espera a que aparezcan y luego se cierren todas las ventanas del juego Steam/gamescope.
 /// Incluye una ventana de gracia de 4s para no confundir el cierre de un splash con el fin del juego.
 pub async fn wait_steam_game_exit(app_id: String, overlay_active: Arc<AtomicBool>) {
+    if !supports_window_tracking() {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        return;
+    }
+    let backend = detect_backend();
     let target_prefix = format!("steam_app_{app_id}");
     let find_matching = |windows: &[Value]| -> Option<u64> {
         windows
@@ -789,7 +1440,7 @@ pub async fn wait_steam_game_exit(app_id: String, overlay_active: Arc<AtomicBool
             .find_map(|w| {
                 let aid = w.get("app_id").and_then(Value::as_str).unwrap_or("");
                 if aid == target_prefix {
-                    w.get("id").and_then(Value::as_u64)
+                    window_id(w)
                 } else {
                     None
                 }
@@ -798,7 +1449,7 @@ pub async fn wait_steam_game_exit(app_id: String, overlay_active: Arc<AtomicBool
                 windows.iter().find_map(|w| {
                     let aid = w.get("app_id").and_then(Value::as_str).unwrap_or("");
                     if aid.starts_with("steam_app_") || aid == "gamescope" {
-                        w.get("id").and_then(Value::as_u64)
+                        window_id(w)
                     } else {
                         None
                     }
@@ -810,7 +1461,7 @@ pub async fn wait_steam_game_exit(app_id: String, overlay_active: Arc<AtomicBool
     // Esperar hasta ~90s a que arranque el juego.
     for _ in 0..180 {
         tokio::time::sleep(Duration::from_millis(500)).await;
-        let Some(windows) = query_niri_windows().await else {
+        let Some(windows) = query_windows(backend).await else {
             continue;
         };
         if find_matching(&windows).is_some() {
@@ -829,15 +1480,19 @@ pub async fn wait_steam_game_exit(app_id: String, overlay_active: Arc<AtomicBool
 
     loop {
         tokio::time::sleep(Duration::from_millis(1000)).await;
-        let Some(windows) = query_niri_windows().await else {
+        let Some(windows) = query_windows(backend).await else {
             continue;
         };
         if let Some(id) = find_matching(&windows) {
             // Si reemplazó el ID de ventana (splash -> juego real), asegúrate de enfocarla.
             if last_id.is_some() && last_id != Some(id) && !overlay_active.load(Ordering::SeqCst) {
-                let id_str = id.to_string();
-                let _ = run("niri", &["msg", "action", "focus-window", "--id", &id_str]).await;
-                eprintln!("[niri] game window replaced {last_id:?} -> {id}, refocused");
+                if let Some(w) = windows.iter().find(|w| window_id(w) == Some(id)) {
+                    let _ = focus_window_value(backend, w).await;
+                }
+                eprintln!(
+                    "[{}] game window replaced {last_id:?} -> {id}, refocused",
+                    backend_name(backend)
+                );
             }
             last_id = Some(id);
             absent_since = None;
@@ -884,13 +1539,23 @@ pub async fn wait_epic_game_exit(
     launch_gen: Arc<AtomicU64>,
     my_gen: u64,
 ) -> bool {
+    if !supports_window_tracking() {
+        for _ in 0..6 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if launch_gen.load(Ordering::SeqCst) != my_gen {
+                return false;
+            }
+        }
+        return launch_gen.load(Ordering::SeqCst) == my_gen;
+    }
+    let backend = detect_backend();
     let mut seen_any = false;
     for _ in 0..240 {
         tokio::time::sleep(Duration::from_millis(500)).await;
         if launch_gen.load(Ordering::SeqCst) != my_gen {
             return false;
         }
-        let Some(windows) = query_niri_windows().await else {
+        let Some(windows) = query_windows(backend).await else {
             continue;
         };
         if find_epic_game_window(&windows, &existing_ids).is_some() {
@@ -903,7 +1568,7 @@ pub async fn wait_epic_game_exit(
         return launch_gen.load(Ordering::SeqCst) == my_gen;
     }
 
-    let primary_size = get_niri_outputs()
+    let primary_size = get_outputs()
         .await
         .into_iter()
         .find(|o| o.enabled && o.width >= o.height)
@@ -917,22 +1582,21 @@ pub async fn wait_epic_game_exit(
         if launch_gen.load(Ordering::SeqCst) != my_gen {
             return false;
         }
-        let Some(windows) = query_niri_windows().await else {
+        let Some(windows) = query_windows(backend).await else {
             continue;
         };
         if let Some((id, _)) = find_epic_game_window(&windows, &existing_ids) {
             if last_id.is_some() && last_id != Some(id) && !overlay_active.load(Ordering::SeqCst) {
-                let id_str = id.to_string();
-                let _ = run("niri", &["msg", "action", "focus-window", "--id", &id_str]).await;
-                if let Some(w) = windows
-                    .iter()
-                    .find(|w| w.get("id").and_then(Value::as_u64) == Some(id))
-                {
+                if let Some(w) = windows.iter().find(|w| window_id(w) == Some(id)) {
+                    let _ = focus_window_value(backend, w).await;
                     if !is_window_fullscreen(w, primary_size) {
-                        let _ = run("niri", &["msg", "action", "fullscreen-window"]).await;
+                        let _ = fullscreen_window_value(backend, w).await;
                     }
                 }
-                eprintln!("[niri] epic game window replaced {last_id:?} -> {id}, refocused");
+                eprintln!(
+                    "[{}] epic game window replaced {last_id:?} -> {id}, refocused",
+                    backend_name(backend)
+                );
             }
             last_id = Some(id);
             absent_since = None;
@@ -1050,8 +1714,16 @@ async fn pgrep(args: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
+fn quickshell_config_exists() -> bool {
+    expand_tilde("~/.config/quickshell/sane-shell").exists()
+        || Path::new("/etc/xdg/quickshell/sane-shell").exists()
+}
+
 /// `pkill -f "quickshell -c sane-shell"`; exit 1 (sin coincidencias) se tolera.
 async fn stop_quickshell() -> Result<(), String> {
+    if !quickshell_config_exists() {
+        return Ok(());
+    }
     let status = Command::new("pkill")
         .args(["-f", QUICKSHELL_PATTERN])
         .stdout(Stdio::null())
@@ -1066,6 +1738,9 @@ async fn stop_quickshell() -> Result<(), String> {
 }
 
 async fn ensure_quickshell() -> Result<(), String> {
+    if !quickshell_config_exists() {
+        return Ok(());
+    }
     if pgrep(&["-f", QUICKSHELL_PATTERN]).await {
         return Ok(());
     }
@@ -1083,13 +1758,41 @@ async fn ensure_quickshell() -> Result<(), String> {
     Ok(())
 }
 
+async fn niri_deck_unit_exists() -> bool {
+    run("systemctl", &["--user", "cat", "niri-deck.service"])
+        .await
+        .is_ok()
+}
+
+async fn set_niri_deck_running(running: bool) {
+    if !niri_deck_unit_exists().await {
+        return;
+    }
+    let action = if running { "start" } else { "stop" };
+    if let Err(e) = run("systemctl", &["--user", action, "niri-deck.service"]).await {
+        eprintln!("sane-console: no se pudo {action} niri-deck.service: {e}");
+    }
+}
+
 pub async fn apply_mode(
     mode: Mode,
     profile: GamingProfile,
     cfg: &AppConfig,
     inhibit: &mut InhibitGuard,
 ) -> Result<Vec<OutputInfo>, String> {
-    let current_outputs = get_niri_outputs().await;
+    if detect_backend() != BackendKind::Niri {
+        match mode {
+            Mode::Gaming => {
+                if let Err(e) = inhibit.start().await {
+                    eprintln!("sane-console: no se pudo inhibir idle/sleep: {e}");
+                }
+            }
+            Mode::All | Mode::Trabajo => inhibit.stop(),
+        }
+        return Ok(get_outputs().await);
+    }
+
+    let current_outputs = get_outputs().await;
     let (primary, secondary) = resolve_outputs(&current_outputs, cfg);
 
     let content = render_active_mode_kdl_for(
@@ -1105,7 +1808,9 @@ pub async fn apply_mode(
     if let Err(e) = run("niri", &["msg", "action", "load-config-file"]).await {
         eprintln!("sane-console: no se pudo recargar la config de niri: {e}");
     }
-    stop_mode_scopes().await?;
+    if let Err(e) = stop_mode_scopes().await {
+        eprintln!("sane-console: no se pudieron detener scopes de modo: {e}");
+    }
 
     // Para encender el secundario (ALL/Trabajo/PC), sí intentamos reactivar `cfg.monitors.secondary`
     // si está físicamente conectado (aunque estuviera apagado antes).
@@ -1117,17 +1822,21 @@ pub async fn apply_mode(
             if cfg_sec_connected && cfg_sec != primary {
                 let _ = set_output_enabled(cfg_sec, true).await;
             }
-            run("systemctl", &["--user", "start", "niri-deck.service"]).await?;
-            ensure_quickshell().await?;
+            set_niri_deck_running(true).await;
+            if let Err(e) = ensure_quickshell().await {
+                eprintln!("sane-console: no se pudo iniciar quickshell: {e}");
+            }
             inhibit.stop();
         }
         Mode::Trabajo => {
             if cfg_sec_connected && cfg_sec != primary {
                 let _ = set_output_enabled(cfg_sec, true).await;
             }
-            run("systemctl", &["--user", "start", "niri-deck.service"]).await?;
+            set_niri_deck_running(true).await;
             // Mantener sane-shell activo en Trabajo para conservar barra, analíticas y Win+Space.
-            ensure_quickshell().await?;
+            if let Err(e) = ensure_quickshell().await {
+                eprintln!("sane-console: no se pudo iniciar quickshell: {e}");
+            }
             let browser_running = pgrep(&["-f", &cfg.paths.web_browser_bin]).await
                 || pgrep(&["-x", "zen-bin"]).await
                 || pgrep(&["-x", "zen-browser"]).await;
@@ -1145,8 +1854,10 @@ pub async fn apply_mode(
             inhibit.stop();
         }
         Mode::Gaming => {
-            run("systemctl", &["--user", "stop", "niri-deck.service"]).await?;
-            stop_quickshell().await?;
+            set_niri_deck_running(false).await;
+            if let Err(e) = stop_quickshell().await {
+                eprintln!("sane-console: no se pudo detener quickshell: {e}");
+            }
             let _ = crate::spotifast::ensure_fallback_watcher().await;
             if profile == GamingProfile::Pc {
                 if cfg_sec_connected && cfg_sec != primary && cfg.monitors.disable_secondary_on_tv_mobile {
@@ -1158,21 +1869,31 @@ pub async fn apply_mode(
                     let _ = set_output_enabled(sec, false).await;
                 }
             }
-            inhibit.start().await?;
+            if let Err(e) = inhibit.start().await {
+                eprintln!("sane-console: no se pudo inhibir idle/sleep: {e}");
+            }
             if let Err(e) = focus_console().await {
                 eprintln!("sane-console: no se pudo enfocar la consola: {e}");
             }
         }
     }
 
-    Ok(get_niri_outputs().await)
+    Ok(get_outputs().await)
+}
+
+async fn system_or_loginctl(action: &str) -> Result<(), String> {
+    match run("systemctl", &[action]).await {
+        Ok(_) => Ok(()),
+        Err(first) => run("loginctl", &[action])
+            .await
+            .map(|_| ())
+            .map_err(|second| format!("{first}; {second}")),
+    }
 }
 
 pub async fn power_action(action: &str) -> Result<(), String> {
     match action {
-        "reboot" => run("systemctl", &["reboot"]).await.map(|_| ()),
-        "poweroff" => run("systemctl", &["poweroff"]).await.map(|_| ()),
-        "suspend" => run("systemctl", &["suspend"]).await.map(|_| ()),
+        "reboot" | "poweroff" | "suspend" => system_or_loginctl(action).await,
         "quit" => Ok(()),
         other => Err(format!("acción de energía desconocida: {other}")),
     }
@@ -1524,5 +2245,208 @@ mod tests {
         assert!(is_target_game_app_id("netflix"));
         assert!(is_target_game_app_id("vacuumflix"));
         assert!(is_target_game_app_id("crunchy-deck"));
+    }
+
+    #[test]
+    fn detects_backend_from_env_with_priority_and_fallback() {
+        assert_eq!(
+            detect_backend_from_env(
+                Some("/run/user/1000/niri.sock"),
+                Some("hypr"),
+                Some("sway"),
+                Some("wayland-0"),
+                Some(":0"),
+                Some("x11"),
+            ),
+            BackendKind::Niri
+        );
+        assert_eq!(
+            detect_backend_from_env(
+                None,
+                Some("hypr"),
+                Some("sway"),
+                Some("wayland-0"),
+                Some(":0"),
+                Some("wayland"),
+            ),
+            BackendKind::Hyprland
+        );
+        assert_eq!(
+            detect_backend_from_env(
+                Some(""),
+                Some(""),
+                Some("sway"),
+                Some("wayland-0"),
+                Some(":0"),
+                Some("wayland"),
+            ),
+            BackendKind::Sway
+        );
+        assert_eq!(
+            detect_backend_from_env(
+                None,
+                None,
+                Some(""),
+                Some("wayland-0"),
+                Some(":0"),
+                Some("x11"),
+            ),
+            BackendKind::GenericWayland
+        );
+        assert_eq!(
+            detect_backend_from_env(None, None, None, None, Some(":0"), Some("wayland")),
+            BackendKind::X11
+        );
+        assert_eq!(
+            detect_backend_from_env(None, None, None, None, None, Some("X11")),
+            BackendKind::X11
+        );
+        assert_eq!(
+            detect_backend_from_env(None, None, None, None, None, Some("wayland")),
+            BackendKind::GenericWayland
+        );
+        assert_eq!(
+            detect_backend_from_env(None, None, None, None, None, Some("tty")),
+            BackendKind::X11
+        );
+        assert_eq!(
+            detect_backend_from_env(None, None, None, None, None, None),
+            BackendKind::X11
+        );
+    }
+
+    #[test]
+    fn parses_hyprland_monitors_json() {
+        let raw = r#"[
+            {"name":"DP-1","width":2560,"height":1440,"x":0,"y":0,"transform":0,"disabled":false},
+            {"name":"HDMI-A-1","width":1920,"height":1080,"x":2560,"y":0,"transform":1,"disabled":false},
+            {"name":"DP-2","width":0,"height":0,"x":0,"y":0,"transform":0,"disabled":true}
+        ]"#;
+        let outputs = parse_hyprland_monitors(raw);
+        assert_eq!(outputs.len(), 3);
+        let dp1 = find(&outputs, "DP-1");
+        assert_eq!((dp1.width, dp1.height, dp1.x, dp1.y), (2560, 1440, 0, 0));
+        assert_eq!(dp1.transform, "Normal");
+        assert!(dp1.enabled);
+        let hdmi = find(&outputs, "HDMI-A-1");
+        assert_eq!((hdmi.x, hdmi.transform.as_str()), (2560, "90"));
+        assert!(!find(&outputs, "DP-2").enabled);
+        assert!(parse_hyprland_monitors("no json").is_empty());
+    }
+
+    #[test]
+    fn parses_hyprland_clients_json() {
+        let raw = r#"[
+            {"address":"0x55a1","class":"Steam","title":"Steam","focusHistoryID":1,"fullscreen":0},
+            {"address":"0x55b2","class":"vesktop","title":"Discord","focusHistoryID":0,"fullscreen":1}
+        ]"#;
+        let windows = parse_hyprland_clients(raw);
+        assert_eq!(windows.len(), 2);
+        let steam = windows
+            .iter()
+            .find(|w| w["app_id"] == "Steam")
+            .expect("steam window");
+        assert_eq!(steam["id"], 0x55a1u64);
+        assert_eq!(steam["is_focused"], false);
+        assert_eq!(steam["is_fullscreen"], false);
+        let discord = windows
+            .iter()
+            .find(|w| w["app_id"] == "vesktop")
+            .expect("vesktop window");
+        assert_eq!(discord["id"], 0x55b2u64);
+        assert_eq!(discord["address"], "0x55b2");
+        assert_eq!(discord["is_focused"], true);
+        assert_eq!(discord["is_fullscreen"], true);
+        assert!(parse_hyprland_clients("no json").is_empty());
+    }
+
+    #[test]
+    fn parses_sway_outputs_json() {
+        let raw = r#"[
+            {"name":"HDMI-A-1","active":true,"rect":{"x":0,"y":0,"width":1920,"height":1080},"transform":"normal"},
+            {"name":"DP-1","active":false,"rect":{"x":1920,"y":0,"width":2560,"height":1440},"transform":"90"}
+        ]"#;
+        let outputs = parse_sway_outputs(raw);
+        assert_eq!(outputs.len(), 2);
+        let hdmi = find(&outputs, "HDMI-A-1");
+        assert_eq!((hdmi.width, hdmi.height, hdmi.x, hdmi.y), (1920, 1080, 0, 0));
+        assert_eq!(hdmi.transform, "Normal");
+        assert!(hdmi.enabled);
+        let dp = find(&outputs, "DP-1");
+        assert_eq!((dp.x, dp.transform.as_str()), (1920, "90"));
+        assert!(!dp.enabled);
+        assert!(parse_sway_outputs("[]").is_empty());
+    }
+
+    #[test]
+    fn parses_sway_tree_windows_recursively() {
+        let raw = r#"{
+            "type":"root","name":"root","nodes":[
+                {"type":"output","name":"HDMI-A-1","nodes":[
+                    {"type":"workspace","name":"1","nodes":[
+                        {"id":10,"type":"con","name":"Steam","app_id":"steam","focused":false,"fullscreen_mode":0,"nodes":[],"floating_nodes":[]},
+                        {"id":20,"type":"con","name":"Game (Proton)","app_id":null,"window_properties":{"class":"steam_app_42","instance":"steam_app_42"},"focused":true,"fullscreen_mode":1,"nodes":[],"floating_nodes":[]}
+                    ],"floating_nodes":[
+                        {"id":30,"type":"con","name":"Vesktop","app_id":"vesktop","focused":false,"fullscreen_mode":0,"nodes":[],"floating_nodes":[]}
+                    ]}
+                ]}
+            ]
+        }"#;
+        let windows = parse_sway_tree_windows(raw);
+        assert_eq!(windows.len(), 3);
+        let game = windows
+            .iter()
+            .find(|w| w["id"] == 20)
+            .expect("game window");
+        assert_eq!(game["app_id"], "steam_app_42");
+        assert_eq!(game["title"], "Game (Proton)");
+        assert_eq!(game["is_focused"], true);
+        assert_eq!(game["is_fullscreen"], true);
+        let vesktop = windows
+            .iter()
+            .find(|w| w["id"] == 30)
+            .expect("vesktop window");
+        assert_eq!(vesktop["app_id"], "vesktop");
+        assert!(parse_sway_tree_windows("no json").is_empty());
+    }
+
+    #[test]
+    fn parses_wlr_randr_json() {
+        let raw = r#"[
+            {"name":"eDP-1","enabled":true,"current_mode":{"width":1920,"height":1080,"refresh":60000},"position":{"x":0,"y":0},"transform":"normal"},
+            {"name":"HDMI-A-1","enabled":false,"current_mode":null,"modes":[{"width":2560,"height":1440}],"position":{"x":1920,"y":0},"transform":"90"}
+        ]"#;
+        let outputs = parse_wlr_randr_outputs(raw);
+        assert_eq!(outputs.len(), 2);
+        let edp = find(&outputs, "eDP-1");
+        assert_eq!((edp.width, edp.height, edp.x, edp.y), (1920, 1080, 0, 0));
+        assert_eq!(edp.transform, "Normal");
+        assert!(edp.enabled);
+        let hdmi = find(&outputs, "HDMI-A-1");
+        assert_eq!((hdmi.width, hdmi.height, hdmi.x), (2560, 1440, 1920));
+        assert_eq!(hdmi.transform, "90");
+        assert!(!hdmi.enabled);
+        assert!(parse_wlr_randr_outputs("no json").is_empty());
+    }
+
+    #[test]
+    fn parses_xrandr_query_text() {
+        let raw = "Screen 0: minimum 8 x 8, current 1920 x 1080, maximum 32767 x 32767\n\
+HDMI-A-1 connected primary 1920x1080+0+0 (normal left inverted right x axis y axis) 527mm x 296mm\n\
+DP-1 disconnected (normal left inverted right x axis y axis)\n\
+eDP-1 connected 1366x768+1920+0 right (normal left inverted right x axis y axis) 309mm x 174mm\n";
+        let outputs = parse_xrandr_outputs(raw);
+        assert_eq!(outputs.len(), 3);
+        let hdmi = find(&outputs, "HDMI-A-1");
+        assert_eq!((hdmi.width, hdmi.height, hdmi.x, hdmi.y), (1920, 1080, 0, 0));
+        assert_eq!(hdmi.transform, "Normal");
+        assert!(hdmi.enabled);
+        let dp = find(&outputs, "DP-1");
+        assert!(!dp.enabled);
+        assert_eq!((dp.width, dp.height), (0, 0));
+        let edp = find(&outputs, "eDP-1");
+        assert_eq!((edp.width, edp.height, edp.x, edp.y), (1366, 768, 1920, 0));
+        assert_eq!(edp.transform, "270");
+        assert!(parse_xrandr_outputs("").is_empty());
     }
 }

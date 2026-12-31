@@ -10,8 +10,10 @@ ShellRoot {
 
     property bool open: false
     property string gameTitle: "Juego"
-    property string primaryOutput: "DVI-D-1"
+    property string primaryOutput: ""
     property string profileLabel: "PC"
+    property string musicLabel: "Música"
+    property string desktopModeLabel: "Salir a Escritorio"
     property bool cursorOn: false
     property bool sfPlaying: false
     property string sfTrack: ""
@@ -122,7 +124,7 @@ ShellRoot {
         { id: "profile",           label: "Submodo: " + root.profileLabel,                                                               tone: "neutral" },
         { id: "cursor",            label: "Cursor mando: " + (root.cursorOn ? "ON" : "OFF"),                                             tone: "neutral" },
         { id: "close-session",     label: root.pendingConfirmId === "close-session" ? "¿Confirmar?" : "Cerrar juego / app actual",       tone: "danger" },
-        { id: "mode-all",          label: "Cambiar a ALL (Escritorio)",                                                                  tone: "neutral" },
+        { id: "mode-all",          label: root.desktopModeLabel,                                                    tone: "neutral" },
         { id: "reboot",            label: root.pendingConfirmId === "reboot" ? "¿Confirmar?" : "Reiniciar",                               tone: root.pendingConfirmId === "reboot" ? "danger" : "neutral" },
         { id: "poweroff",          label: root.pendingConfirmId === "poweroff" ? "¿Confirmar?" : "Apagar",                               tone: "danger" },
         { id: "quit",              label: "Salir",                                                                                       tone: "neutral" },
@@ -154,6 +156,8 @@ ShellRoot {
             if (typeof s.gameTitle === "string" && s.gameTitle.length > 0) root.gameTitle = s.gameTitle;
             if (typeof s.primaryOutput === "string" && s.primaryOutput.length > 0) root.primaryOutput = s.primaryOutput;
             if (typeof s.profileLabel === "string") root.profileLabel = s.profileLabel;
+            root.musicLabel = (s.musicLabel && String(s.musicLabel).trim()) ? s.musicLabel : "Música";
+            root.desktopModeLabel = (s.desktopModeLabel && String(s.desktopModeLabel).trim()) ? s.desktopModeLabel : "Salir a Escritorio";
             if (typeof s.cursorOn === "boolean") root.cursorOn = s.cursorOn;
             if (typeof s.sfPlaying === "boolean") root.sfPlaying = s.sfPlaying;
             if (typeof s.sfTrack === "string") root.sfTrack = s.sfTrack;
@@ -564,7 +568,7 @@ ShellRoot {
                             }
 
                             Text {
-                                text: root.sfTrack.length > 0 ? ("Música · " + root.sfTrack) : "Música · Spotifast"
+                                text: root.sfTrack.length > 0 ? ("Música · " + root.sfTrack) : root.musicLabel
                                 color: "#B3ACBE"
                                 font.pixelSize: 11
                                 font.bold: true

@@ -29,7 +29,13 @@
           "/mnt/BigCabezon/**",
           "/mnt/Files/Videos/Replays/**",
           "$HOME/Videos/SaneRec/**",
-          "$HOME/.cache/sane-console/**"
+          "$HOME/.cache/sane-console/**",
+          "$HOME/.steam/**",
+          "$HOME/.var/app/com.valvesoftware.Steam/**",
+          "$HOME/Games/**",
+          "/mnt/**",
+          "/run/media/**",
+          "$HOME/Applications/**"
         ]
       }
     }

@@ -14,7 +14,36 @@ pub struct ProtonTool {
     pub label: String,
 }
 
+fn discover_steam_roots() -> Vec<PathBuf> {
+    let bases = [
+        expand_tilde("~/.local/share/Steam"),
+        expand_tilde("~/.steam/steam"),
+        expand_tilde("~/.var/app/com.valvesoftware.Steam/.local/share/Steam"),
+    ];
+    let mut roots: Vec<PathBuf> = Vec::new();
+    let push = |path: PathBuf, roots: &mut Vec<PathBuf>| {
+        if !roots.contains(&path) {
+            roots.push(path);
+        }
+    };
+    for base in &bases {
+        push(base.clone(), &mut roots);
+        if let Ok(content) = fs::read_to_string(base.join("steamapps/libraryfolders.vdf")) {
+            for extra in crate::library::parse_steam_library_paths(&content) {
+                push(expand_tilde(&extra), &mut roots);
+            }
+        }
+    }
+    roots
+}
+
 fn config_vdf_path() -> PathBuf {
+    for root in discover_steam_roots() {
+        let candidate = root.join("config/config.vdf");
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
     expand_tilde("~/.local/share/Steam/config/config.vdf")
 }
 
@@ -77,10 +106,12 @@ pub fn list_proton_tools() -> Vec<ProtonTool> {
     seen.insert(String::new());
 
     // 1) Herramientas custom (GE-Proton, Proton-CachyOS, etc.)
-    for base in [
-        expand_tilde("~/.local/share/Steam/compatibilitytools.d"),
-        PathBuf::from("/usr/share/steam/compatibilitytools.d"),
-    ] {
+    let mut custom_bases: Vec<PathBuf> = discover_steam_roots()
+        .iter()
+        .map(|root| root.join("compatibilitytools.d"))
+        .collect();
+    custom_bases.push(PathBuf::from("/usr/share/steam/compatibilitytools.d"));
+    for base in custom_bases {
         let Ok(entries) = fs::read_dir(base) else {
             continue;
         };
@@ -108,10 +139,8 @@ pub fn list_proton_tools() -> Vec<ProtonTool> {
 
     // 2) Protons oficiales instalados en Steam
     let mut builtins = Vec::new();
-    for common in [
-        expand_tilde("~/.local/share/Steam/steamapps/common"),
-        PathBuf::from("/mnt/BigCabezon/SteamLibrary/steamapps/common"),
-    ] {
+    for root in discover_steam_roots() {
+        let common = root.join("steamapps/common");
         let Ok(entries) = fs::read_dir(common) else {
             continue;
         };
@@ -319,17 +348,20 @@ async fn shutdown_steam_if_running() -> bool {
 }
 
 fn localconfig_vdf_path() -> Option<PathBuf> {
-    let userdata = expand_tilde("~/.local/share/Steam/userdata");
-    let entries = fs::read_dir(userdata).ok()?;
     let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
-    for entry in entries.filter_map(Result::ok) {
-        let candidate = entry.path().join("config").join("localconfig.vdf");
-        if candidate.is_file() {
-            let mtime = fs::metadata(&candidate)
-                .and_then(|m| m.modified())
-                .unwrap_or(std::time::UNIX_EPOCH);
-            if best.as_ref().map(|(t, _)| mtime > *t).unwrap_or(true) {
-                best = Some((mtime, candidate));
+    for root in discover_steam_roots() {
+        let Ok(entries) = fs::read_dir(root.join("userdata")) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let candidate = entry.path().join("config").join("localconfig.vdf");
+            if candidate.is_file() {
+                let mtime = fs::metadata(&candidate)
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                if best.as_ref().map(|(t, _)| mtime > *t).unwrap_or(true) {
+                    best = Some((mtime, candidate));
+                }
             }
         }
     }

@@ -1,54 +1,56 @@
-# Config de referencia (no se copia a ~/.config sin permiso del usuario)
+# Config de referencia portable para sane-console.
+# Cópiala a ~/.config/sane-console/config.toml y ajusta las rutas a tu sistema.
+# Las claves omitidas usan los valores por defecto del programa.
+
 default_mode = "gaming"
 default_profile = "pc"
+# false abre el asistente de primer arranque (First-Run Wizard) al iniciar.
+wizard_completed = false
 
 [monitors]
-primary = "DVI-D-1"
-secondary = "HDMI-A-1"
-# Mantener false en RX 570 (Polaris 10) para evitar corrupción de scanout en HDMI-A-1 rotado 90°
+# Nombres de salida Wayland (consúltalos con `niri msg -j outputs` o `wlr-randr`).
+# Vacío = autodetección.
+primary = ""
+secondary = ""
+# Desactiva el monitor secundario en perfiles TV/Móvil (mantén false si tu GPU
+# presenta problemas de scanout con la salida secundaria rotada).
 disable_secondary_on_tv_mobile = false
 
+[music]
+# "auto" | "spotifast" | "mpris"
+backend = "auto"
+# Nombre de bus MPRIS preferido; vacío = cualquiera disponible.
+preferred_player = ""
+
 [paths]
+# Ruta del archivo de modo activo de Niri (solo se usa bajo Niri).
 niri_active_mode = "~/.config/niri/active-mode.kdl"
-steam_libraries = [
-  "~/.local/share/Steam",
-  "/mnt/BigCabezon/SteamLibrary",
-]
+# Bibliotecas de Steam a escanear.
+steam_libraries = ["~/.local/share/Steam"]
 dolphin_ini = "~/.config/dolphin-emu/Dolphin.ini"
 epic_appimage = "~/Applications/EpicGamesLauncher-x86_64.AppImage"
 epic_games_dir = "~/Games"
 pepomote_bin = "~/.local/bin/PepoMote"
-spotifast_bin = "/usr/bin/spotifast"
+spotifast_bin = "spotifast"
 sanerec_bin = "sane-rec"
-vesktop_bin = "/usr/bin/vesktop"
-web_browser_bin = "/usr/bin/zen-browser"
-vacuumtube_cmd = ["flatpak", "run", "rocks.shy.VacuumTube"]
+vesktop_bin = "vesktop"
+web_browser_bin = "firefox"
+# Comandos de clientes streaming; vacío = usar navegador web o detección automática.
+vacuumtube_cmd = []
+netflix_cmd = []
+crunchyroll_cmd = []
 
 [gamescope]
-default_width = 1360
-default_height = 768
+default_width = 1920
+default_height = 1080
 refresh_hz = 60
 extra_args = ["-f", "--force-grab-cursor"]
 
-[[custom_games]]
-id = "custom:sonic-dream-team"
-title = "Sonic Dream Team"
-exec = "/home/sane/.local/bin/sonic-dream-team"
-args = []
-use_gamescope = false
-
-[[custom_games]]
-id = "custom:modrinth"
-title = "Modrinth (Minecraft)"
-exec = "/usr/bin/modrinth-app"
-args = []
-cover = "./assets/modrinth-cover.png"
-use_gamescope = false
-
-[[custom_games]]
-id = "custom:nexus-launcher"
-title = "Nexus Launcher"
-exec = "/home/sane/.local/bin/nexus_launcher"
-args = []
-cover = "./assets/nexus-cover.png"
-use_gamescope = false
+# Juegos o lanzadores añadidos manualmente. Descomenta y adapta:
+# [[custom_games]]
+# id = "custom:mi-juego"
+# title = "Mi juego"
+# exec = "~/.local/bin/mi-juego"
+# args = []
+# cover = "~/.local/share/sane-console/covers/mi-juego.png"
+# use_gamescope = false

@@ -416,30 +416,11 @@ fn fallback_shortcut_for(action: &str) -> Option<&'static str> {
 }
 
 async fn focus_or_launch_vesktop(vesktop_bin: &str) -> Result<(), String> {
-    if let Ok(raw) = Command::new("niri").args(["msg", "-j", "windows"]).output().await {
-        if raw.status.success() {
-            let text = String::from_utf8_lossy(&raw.stdout);
-            if let Ok(Value::Array(wins)) = serde_json::from_str::<Value>(&text) {
-                if let Some(id) = wins.iter().find_map(|w| {
-                    let aid = w
-                        .get("app_id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    if aid == "vesktop" || aid == "discord" {
-                        w.get("id").and_then(Value::as_u64)
-                    } else {
-                        None
-                    }
-                }) {
-                    let _ = Command::new("niri")
-                        .args(["msg", "action", "focus-window", "--id", &id.to_string()])
-                        .status()
-                        .await;
-                    return Ok(());
-                }
-            }
-        }
+    if crate::modes::focus_window_by_app_ids(&["vesktop", "discord"])
+        .await
+        .unwrap_or(false)
+    {
+        return Ok(());
     }
     let exe = expand_tilde(vesktop_bin);
     std::process::Command::new("setsid")

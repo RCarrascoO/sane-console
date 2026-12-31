@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=sane-console
+Comment=Consola y lanzador de juegos para Linux operable con mando
+Exec=sane-console
+Icon=sane-console
+Terminal=false
+Categories=Game;Utility;
+StartupWMClass=sane-console

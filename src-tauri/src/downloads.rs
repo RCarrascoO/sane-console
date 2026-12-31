@@ -168,7 +168,7 @@ fn get_disk_info(path: &str) -> DiskInfo {
 
     let home_path = expand_tilde("~").to_string_lossy().into_owned();
     let label = if path_str == "/home" || path_str == home_path || path_str.starts_with("/home/") {
-        "SSD (/home)".to_string()
+        "Home".to_string()
     } else {
         Path::new(&path_str)
             .file_name()
@@ -332,31 +332,10 @@ pub fn scan_steam_downloads(cfg: &AppConfig) -> DownloadsSnapshot {
 async fn focus_steam_window() {
     for _ in 0..8 {
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-        let Ok(out) = tokio::process::Command::new("niri")
-            .args(["msg", "-j", "windows"])
-            .output()
+        if crate::modes::focus_window_by_app_ids(&["steam"])
             .await
-        else {
-            continue;
-        };
-        if !out.status.success() {
-            continue;
-        }
-        let Ok(windows) = serde_json::from_slice::<Vec<serde_json::Value>>(&out.stdout) else {
-            continue;
-        };
-        if let Some(id) = windows.iter().find_map(|w| {
-            let aid = w.get("app_id").and_then(|v| v.as_str()).unwrap_or("");
-            if aid.eq_ignore_ascii_case("steam") {
-                w.get("id").and_then(|v| v.as_u64())
-            } else {
-                None
-            }
-        }) {
-            let _ = tokio::process::Command::new("niri")
-                .args(["msg", "action", "focus-window", "--id", &id.to_string()])
-                .status()
-                .await;
+            .unwrap_or(false)
+        {
             return;
         }
     }
@@ -652,8 +631,14 @@ fn parse_localconfig_vdf_entries(content: &str) -> Vec<(String, u64, u64)> {
 
 fn get_user_library_app_ids(include_librarycache: bool) -> Vec<(String, u64, u64)> {
     let mut map: HashMap<String, (u64, u64)> = HashMap::new();
-    let base = expand_tilde("~/.local/share/Steam/userdata");
-    if let Ok(entries) = fs::read_dir(base) {
+    for root in [
+        "~/.local/share/Steam/userdata",
+        "~/.steam/steam/userdata",
+        "~/.var/app/com.valvesoftware.Steam/.local/share/Steam/userdata",
+    ] {
+        let Ok(entries) = fs::read_dir(expand_tilde(root)) else {
+            continue;
+        };
         for entry in entries.filter_map(|e| e.ok()) {
             let user_cfg = entry.path().join("config");
             if include_librarycache {
@@ -883,20 +868,42 @@ struct RawSearchItem {
     tiny_image: Option<String>,
 }
 
+fn locale_country_code() -> Option<String> {
+    let locale = std::env::var("LC_ALL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("LANG").ok().filter(|s| !s.is_empty()))?;
+    let mut parts = locale.split(['_', '-']);
+    parts.next()?;
+    let region = parts.next()?;
+    let code: String = region
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .take(2)
+        .collect();
+    if code.len() == 2 {
+        Some(code.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
 async fn reqwest_or_curl_search(query: &str) -> Vec<RawSearchItem> {
     let mut results = Vec::new();
     // Use tokio::process::Command with curl as specified in Doctrine
-    let output = tokio::process::Command::new("curl")
-        .arg("-fsS")
+    let mut cmd = tokio::process::Command::new("curl");
+    cmd.arg("-fsS")
         .arg("--max-time")
         .arg("4")
         .arg("--get")
         .arg("--data-urlencode")
         .arg(format!("term={}", query))
         .arg("--data-urlencode")
-        .arg("l=spanish")
-        .arg("--data-urlencode")
-        .arg("cc=cl")
+        .arg("l=spanish");
+    if let Some(cc) = locale_country_code() {
+        cmd.arg("--data-urlencode").arg(format!("cc={cc}"));
+    }
+    let output = cmd
         .arg("https://store.steampowered.com/api/storesearch/")
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

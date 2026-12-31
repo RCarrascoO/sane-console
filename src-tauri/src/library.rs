@@ -912,17 +912,6 @@ pub fn list_media_apps_in(
 ) -> Vec<MediaApp> {
     let mut apps = Vec::new();
 
-    if let Some((exec, args)) = cfg.paths.vacuumtube_cmd.split_first() {
-        apps.push(MediaApp {
-            id: "youtube".to_string(),
-            title: "YouTube (VacuumTube)".to_string(),
-            kind: "native".to_string(),
-            exec: exec.clone(),
-            args: args.to_vec(),
-            url: None,
-        });
-    }
-
     let web = cfg.paths.web_browser_bin.clone();
     let bin_candidates = |names: &[&str]| -> Vec<PathBuf> {
         let mut out = Vec::new();
@@ -933,6 +922,39 @@ pub fn list_media_apps_in(
         }
         out
     };
+
+    // YouTube: VacuumTube (override/Flatpak/AppImage/binario) con fallback web kiosco.
+    let youtube_cfg = &cfg.paths.vacuumtube_cmd;
+    let youtube_desktops: Vec<PathBuf> = flatpak_dirs
+        .iter()
+        .map(|dir| dir.join("rocks.shy.VacuumTube.desktop"))
+        .collect();
+    let youtube_bins = bin_candidates(&["vacuumtube"]);
+    if let Some((exec, args)) = detect_native_media_in(
+        youtube_cfg,
+        &youtube_desktops,
+        apps_dir,
+        &["vacuumtube"],
+        &youtube_bins,
+    ) {
+        apps.push(MediaApp {
+            id: "youtube".to_string(),
+            title: "YouTube (VacuumTube)".to_string(),
+            kind: "native".to_string(),
+            exec,
+            args,
+            url: None,
+        });
+    } else {
+        apps.push(MediaApp {
+            id: "youtube".to_string(),
+            title: "YouTube".to_string(),
+            kind: "web".to_string(),
+            exec: web.clone(),
+            args: vec!["--kiosk".to_string(), "https://www.youtube.com/tv".to_string()],
+            url: Some("https://www.youtube.com/tv".to_string()),
+        });
+    }
 
     // Crunchyroll: Crunchy Deck / crunchyroll-linux con fallback web.
     let crunchy_cfg = &cfg.paths.crunchyroll_cmd;
@@ -1426,6 +1448,23 @@ ISOPath5 = /no/debe/salir
         assert_eq!(apps[2].id, "netflix");
         assert_eq!(apps[2].url.as_deref(), Some("https://www.netflix.com"));
         assert_eq!(apps[2].args[0], "--kiosk");
+        let _ = fs::remove_dir_all(&empty_apps);
+    }
+
+    #[test]
+    fn youtube_falls_back_to_web_kiosk_when_missing() {
+        let mut cfg = base_config();
+        cfg.paths.vacuumtube_cmd = vec![];
+        let empty_apps = temp_dir("media-youtube-web");
+        let apps = list_media_apps_in(&cfg, &empty_apps, &[], &[]);
+        let youtube = apps.iter().find(|a| a.id == "youtube").unwrap();
+        assert_eq!(youtube.kind, "web");
+        assert_eq!(youtube.exec, "zen");
+        assert_eq!(
+            youtube.args,
+            vec!["--kiosk".to_string(), "https://www.youtube.com/tv".to_string()]
+        );
+        assert_eq!(youtube.url.as_deref(), Some("https://www.youtube.com/tv"));
         let _ = fs::remove_dir_all(&empty_apps);
     }
 
