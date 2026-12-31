@@ -327,6 +327,7 @@ fn metadata_artists(metadata: &HashMap<String, OwnedValue>, key: &str) -> Option
     owned_string(value)
 }
 
+#[cfg(test)]
 fn status_from_mpris(props: &HashMap<String, OwnedValue>) -> Result<NowPlaying, String> {
     status_from_mpris_for(props, MPRIS_SERVICE, "Spotifast")
 }
@@ -915,6 +916,7 @@ async fn run_command_mpris(
 }
 
 /// Ejecuta una acción de la lista blanca contra el CLI y devuelve el estado nuevo.
+#[cfg(test)]
 pub async fn run_command(
     bin: &str,
     action: &str,

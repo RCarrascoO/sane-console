@@ -389,7 +389,10 @@ pub fn apply_wizard_patch(cfg: &AppConfig, patch: WizardConfigPatch) -> Result<A
     let primary = sanitize_opt_string("primary_monitor", patch.primary_monitor)?;
     let secondary = sanitize_opt_string("secondary_monitor", patch.secondary_monitor)?;
     let preferred_player = sanitize_opt_string("preferred_player", patch.preferred_player)?;
-    let browser = sanitize_opt_string("web_browser_bin", patch.web_browser_bin)?;
+    let browser = match sanitize_opt_string("web_browser_bin", patch.web_browser_bin)? {
+        Some(v) if v.is_empty() => Some(config::detect_browser()),
+        other => other,
+    };
     let steam_libraries = match patch.steam_libraries {
         Some(libs) => {
             let mut cleaned = Vec::with_capacity(libs.len());
@@ -561,10 +564,16 @@ pub fn parse_tailscale_status_json(raw: &str) -> TailscaleStatus {
             .unwrap_or("")
             .trim_end_matches('.')
             .to_string();
-        if let Some(ips) = me.get("TailscaleIPs").and_then(|v| v.as_array()) {
-            if let Some(ip) = ips.iter().filter_map(|v| v.as_str()).find(|ip| ip.contains('.') && !ip.contains(':')) {
-                status.ipv4 = ip.to_string();
-            }
+        let self_ips = me.get("TailscaleIPs").and_then(|v| v.as_array());
+        let root_ips = value.get("TailscaleIPs").and_then(|v| v.as_array());
+        if let Some(ip) = self_ips
+            .into_iter()
+            .flatten()
+            .chain(root_ips.into_iter().flatten())
+            .filter_map(|v| v.as_str())
+            .find(|ip| ip.contains('.') && !ip.contains(':'))
+        {
+            status.ipv4 = ip.to_string();
         }
     }
     status
@@ -936,13 +945,28 @@ pub fn validate_and_add_custom_game(
     if cfg.custom_games.iter().any(|existing| existing.id == id) {
         return Err(format!("Ya existe un juego personalizado con el id {id}"));
     }
+    let mut args = Vec::with_capacity(game.args.len());
+    for arg in &game.args {
+        args.push(reject_control_chars("args", arg)?);
+    }
+    let cover = match game.cover {
+        Some(c) => {
+            let cleaned = reject_control_chars("cover", &c)?;
+            if cleaned.is_empty() {
+                None
+            } else {
+                Some(cleaned)
+            }
+        }
+        None => None,
+    };
     let mut next = cfg.clone();
     next.custom_games.push(CustomGameConfig {
         id,
         title,
         exec,
-        args: game.args,
-        cover: game.cover,
+        args,
+        cover,
         use_gamescope: game.use_gamescope,
     });
     Ok(next)
@@ -1142,5 +1166,84 @@ mod tests {
             remove_custom_game(&next, "custom:no-existe").unwrap_err(),
             "Juego personalizado no encontrado"
         );
+    }
+
+    #[test]
+    fn wizard_patch_empty_browser_resolves_auto() {
+        let cfg = base_cfg();
+        let next = apply_wizard_patch(
+            &cfg,
+            WizardConfigPatch {
+                primary_monitor: None,
+                secondary_monitor: None,
+                disable_secondary_on_tv_mobile: None,
+                music_backend: None,
+                preferred_player: None,
+                web_browser_bin: Some("   ".to_string()),
+                steam_libraries: None,
+                wizard_completed: Some(true),
+            },
+        )
+        .unwrap();
+        assert!(!next.paths.web_browser_bin.is_empty());
+        assert_eq!(next.paths.web_browser_bin, config::detect_browser());
+    }
+
+    #[test]
+    fn tailscale_falls_back_to_root_ips() {
+        let raw = r#"{
+            "BackendState": "Running",
+            "TailscaleIPs": ["fd7a::1", "100.77.88.99"],
+            "Self": {
+                "Online": true,
+                "HostName": "nodo",
+                "DNSName": "nodo.ts.net."
+            }
+        }"#;
+        let st = parse_tailscale_status_json(raw);
+        assert_eq!(st.ipv4, "100.77.88.99");
+        assert!(st.running && st.online);
+    }
+
+    #[test]
+    fn custom_game_rejects_control_chars_in_args_and_cover() {
+        let cfg = base_cfg();
+        assert!(validate_and_add_custom_game(
+            &cfg,
+            CustomGameConfig {
+                id: String::new(),
+                title: "Juego".to_string(),
+                exec: "/usr/bin/juego".to_string(),
+                args: vec!["--ok\nbad".to_string()],
+                cover: None,
+                use_gamescope: false,
+            }
+        )
+        .is_err());
+        assert!(validate_and_add_custom_game(
+            &cfg,
+            CustomGameConfig {
+                id: String::new(),
+                title: "Juego".to_string(),
+                exec: "/usr/bin/juego".to_string(),
+                args: vec![],
+                cover: Some("/tmp/a\rb.png".to_string()),
+                use_gamescope: false,
+            }
+        )
+        .is_err());
+        let ok = validate_and_add_custom_game(
+            &cfg,
+            CustomGameConfig {
+                id: String::new(),
+                title: "Juego Limpio".to_string(),
+                exec: "/usr/bin/juego".to_string(),
+                args: vec!["--flag".to_string()],
+                cover: Some("   ".to_string()),
+                use_gamescope: false,
+            },
+        )
+        .unwrap();
+        assert!(ok.custom_games[0].cover.is_none());
     }
 }

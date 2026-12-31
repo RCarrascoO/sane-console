@@ -1063,6 +1063,7 @@ fn is_console_window_info(w: &Value) -> bool {
     app_id == "sane-console" || title == "sane-console" || app_id == "dev.sane.console"
 }
 
+#[cfg(test)]
 fn find_console_window_in(windows: &[Value]) -> Option<i64> {
     windows
         .iter()

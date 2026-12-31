@@ -456,7 +456,26 @@ function startDownloadsPolling() {
   }, 2000);
 }
 
+let sysPowerPending = "";
+let sysPowerTimer = null;
+
+function clearSysPowerConfirm() {
+  clearTimeout(sysPowerTimer);
+  sysPowerTimer = null;
+  if (!sysPowerPending) return;
+  const btn = document.querySelector(`#view-system [data-power="${sysPowerPending}"]`);
+  if (btn) {
+    const title = btn.querySelector("strong");
+    const sub = btn.querySelector("span");
+    if (title && btn.dataset.origTitle) title.textContent = btn.dataset.origTitle;
+    if (sub && btn.dataset.origSub) sub.textContent = btn.dataset.origSub;
+    if (btn.dataset.origDanger !== "1") btn.classList.remove("danger");
+  }
+  sysPowerPending = "";
+}
+
 function setTab(tab) {
+  if (tab !== "system") clearSysPowerConfirm();
   const changed = state.tab !== tab;
   if (changed) sfx.tab();
   state.tab = tab;
@@ -3236,7 +3255,33 @@ function bindEvents() {
   // Sistema
   document.querySelectorAll("#view-system [data-mode]").forEach((b) => b.addEventListener("click", () => changeMode(b.dataset.mode)));
   document.querySelectorAll("#view-system [data-profile]").forEach((b) => b.addEventListener("click", () => changeProfile(b.dataset.profile)));
-  document.querySelectorAll("#view-system [data-power]").forEach((b) => b.addEventListener("click", () => call("power_action", { action: b.dataset.power })));
+  document.querySelectorAll("#view-system [data-power]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const action = b.dataset.power;
+      if (action === "suspend" || action === "reboot" || action === "poweroff") {
+        if (sysPowerPending !== action) {
+          clearSysPowerConfirm();
+          const title = b.querySelector("strong");
+          const sub = b.querySelector("span");
+          if (title) {
+            b.dataset.origTitle = title.textContent;
+            title.textContent = "¿Confirmar?";
+          }
+          if (sub) {
+            b.dataset.origSub = sub.textContent;
+            sub.textContent = "Pulsa de nuevo para ejecutar";
+          }
+          b.dataset.origDanger = b.classList.contains("danger") ? "1" : "0";
+          b.classList.add("danger");
+          sysPowerPending = action;
+          sysPowerTimer = setTimeout(clearSysPowerConfirm, 3500);
+          return;
+        }
+        clearSysPowerConfirm();
+      }
+      call("power_action", { action });
+    })
+  );
 
   // Overlay fallback
   document.querySelectorAll('[data-action="close-overlay"]').forEach((el) => el.addEventListener("click", () => setOverlay(false)));
