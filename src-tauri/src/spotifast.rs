@@ -181,6 +181,9 @@ fn status_from_mpris(props: &HashMap<String, OwnedValue>) -> Result<NowPlaying, 
         volume: prop_f64(props, "Volume").unwrap_or(0.0).max(0.0),
         shuffle: prop_bool(props, "Shuffle").unwrap_or(false),
         repeat: normalize_repeat(&prop_string(props, "LoopStatus").unwrap_or_default()),
+        player_name: "Spotifast".to_string(),
+        supports_search: true,
+        supports_like: true,
     })
 }
 
@@ -281,6 +284,9 @@ fn parse_cli_raw(raw: &str) -> Option<NowPlaying> {
         volume: (volume_pct / 100.0).clamp(0.0, 1.0),
         shuffle,
         repeat,
+        player_name: "Spotifast".to_string(),
+        supports_search: true,
+        supports_like: true,
     })
 }
 
@@ -339,6 +345,9 @@ fn parse_cli_text(text: &str) -> Option<NowPlaying> {
         volume: 0.0,
         shuffle: false,
         repeat: "off".to_string(),
+        player_name: "Spotifast".to_string(),
+        supports_search: true,
+        supports_like: true,
     })
 }
 

@@ -1181,7 +1181,22 @@ pub async fn power_action(action: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::default_config;
+    use crate::types::{MonitorsConfig, PathsConfig};
+
+    fn sample_niri_config() -> AppConfig {
+        AppConfig {
+            monitors: MonitorsConfig {
+                primary: "DVI-D-1".to_string(),
+                secondary: "HDMI-A-1".to_string(),
+                disable_secondary_on_tv_mobile: false,
+            },
+            paths: PathsConfig {
+                web_browser_bin: "/usr/bin/zen-browser".to_string(),
+                ..PathsConfig::default()
+            },
+            ..AppConfig::default()
+        }
+    }
 
     fn find<'a>(outputs: &'a [OutputInfo], name: &str) -> &'a OutputInfo {
         outputs
@@ -1192,7 +1207,7 @@ mod tests {
 
     #[test]
     fn gaming_pc_renders_rules_for_primary_and_secondary() {
-        let cfg = default_config();
+        let cfg = sample_niri_config();
         let kdl = render_active_mode_kdl(Mode::Gaming, GamingProfile::Pc, &cfg);
 
         assert!(kdl.contains("// sane-console mode: gaming"));
@@ -1221,7 +1236,7 @@ mod tests {
 
     #[test]
     fn resolve_outputs_never_disables_sole_hdmi_tv() {
-        let cfg = default_config();
+        let cfg = sample_niri_config();
         let mk = |name: &str, enabled: bool| OutputInfo {
             name: name.to_string(),
             width: 1920,
@@ -1250,7 +1265,7 @@ mod tests {
 
     #[test]
     fn gaming_tv_and_mobile_respect_disable_secondary_flag() {
-        let mut cfg = default_config();
+        let mut cfg = sample_niri_config();
         // Default seguro para Polaris 10: no apaga HDMI-A-1 en TV/Móvil.
         for profile in [GamingProfile::Tv, GamingProfile::Mobile] {
             let kdl = render_active_mode_kdl(Mode::Gaming, profile, &cfg);
@@ -1280,7 +1295,7 @@ mod tests {
 
     #[test]
     fn trabajo_renders_browser_primary_and_t3code_secondary() {
-        let cfg = default_config();
+        let cfg = sample_niri_config();
         let kdl = render_active_mode_kdl(Mode::Trabajo, GamingProfile::Pc, &cfg);
 
         assert!(kdl.contains("// sane-console mode: trabajo"));
@@ -1294,7 +1309,7 @@ mod tests {
 
     #[test]
     fn all_renders_only_clean_comment() {
-        let cfg = default_config();
+        let cfg = sample_niri_config();
         let kdl = render_active_mode_kdl(Mode::All, GamingProfile::Pc, &cfg);
         assert!(kdl.contains("// sane-console mode: all"));
         assert!(!kdl.contains("window-rule"));
@@ -1303,7 +1318,7 @@ mod tests {
 
     #[test]
     fn render_uses_configured_monitor_names() {
-        let mut cfg = default_config();
+        let mut cfg = sample_niri_config();
         cfg.monitors.primary = "DP-3".to_string();
         cfg.monitors.secondary = "HDMI-A-2".to_string();
 
@@ -1320,7 +1335,7 @@ mod tests {
 
     #[test]
     fn renders_balanced_braces() {
-        let cfg = default_config();
+        let cfg = sample_niri_config();
         for mode in [Mode::Gaming, Mode::Trabajo, Mode::All] {
             for profile in [GamingProfile::Pc, GamingProfile::Tv, GamingProfile::Mobile] {
                 let kdl = render_active_mode_kdl(mode, profile, &cfg);

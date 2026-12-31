@@ -928,8 +928,7 @@ async fn reqwest_or_curl_search(query: &str) -> Vec<RawSearchItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{GamingProfile, Mode, MonitorsConfig, PathsConfig, GamescopeConfig};
-    use std::collections::HashMap;
+    use crate::types::PathsConfig;
 
     fn temp_dir(tag: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
@@ -1000,31 +999,11 @@ mod tests {
         ).unwrap();
 
         let cfg = AppConfig {
-            default_mode: Mode::Gaming,
-            default_profile: GamingProfile::Pc,
-            monitors: MonitorsConfig {
-                primary: String::new(),
-                secondary: String::new(),
-                disable_secondary_on_tv_mobile: false,
-            },
             paths: PathsConfig {
-                niri_active_mode: String::new(),
                 steam_libraries: vec![root.to_string_lossy().into_owned()],
-                dolphin_ini: String::new(),
-                epic_appimage: String::new(),
-                epic_games_dir: String::new(),
-                pepomote_bin: String::new(),
-                spotifast_bin: String::new(),
-                sanerec_bin: String::new(),
-                vesktop_bin: String::new(),
-                web_browser_bin: String::new(),
-                vacuumtube_cmd: Vec::new(),
-                netflix_cmd: Vec::new(),
-                crunchyroll_cmd: Vec::new(),
+                ..PathsConfig::default()
             },
-            gamescope: GamescopeConfig { default_width: 0, default_height: 0, refresh_hz: 0, extra_args: Vec::new() },
-            custom_games: Vec::new(),
-            app_overrides: HashMap::new(),
+            ..AppConfig::default()
         };
 
         let snapshot = scan_steam_downloads(&cfg);
@@ -1116,31 +1095,11 @@ mod tests {
         .unwrap();
 
         let cfg = AppConfig {
-            default_mode: Mode::Gaming,
-            default_profile: GamingProfile::Pc,
-            monitors: MonitorsConfig {
-                primary: String::new(),
-                secondary: String::new(),
-                disable_secondary_on_tv_mobile: false,
-            },
             paths: PathsConfig {
-                niri_active_mode: String::new(),
                 steam_libraries: vec![root.to_string_lossy().into_owned()],
-                dolphin_ini: String::new(),
-                epic_appimage: String::new(),
-                epic_games_dir: String::new(),
-                pepomote_bin: String::new(),
-                spotifast_bin: String::new(),
-                sanerec_bin: String::new(),
-                vesktop_bin: String::new(),
-                web_browser_bin: String::new(),
-                vacuumtube_cmd: Vec::new(),
-                netflix_cmd: Vec::new(),
-                crunchyroll_cmd: Vec::new(),
+                ..PathsConfig::default()
             },
-            gamescope: GamescopeConfig { default_width: 0, default_height: 0, refresh_hz: 0, extra_args: Vec::new() },
-            custom_games: Vec::new(),
-            app_overrides: HashMap::new(),
+            ..AppConfig::default()
         };
 
         let snapshot = scan_steam_downloads(&cfg);

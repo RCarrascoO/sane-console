@@ -87,6 +87,7 @@ pub fn default_config() -> AppConfig {
             },
         ],
         app_overrides: HashMap::new(),
+        ..AppConfig::default()
     }
 }
 
@@ -250,13 +251,13 @@ extra_args = []
         assert!(cfg.app_overrides.is_empty());
         assert!(!cfg.monitors.disable_secondary_on_tv_mobile);
         assert_eq!(cfg.paths.sanerec_bin, "sane-rec");
-        assert_eq!(cfg.paths.vesktop_bin, "/usr/bin/vesktop");
+        assert_eq!(cfg.paths.vesktop_bin, "vesktop");
     }
 
     #[test]
     fn rejects_invalid_toml() {
         assert!(parse_config("default_mode = ").is_err());
-        assert!(parse_config("no_existe = true").is_err());
+        assert!(parse_config("default_mode = \"invalido\"").is_err());
     }
 
     #[test]

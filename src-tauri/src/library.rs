@@ -1054,31 +1054,14 @@ mod tests {
 
     fn base_config() -> AppConfig {
         AppConfig {
-            default_mode: Mode::Gaming,
-            default_profile: GamingProfile::Pc,
-            monitors: MonitorsConfig {
-                primary: String::new(),
-                secondary: String::new(),
-                disable_secondary_on_tv_mobile: false,
-            },
             paths: PathsConfig {
-                niri_active_mode: String::new(),
-                steam_libraries: Vec::new(),
-                dolphin_ini: String::new(),
-                epic_appimage: String::new(),
-                epic_games_dir: String::new(),
-                pepomote_bin: String::new(),
-                spotifast_bin: String::new(),
-                sanerec_bin: String::new(),
-                vesktop_bin: String::new(),
                 web_browser_bin: "zen".to_string(),
                 vacuumtube_cmd: vec![
                     "flatpak".to_string(),
                     "run".to_string(),
                     "rocks.shy.VacuumTube".to_string(),
                 ],
-                netflix_cmd: Vec::new(),
-                crunchyroll_cmd: Vec::new(),
+                ..PathsConfig::default()
             },
             gamescope: GamescopeConfig {
                 default_width: 1360,
@@ -1086,8 +1069,7 @@ mod tests {
                 refresh_hz: 60,
                 extra_args: Vec::new(),
             },
-            custom_games: Vec::new(),
-            app_overrides: HashMap::new(),
+            ..AppConfig::default()
         }
     }
 

@@ -78,6 +78,21 @@ pub struct NowPlaying {
     pub volume: f64,
     pub shuffle: bool,
     pub repeat: String,
+    #[serde(default)]
+    pub player_name: String,
+    #[serde(default)]
+    pub supports_search: bool,
+    #[serde(default)]
+    pub supports_like: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EnvironmentBackendInfo {
+    pub kind: String, // "niri" | "hyprland" | "sway" | "generic-wayland" | "x11"
+    pub label: String,
+    pub supports_modes: bool,
+    pub supports_window_tracking: bool,
+    pub supports_output_toggle: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -137,11 +152,11 @@ pub struct CustomGameConfig {
     pub use_gamescope: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct MonitorsConfig {
     pub primary: String,
     pub secondary: String,
-    #[serde(default)]
     pub disable_secondary_on_tv_mobile: bool,
 }
 
@@ -150,10 +165,36 @@ fn default_sanerec_bin() -> String {
 }
 
 fn default_vesktop_bin() -> String {
-    "/usr/bin/vesktop".to_string()
+    "vesktop".to_string()
+}
+
+fn default_music_backend() -> String {
+    "auto".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct MusicConfig {
+    #[serde(default = "default_music_backend")]
+    pub backend: String, // "auto" | "spotifast" | "mpris"
+    pub preferred_player: String,
+}
+
+impl Default for MusicConfig {
+    fn default() -> Self {
+        Self {
+            backend: default_music_backend(),
+            preferred_player: String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PathsConfig {
     pub niri_active_mode: String,
     pub steam_libraries: Vec<String>,
@@ -174,7 +215,28 @@ pub struct PathsConfig {
     pub crunchyroll_cmd: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+impl Default for PathsConfig {
+    fn default() -> Self {
+        Self {
+            niri_active_mode: String::new(),
+            steam_libraries: Vec::new(),
+            dolphin_ini: String::new(),
+            epic_appimage: String::new(),
+            epic_games_dir: String::new(),
+            pepomote_bin: String::new(),
+            spotifast_bin: String::new(),
+            sanerec_bin: default_sanerec_bin(),
+            vesktop_bin: default_vesktop_bin(),
+            web_browser_bin: String::new(),
+            vacuumtube_cmd: Vec::new(),
+            netflix_cmd: Vec::new(),
+            crunchyroll_cmd: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct GamescopeConfig {
     pub default_width: u32,
     pub default_height: u32,
@@ -183,14 +245,32 @@ pub struct GamescopeConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppConfig {
     pub default_mode: Mode,
     pub default_profile: GamingProfile,
     pub monitors: MonitorsConfig,
+    pub music: MusicConfig,
     pub paths: PathsConfig,
     pub gamescope: GamescopeConfig,
-    #[serde(default)]
     pub custom_games: Vec<CustomGameConfig>,
-    #[serde(default)]
     pub app_overrides: HashMap<String, bool>,
+    #[serde(default = "default_true")]
+    pub wizard_completed: bool,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            default_mode: Mode::default(),
+            default_profile: GamingProfile::default(),
+            monitors: MonitorsConfig::default(),
+            music: MusicConfig::default(),
+            paths: PathsConfig::default(),
+            gamescope: GamescopeConfig::default(),
+            custom_games: Vec::new(),
+            app_overrides: HashMap::new(),
+            wizard_completed: default_true(),
+        }
+    }
 }

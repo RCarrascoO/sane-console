@@ -441,36 +441,13 @@ mod tests {
 
     fn config() -> AppConfig {
         AppConfig {
-            default_mode: Mode::Gaming,
-            default_profile: GamingProfile::Pc,
-            monitors: MonitorsConfig {
-                primary: String::new(),
-                secondary: String::new(),
-                disable_secondary_on_tv_mobile: false,
-            },
-            paths: PathsConfig {
-                niri_active_mode: String::new(),
-                steam_libraries: Vec::new(),
-                dolphin_ini: String::new(),
-                epic_appimage: String::new(),
-                epic_games_dir: String::new(),
-                pepomote_bin: String::new(),
-                spotifast_bin: String::new(),
-                sanerec_bin: String::new(),
-                vesktop_bin: String::new(),
-                web_browser_bin: String::new(),
-                vacuumtube_cmd: Vec::new(),
-                netflix_cmd: Vec::new(),
-                crunchyroll_cmd: Vec::new(),
-            },
             gamescope: GamescopeConfig {
                 default_width: 1360,
                 default_height: 768,
                 refresh_hz: 60,
                 extra_args: vec!["-f".to_string(), "--force-grab-cursor".to_string()],
             },
-            custom_games: Vec::new(),
-            app_overrides: Default::default(),
+            ..AppConfig::default()
         }
     }
 
