@@ -284,6 +284,7 @@ pub fn scan_steam(cfg: &AppConfig) -> Vec<GameEntry> {
                 app_id: Some(app_id),
                 rom_path: None,
                 last_played: None,
+                favorite: false,
             });
         }
     }
@@ -361,6 +362,7 @@ pub fn scan_dolphin(cfg: &AppConfig) -> Vec<GameEntry> {
                 app_id: None,
                 rom_path: Some(rom_path),
                 last_played: None,
+                favorite: false,
             });
         }
     }
@@ -637,6 +639,7 @@ fn scan_epic_in(cfg: &AppConfig, eglv2_dir: &Path, heroic_dir: &Path) -> Vec<Gam
         app_id: None,
         rom_path: None,
         last_played: None,
+        favorite: false,
     }];
 
     let games_dir = expand_tilde(&cfg.paths.epic_games_dir);
@@ -673,6 +676,7 @@ fn scan_epic_in(cfg: &AppConfig, eglv2_dir: &Path, heroic_dir: &Path) -> Vec<Gam
                     app_id,
                     rom_path: None,
                     last_played: None,
+                    favorite: false,
                 });
             }
         }
@@ -730,6 +734,7 @@ pub fn scan_custom(cfg: &AppConfig) -> Vec<GameEntry> {
                 app_id: None,
                 rom_path: None,
                 last_played: None,
+                favorite: false,
             }
         })
         .collect();
@@ -752,6 +757,7 @@ pub fn scan_custom(cfg: &AppConfig) -> Vec<GameEntry> {
                 app_id: None,
                 rom_path: None,
                 last_played: None,
+                favorite: false,
             });
         }
     }
@@ -810,6 +816,54 @@ pub fn record_game_played(game_id: &str) -> Result<u64, String> {
     record_game_played_in(&recent_games_path(), game_id)
 }
 
+fn favorites_path() -> PathBuf {
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|s| !s.is_empty()) {
+        return PathBuf::from(xdg)
+            .join("sane-console")
+            .join("favorites.json");
+    }
+    PathBuf::from(expand_tilde("~/.local/share/sane-console/favorites.json"))
+}
+
+/// Carga los juegos favoritos desde `path` (vacío si no existe o JSON inválido).
+pub fn load_favorites_from(path: &Path) -> Vec<String> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+/// Carga los juegos favoritos del usuario.
+pub fn load_favorites() -> Vec<String> {
+    load_favorites_from(&favorites_path())
+}
+
+/// Alterna `game_id` en favoritos de `path` de forma atómica y devuelve la lista resultante.
+pub fn toggle_favorite_in(path: &Path, game_id: &str) -> Result<Vec<String>, String> {
+    let mut favorites = load_favorites_from(path);
+    if let Some(pos) = favorites.iter().position(|id| id == game_id) {
+        favorites.remove(pos);
+    } else if !favorites.iter().any(|id| id == game_id) {
+        favorites.push(game_id.to_string());
+    }
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("No se pudo crear {}: {e}", parent.display()))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let json = serde_json::to_string_pretty(&favorites)
+        .map_err(|e| format!("No se pudo serializar favoritos: {e}"))?;
+    fs::write(&tmp, json).map_err(|e| format!("No se pudo escribir {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, path).map_err(|e| format!("No se pudo guardar {}: {e}", path.display()))?;
+    Ok(favorites)
+}
+
+/// Alterna `game_id` en favoritos en el archivo XDG del usuario.
+pub fn toggle_favorite(game_id: &str) -> Result<Vec<String>, String> {
+    toggle_favorite_in(&favorites_path(), game_id)
+}
+
 /// Ordena juegos poniendo primero los jugados más recientemente y luego A–Z global.
 pub fn sort_games(games: &mut [GameEntry]) {
     games.sort_by(|a, b| {
@@ -825,8 +879,12 @@ pub fn sort_games(games: &mut [GameEntry]) {
     });
 }
 
-/// Une todas las fuentes, aplica `app_overrides` y `recent`, y ordena reciente primero + A–Z.
-pub fn scan_all_with_recent(cfg: &AppConfig, recent: &HashMap<String, u64>) -> Vec<GameEntry> {
+/// Une todas las fuentes, aplica `app_overrides`, `recent` y `favorites`, y ordena reciente primero + A–Z.
+pub fn scan_all_with_meta(
+    cfg: &AppConfig,
+    recent: &HashMap<String, u64>,
+    favorites: &[String],
+) -> Vec<GameEntry> {
     let mut games = Vec::new();
     games.extend(scan_steam(cfg));
     games.extend(scan_dolphin(cfg));
@@ -838,15 +896,21 @@ pub fn scan_all_with_recent(cfg: &AppConfig, recent: &HashMap<String, u64>) -> V
             game.use_gamescope = *use_gamescope;
         }
         game.last_played = recent.get(&game.id).copied();
+        game.favorite = favorites.iter().any(|id| id == &game.id);
     }
 
     sort_games(&mut games);
     games
 }
 
+/// Une todas las fuentes, aplica `app_overrides` y `recent`, y ordena reciente primero + A–Z.
+pub fn scan_all_with_recent(cfg: &AppConfig, recent: &HashMap<String, u64>) -> Vec<GameEntry> {
+    scan_all_with_meta(cfg, recent, &[])
+}
+
 /// Une todas las fuentes, aplica `app_overrides` y recientes del usuario, y ordena.
 pub fn scan_all(cfg: &AppConfig) -> Vec<GameEntry> {
-    scan_all_with_recent(cfg, &load_recent_games())
+    scan_all_with_meta(cfg, &load_recent_games(), &load_favorites())
 }
 
 fn detect_native_media_in(
@@ -1654,6 +1718,7 @@ ISOPath5 = /no/debe/salir
             app_id: None,
             rom_path: None,
             last_played: None,
+            favorite: false,
         };
 
         let mut games = vec![
@@ -1697,5 +1762,75 @@ ISOPath5 = /no/debe/salir
         let games = scan_custom(&cfg);
         let entry = games.iter().find(|g| g.id == "custom:sh-test").unwrap();
         assert!(entry.installed);
+    }
+
+    #[test]
+    fn load_favorites_from_missing_path_is_empty() {
+        let root = temp_dir("favorites-missing");
+        let path = root.join("no-existe/favorites.json");
+        assert!(load_favorites_from(&path).is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn toggle_favorite_in_adds_persists_and_removes() {
+        let root = temp_dir("favorites-toggle");
+        let path = root.join("nested/favorites.json");
+
+        let favorites = toggle_favorite_in(&path, "custom:ok").unwrap();
+        assert_eq!(favorites, vec!["custom:ok".to_string()]);
+        assert_eq!(load_favorites_from(&path), favorites);
+        assert_eq!(
+            load_favorites_from(&path)
+                .iter()
+                .filter(|id| *id == "custom:ok")
+                .count(),
+            1
+        );
+
+        let favorites = toggle_favorite_in(&path, "custom:ok").unwrap();
+        assert!(favorites.is_empty());
+        assert!(load_favorites_from(&path).is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_all_with_meta_marks_only_listed_favorite() {
+        let root = temp_dir("favorites-meta");
+        let bin = root.join("juego.sh");
+        touch(&bin);
+
+        let mut cfg = base_config();
+        cfg.custom_games = vec![
+            CustomGameConfig {
+                id: "custom:fav".to_string(),
+                title: "Favorito".to_string(),
+                exec: bin.to_string_lossy().into_owned(),
+                args: Vec::new(),
+                cover: None,
+                use_gamescope: false,
+            },
+            CustomGameConfig {
+                id: "custom:other".to_string(),
+                title: "Otro".to_string(),
+                exec: bin.to_string_lossy().into_owned(),
+                args: Vec::new(),
+                cover: None,
+                use_gamescope: false,
+            },
+        ];
+
+        let favorites = vec!["custom:fav".to_string()];
+        let games = scan_all_with_meta(&cfg, &HashMap::new(), &favorites);
+        let fav = games.iter().find(|g| g.id == "custom:fav").unwrap();
+        let other = games.iter().find(|g| g.id == "custom:other").unwrap();
+        assert!(fav.favorite);
+        assert!(!other.favorite);
+        assert!(games
+            .iter()
+            .all(|g| g.favorite == (g.id == "custom:fav")));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

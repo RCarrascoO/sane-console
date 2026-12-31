@@ -610,6 +610,11 @@ async fn list_games(state: State<'_, AppState>) -> Result<Vec<GameEntry>, String
 }
 
 #[tauri::command]
+async fn toggle_favorite_game(id: String) -> Result<Vec<String>, String> {
+    library::toggle_favorite(&id)
+}
+
+#[tauri::command]
 async fn list_steam_downloads(
     state: State<'_, AppState>,
 ) -> Result<downloads::DownloadsSnapshot, String> {
@@ -1750,6 +1755,7 @@ fn main() {
             switch_mode,
             set_gaming_profile,
             list_games,
+            toggle_favorite_game,
             list_steam_downloads,
             open_steam_downloads,
             trigger_steam_install,

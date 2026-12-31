@@ -53,6 +53,8 @@ pub struct GameEntry {
     pub rom_path: Option<String>,
     #[serde(default)]
     pub last_played: Option<u64>,
+    #[serde(default)]
+    pub favorite: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

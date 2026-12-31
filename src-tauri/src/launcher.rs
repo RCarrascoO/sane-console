@@ -436,6 +436,7 @@ mod tests {
             app_id: None,
             rom_path: None,
             last_played: None,
+            favorite: false,
         }
     }
 

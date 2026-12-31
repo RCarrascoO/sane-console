@@ -134,11 +134,11 @@ ShellRoot {
         { id: "sys-mute",           label: root.sysMuted ? "MUTE (" + root.sysVolPct + "%)" : ("Vol " + root.sysVolPct + "%"),             tone: root.sysMuted ? "danger" : "neutral" },
         { id: "sys-vol-up",         label: "Vol +5%",                                                                                     tone: "neutral" },
         { id: "sys-sink-next",      label: root.sysSinkLabel.length > 0 ? ("Salida: " + root.sysSinkLabel) : "Cambiar salida",           tone: "neutral" },
-        { id: "suspend",            label: "Suspender",                                                                                   tone: "neutral" }
+        { id: "suspend",            label: root.pendingConfirmId === "suspend" ? "¿Confirmar?" : "Suspender",                               tone: root.pendingConfirmId === "suspend" ? "danger" : "neutral" }
     ]
 
     function emitAction(actionId) {
-        if (["close-session", "reboot", "poweroff"].indexOf(actionId) >= 0) {
+        if (["close-session", "suspend", "reboot", "poweroff"].indexOf(actionId) >= 0) {
             if (root.pendingConfirmId !== actionId) {
                 root.pendingConfirmId = actionId;
                 console.log("SANE_QAM_SFX:move");

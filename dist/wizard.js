@@ -602,7 +602,7 @@ export function initWizard(opts = {}) {
     if (kind === "music") {
       return [
         { value: "auto", label: "Automático" },
-        { value: "spotifast", label: "Motor local" },
+        { value: "spotifast", label: "Spotifast" },
         { value: "mpris", label: "MPRIS" },
       ];
     }
@@ -742,7 +742,7 @@ export function initWizard(opts = {}) {
       ["Monitor principal", draft.primary || "Automático"],
       ["Monitor secundario", draft.secondary || "Ninguno / Automático"],
       ["Desactivar secundario en TV/Móvil", draft.disableSecondary ? "Sí" : "No"],
-      ["Música", draft.musicBackend === "auto" ? "Automático" : draft.musicBackend === "mpris" ? "MPRIS" : "Motor local"],
+      ["Música", draft.musicBackend === "auto" ? "Automático" : draft.musicBackend === "mpris" ? "MPRIS" : "Spotifast"],
       ["Reproductor preferido", draft.preferredPlayer || "Cualquiera"],
       ["Navegador", draft.browser || "Automático"],
       ["Bibliotecas de Steam", draft.steamLibraries.length ? draft.steamLibraries.join(", ") : "Ninguna"],
@@ -826,7 +826,7 @@ export function initWizard(opts = {}) {
       (el) =>
         !el.disabled &&
         el.offsetParent !== null &&
-        !el.closest("#hw-voice, .hw-voice-card, [data-hw-vk]") &&
+        !el.closest("#widget-voice, #hw-vk-mute, #hw-vk-deaf, #hw-vk-main") &&
         !el.hasAttribute("data-power")
     );
     if (safe) focus(safe);
@@ -841,7 +841,7 @@ export function initWizard(opts = {}) {
         prev.isConnected &&
         prev.offsetParent !== null &&
         !prev.disabled &&
-        !prev.closest("#hw-voice, .hw-voice-card, [data-hw-vk]") &&
+        !prev.closest("#widget-voice, #hw-vk-mute, #hw-vk-deaf, #hw-vk-main") &&
         !prev.hasAttribute("data-power")
       ) {
         focus(prev);
@@ -1188,7 +1188,7 @@ export function initWizard(opts = {}) {
         prev.isConnected &&
         prev.offsetParent !== null &&
         !prev.disabled &&
-        !prev.closest("#hw-voice, .hw-voice-card, [data-hw-vk]") &&
+        !prev.closest("#widget-voice, #hw-vk-mute, #hw-vk-deaf, #hw-vk-main") &&
         !prev.hasAttribute("data-power")
       ) {
         focus(prev);
