@@ -357,10 +357,15 @@ fn in_path(bin: &str) -> bool {
 
 /// Construye el comando final envolviendo con `gamescope` si se pidió.
 /// En Steam y Epic nunca envolvemos el cliente lanzador en `gamescope`.
-fn game_command(game: &GameEntry, cfg: &AppConfig, use_gamescope: bool) -> (String, Vec<String>) {
+fn game_command_with(
+    game: &GameEntry,
+    cfg: &AppConfig,
+    use_gamescope: bool,
+    has_gamescope: bool,
+) -> (String, Vec<String>) {
     let exec = expand_tilde(&game.exec);
     if matches!(game.source, GameSource::Steam | GameSource::Epic)
-        || !(use_gamescope && in_path("gamescope"))
+        || !(use_gamescope && has_gamescope)
     {
         return (exec, game.args.clone());
     }
@@ -378,6 +383,10 @@ fn game_command(game: &GameEntry, cfg: &AppConfig, use_gamescope: bool) -> (Stri
     args.push(exec);
     args.extend(game.args.iter().cloned());
     ("gamescope".to_string(), args)
+}
+
+fn game_command(game: &GameEntry, cfg: &AppConfig, use_gamescope: bool) -> (String, Vec<String>) {
+    game_command_with(game, cfg, use_gamescope, in_path("gamescope"))
 }
 
 /// Lanza dentro de `systemd-run --user --scope --unit=sane-mode-game`.
@@ -454,7 +463,8 @@ mod tests {
 
     #[test]
     fn game_command_wraps_with_gamescope_when_requested() {
-        let (exec, args) = game_command(&game("/bin/true", &["-a", "-b"], true), &config(), true);
+        let (exec, args) =
+            game_command_with(&game("/bin/true", &["-a", "-b"], true), &config(), true, true);
         assert_eq!(exec, "gamescope");
         assert_eq!(
             args,
@@ -477,15 +487,22 @@ mod tests {
             .collect::<Vec<_>>()
         );
 
+        // Sin gamescope disponible en el entorno se lanza el ejecutable tal cual.
+        let (exec, args) =
+            game_command_with(&game("/bin/true", &["-a"], true), &config(), true, false);
+        assert_eq!(exec, "/bin/true");
+        assert_eq!(args, vec!["-a".to_string()]);
+
         // Sin gamescope forzado se lanza el ejecutable tal cual.
-        let (exec, args) = game_command(&game("/bin/true", &["-a"], true), &config(), false);
+        let (exec, args) =
+            game_command_with(&game("/bin/true", &["-a"], true), &config(), false, true);
         assert_eq!(exec, "/bin/true");
         assert_eq!(args, vec!["-a".to_string()]);
 
         // Juegos de Steam y Epic nunca se envuelven en gamescope desde launcher.rs.
         let mut steam_game = game("steam", &["-silent", "-applaunch", "584400"], true);
         steam_game.source = GameSource::Steam;
-        let (exec, args) = game_command(&steam_game, &config(), true);
+        let (exec, args) = game_command_with(&steam_game, &config(), true, true);
         assert_eq!(exec, "steam");
         assert_eq!(
             args,
@@ -500,7 +517,7 @@ mod tests {
         epic_game.source = GameSource::Epic;
         epic_game.id = "epic:Fortnite".to_string();
         assert!(is_epic_direct_game(&epic_game));
-        let (exec, args) = game_command(&epic_game, &config(), true);
+        let (exec, args) = game_command_with(&epic_game, &config(), true, true);
         assert_eq!(exec, "/opt/EpicGamesLauncher.AppImage");
         assert_eq!(
             args,
