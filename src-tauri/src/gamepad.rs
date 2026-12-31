@@ -65,6 +65,10 @@ pub fn stick_direction(x: f32, y: f32, deadzone: f32) -> Option<&'static str> {
     }
 }
 
+pub fn effective_cursor_active(cursor_enabled: bool, qam_open: bool) -> bool {
+    cursor_enabled && !qam_open
+}
+
 fn cursor_axis(value: f32) -> i32 {
     (value.clamp(-1.0, 1.0) * 1000.0).round() as i32
 }
@@ -347,6 +351,13 @@ where
         self.muted.load(Ordering::Relaxed) && !self.qam_open.load(Ordering::Relaxed)
     }
 
+    fn is_cursor_active(&self) -> bool {
+        effective_cursor_active(
+            self.cursor.is_enabled(),
+            self.qam_open.load(Ordering::Relaxed),
+        )
+    }
+
     fn refresh_controllers(&mut self) {
         let list = collect_controllers(&self.gilrs);
         let mut guard = self
@@ -422,7 +433,7 @@ where
     }
 
     fn check_cursor_transition(&mut self) {
-        let enabled = self.cursor.is_enabled();
+        let enabled = self.is_cursor_active();
         if enabled == self.cursor_was_enabled {
             return;
         }
@@ -446,7 +457,7 @@ where
             }
             EventType::ButtonPressed(button, _) => {
                 let (player, layout) = player_layout(&self.gilrs, ev.id);
-                let cursor_active = self.cursor.is_enabled();
+                let cursor_active = self.is_cursor_active();
                 let game_muted = self.is_game_muted();
                 let mut combo_overlay = false;
                 let mut combo_capture = false;
@@ -514,7 +525,7 @@ where
                 self.sync_direction(ev.id, now);
             }
             EventType::ButtonReleased(button, _) => {
-                let cursor_active = self.cursor.is_enabled();
+                let cursor_active = self.is_cursor_active();
                 if let Some(pad) = self.pads.get_mut(&ev.id) {
                     match button {
                         Button::Select => {
@@ -544,7 +555,7 @@ where
                 if self.is_game_muted() {
                     return;
                 }
-                let cursor_active = self.cursor.is_enabled();
+                let cursor_active = self.is_cursor_active();
                 match axis {
                     Axis::LeftStickX => {
                         self.pads
@@ -587,7 +598,7 @@ where
     }
 
     fn sync_direction(&mut self, id: GamepadId, now: Instant) {
-        let cursor_active = self.cursor.is_enabled();
+        let cursor_active = self.is_cursor_active();
         let next = match self.pads.get(&id) {
             Some(pad) if !cursor_active => pad
                 .dpad_dir()
@@ -609,7 +620,7 @@ where
         if self.is_game_muted() {
             return;
         }
-        let cursor_active = self.cursor.is_enabled();
+        let cursor_active = self.is_cursor_active();
         self.ids_buf.clear();
         self.ids_buf.extend(self.pads.keys().copied());
         for i in 0..self.ids_buf.len() {
@@ -720,6 +731,14 @@ impl GamepadService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effective_cursor_disabled_while_qam_open() {
+        assert!(!effective_cursor_active(false, false));
+        assert!(effective_cursor_active(true, false));
+        assert!(!effective_cursor_active(false, true));
+        assert!(!effective_cursor_active(true, true));
+    }
 
     #[test]
     fn layout_detection_ps_xbox_generic() {

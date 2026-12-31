@@ -11,9 +11,9 @@ ShellRoot {
     property bool open: false
     property string gameTitle: "Juego"
     property string primaryOutput: ""
-    property string profileLabel: "PC"
+    property string profileLabel: "Monitor"
     property string musicLabel: "Música"
-    property string desktopModeLabel: "Salir a Escritorio"
+    property string desktopModeLabel: "Cambiar a Escritorio"
     property bool cursorOn: false
     property bool sfPlaying: false
     property string sfTrack: ""
@@ -52,36 +52,33 @@ ShellRoot {
     property string toastSub: ""
     property string toastTone: "saved" // saving | saved | error | recording
 
-    property int selectedIndex: 0
+    // Nuevas propiedades requeridas por la especificación
+    property var controllers: []
+    property bool batteryAvailable: false
+    property int batteryPct: 50
+    property bool batteryCharging: false
+    property bool brightnessAvailable: false
+    property int brightnessPct: 50
+    property bool sfxMuted: false
+    property bool hasActiveSession: true
+    property int activeTab: 0 // 0=Rápido, 1=Mandos, 2=Media, 3=Energía
+    property string clockText: ""
+    property string selectedActionId: "resume"
 
-    // Filas deterministas para navegación 2D limpia (wide vs narrow)
-    readonly property var wideRows: [
-        [0],
-        [1, 2, 11, 12],
-        [3, 13],
-        [18, 19, 20, 21, 22],
-        [4, 5, 6, 23],
-        [7, 8, 14],
-        [9, 10, 24, 15],
-        [16, 17]
-    ]
+    readonly property var tabNames: ["Rápido", "Mandos", "Media", "Energía"]
 
-    readonly property var narrowRows: [
-        [0],
-        [1, 2],
-        [3],
-        [18, 19],
-        [4, 5, 6],
-        [7, 8],
-        [9, 10],
-        [11, 12],
-        [13],
-        [20, 21, 22],
-        [23],
-        [14],
-        [24, 15],
-        [16, 17]
-    ]
+    Timer {
+        interval: 10000
+        running: true
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: {
+            const d = new Date();
+            const hh = String(d.getHours()).padStart(2, "0");
+            const mm = String(d.getMinutes()).padStart(2, "0");
+            root.clockText = hh + ":" + mm;
+        }
+    }
 
     function formatElapsed(secs) {
         const s = Math.max(0, Math.floor(secs || 0));
@@ -97,56 +94,68 @@ ShellRoot {
         return "Guardar " + root.recDurationSecs + " s";
     }
 
-    function bufferStatusLabel() {
-        if (!root.recRunning) return "Búfer clips: DETENIDO";
-        return "Búfer: " + root.recBufferSecs + "/" + root.recDurationSecs + " s · " + Math.round(root.recRamMb) + "/" + root.recMaxMemoryMb + " MB";
-    }
-
     function toastAccent() {
         if (root.toastTone === "saved") return "#84D9A6";
         if (root.toastTone === "error" || root.toastTone === "recording") return "#E56B73";
         return "#C9A9F0";
     }
 
-    // Lista dinámica de elementos navegables en el QAM (índices 0..24)
-    readonly property var items: [
-        { id: "resume",            label: "Volver a " + root.gameTitle,                                                                  tone: "primary" },
-        { id: "rec-save",          label: saveClipLabel(),                                                                               tone: "grape" },
-        { id: "rec-toggle",        label: root.recRecording ? ("■ Parar " + formatElapsed(root.recElapsedSecs)) : "● Grabar",            tone: root.recRecording ? "danger" : "neutral" },
-        { id: "rec-replay-toggle", label: bufferStatusLabel(),                                                                           tone: root.recRunning ? "mint" : "neutral" },
-        { id: "vesktop-mute",      label: !root.vesktopConnected ? "Vesktop Mic" : (root.vesktopMute ? "Mic: MUTE" : "Mic: ON"),         tone: (root.vesktopConnected && root.vesktopMute) ? "danger" : "neutral" },
-        { id: "vesktop-deaf",      label: !root.vesktopConnected ? "Vesktop Audio" : (root.vesktopDeaf ? "Audio: DEAF" : "Audio: ON"),   tone: (root.vesktopConnected && root.vesktopDeaf) ? "danger" : "neutral" },
-        { id: root.vesktopInVoice ? "vesktop-disconnect" : "vesktop-focus", label: root.vesktopInVoice ? "Colgar" : "Vesktop",           tone: root.vesktopInVoice ? "danger" : "neutral" },
-        { id: "sf-toggle",         label: root.sfPlaying ? "Pausar" : "Reproducir",                                                      tone: "neutral" },
-        { id: "sf-next",           label: "Siguiente",                                                                                   tone: "neutral" },
-        { id: "sf-vol-down",       label: "Vol −5%",                                                                                     tone: "neutral" },
-        { id: "sf-vol-up",         label: "Vol +5% (" + root.sfVolPct + "%)",                                                            tone: "neutral" },
-        { id: "profile",           label: "Submodo: " + root.profileLabel,                                                               tone: "neutral" },
-        { id: "cursor",            label: "Cursor mando: " + (root.cursorOn ? "ON" : "OFF"),                                             tone: "neutral" },
-        { id: "close-session",     label: root.pendingConfirmId === "close-session" ? "¿Confirmar?" : "Cerrar juego / app actual",       tone: "danger" },
-        { id: "mode-all",          label: root.desktopModeLabel,                                                    tone: "neutral" },
-        { id: "reboot",            label: root.pendingConfirmId === "reboot" ? "¿Confirmar?" : "Reiniciar",                               tone: root.pendingConfirmId === "reboot" ? "danger" : "neutral" },
-        { id: "poweroff",          label: root.pendingConfirmId === "poweroff" ? "¿Confirmar?" : "Apagar",                               tone: "danger" },
-        { id: "quit",              label: "Salir",                                                                                       tone: "neutral" },
-        { id: "rec-toggle-desktop", label: root.recCaptureDesktop ? "Audio clip: ON" : "Audio clip: OFF",                                 tone: root.recCaptureDesktop ? "mint" : "danger" },
-        { id: "rec-toggle-mic",     label: root.recCaptureMic ? "Mic clip: ON" : "Mic clip: OFF",                                         tone: root.recCaptureMic ? "mint" : "neutral" },
-        { id: "sys-vol-down",       label: "Vol −5%",                                                                                     tone: "neutral" },
-        { id: "sys-mute",           label: root.sysMuted ? "MUTE (" + root.sysVolPct + "%)" : ("Vol " + root.sysVolPct + "%"),             tone: root.sysMuted ? "danger" : "neutral" },
-        { id: "sys-vol-up",         label: "Vol +5%",                                                                                     tone: "neutral" },
-        { id: "sys-sink-next",      label: root.sysSinkLabel.length > 0 ? ("Salida: " + root.sysSinkLabel) : "Cambiar salida",           tone: "neutral" },
-        { id: "suspend",            label: root.pendingConfirmId === "suspend" ? "¿Confirmar?" : "Suspender",                               tone: root.pendingConfirmId === "suspend" ? "danger" : "neutral" }
-    ]
+    // Matriz determinista de filas por ID para currentTabRows()
+    function currentTabRows() {
+        let rows = [];
+        if (root.activeTab === 0) {
+            rows.push(["resume"]);
+            if (root.hasActiveSession) {
+                rows.push(["close-session"]);
+            }
+            rows.push(["sys-vol-down", "sys-mute", "sys-vol-up"]);
+            rows.push(["sys-sink-next"]);
+            if (root.brightnessAvailable) {
+                rows.push(["bright-down", "bright-up"]);
+            }
+            rows.push(["profile", "cursor"]);
+            rows.push(["sfx-toggle"]);
+        } else if (root.activeTab === 1) {
+            const ctrlList = Array.isArray(root.controllers) ? root.controllers : [];
+            let activeCount = 0;
+            for (let i = 0; i < 4; i++) {
+                const c = ctrlList[i];
+                if (c && (c.connected || c.name)) {
+                    rows.push(["identify-p" + i]);
+                    activeCount++;
+                }
+            }
+            if (activeCount === 0) {
+                rows.push(["resume"]);
+            }
+        } else if (root.activeTab === 2) {
+            rows.push(["rec-save", "rec-toggle"]);
+            rows.push(["rec-replay-toggle"]);
+            rows.push(["rec-toggle-desktop", "rec-toggle-mic"]);
+            rows.push(["vesktop-mute", "vesktop-deaf", root.vesktopInVoice ? "vesktop-disconnect" : "vesktop-focus"]);
+            rows.push(["sf-prev", "sf-toggle", "sf-next"]);
+            rows.push(["sf-vol-down", "sf-vol-up"]);
+        } else if (root.activeTab === 3) {
+            rows.push(["mode-all"]);
+            rows.push(["suspend", "reboot"]);
+            rows.push(["poweroff", "quit"]);
+        }
+        return rows;
+    }
 
     function emitAction(actionId) {
-        if (["close-session", "suspend", "reboot", "poweroff"].indexOf(actionId) >= 0) {
+        const twoTouchList = ["close-session", "suspend", "reboot", "poweroff"];
+        if (twoTouchList.indexOf(actionId) >= 0) {
             if (root.pendingConfirmId !== actionId) {
                 root.pendingConfirmId = actionId;
-                console.log("SANE_QAM_SFX:move");
+                if (!root.sfxMuted) console.log("SANE_QAM_SFX:move");
                 return;
             }
         }
         root.pendingConfirmId = "";
-        if (actionId !== "resume") console.log("SANE_QAM_SFX:confirm");
+        if (actionId !== "resume") {
+            if (!root.sfxMuted) console.log("SANE_QAM_SFX:confirm");
+        }
         console.log("SANE_QAM_ACTION:" + actionId);
     }
 
@@ -182,60 +191,103 @@ ShellRoot {
             if (typeof s.sysMuted === "boolean") root.sysMuted = s.sysMuted;
             if (typeof s.sysSinkLabel === "string") root.sysSinkLabel = s.sysSinkLabel;
             if (typeof s.sysSinkCount === "number") root.sysSinkCount = Math.round(s.sysSinkCount);
+
+            // Nuevos campos
+            if (Array.isArray(s.controllers)) root.controllers = s.controllers;
+            if (typeof s.batteryAvailable === "boolean") root.batteryAvailable = s.batteryAvailable;
+            if (typeof s.batteryPct === "number") root.batteryPct = Math.round(s.batteryPct);
+            if (typeof s.batteryCharging === "boolean") root.batteryCharging = s.batteryCharging;
+            if (typeof s.brightnessAvailable === "boolean") root.brightnessAvailable = s.brightnessAvailable;
+            if (typeof s.brightnessPct === "number") root.brightnessPct = Math.round(s.brightnessPct);
+            if (typeof s.sfxMuted === "boolean") root.sfxMuted = s.sfxMuted;
+            if (typeof s.hasActiveSession === "boolean") root.hasActiveSession = s.hasActiveSession;
+
+            // Ajustar selectedActionId si ya no existe en currentTabRows()
+            const rows = root.currentTabRows();
+            let found = false;
+            for (let r = 0; r < rows.length; r++) {
+                if (rows[r].indexOf(root.selectedActionId) >= 0) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found && rows.length > 0 && rows[0].length > 0) {
+                root.selectedActionId = rows[0][0];
+            }
         } catch (e) {
             console.log("SANE_QAM_ERR:" + e);
         }
     }
 
-    function activeMatrix() {
-        return panel.wide ? root.wideRows : root.narrowRows;
+    function setActiveTab(idx) {
+        const nextTab = ((idx % 4) + 4) % 4;
+        root.activeTab = nextTab;
+        root.pendingConfirmId = "";
+        const rows = root.currentTabRows();
+        if (rows.length > 0 && rows[0].length > 0) {
+            root.selectedActionId = rows[0][0];
+        } else {
+            root.selectedActionId = "resume";
+        }
+        narrowFlick.contentY = 0;
+        if (!root.sfxMuted) console.log("SANE_QAM_SFX:move");
     }
 
     function handleNav(action) {
         if (!root.open) return;
-        const prevIdx = root.selectedIndex;
-        if (action !== "confirm") root.pendingConfirmId = "";
-        const rows = activeMatrix();
+        const rows = root.currentTabRows();
         let rIdx = -1;
         let cIdx = -1;
         for (let r = 0; r < rows.length; r++) {
-            const c = rows[r].indexOf(root.selectedIndex);
+            const c = rows[r].indexOf(root.selectedActionId);
             if (c >= 0) { rIdx = r; cIdx = c; break; }
         }
-        if (rIdx < 0) { rIdx = 0; cIdx = 0; }
+        if (rIdx < 0 && rows.length > 0 && rows[0].length > 0) {
+            rIdx = 0; cIdx = 0;
+            root.selectedActionId = rows[0][0];
+        }
 
-        if (action === "right") {
-            if (cIdx + 1 < rows[rIdx].length) root.selectedIndex = rows[rIdx][cIdx + 1];
+        const prevAction = root.selectedActionId;
+
+        if (action === "lb") {
+            setActiveTab(root.activeTab - 1);
+            return;
+        } else if (action === "rb") {
+            setActiveTab(root.activeTab + 1);
+            return;
+        } else if (action === "right") {
+            if (rIdx >= 0 && cIdx + 1 < rows[rIdx].length) {
+                root.selectedActionId = rows[rIdx][cIdx + 1];
+            }
         } else if (action === "left") {
-            if (cIdx > 0) root.selectedIndex = rows[rIdx][cIdx - 1];
+            if (rIdx >= 0 && cIdx > 0) {
+                root.selectedActionId = rows[rIdx][cIdx - 1];
+            }
         } else if (action === "down") {
             if (rIdx + 1 < rows.length) {
                 const next = rows[rIdx + 1];
                 const ratio = rows[rIdx].length > 1 ? cIdx / (rows[rIdx].length - 1) : 0;
                 const nc = next.length > 1 ? Math.round(ratio * (next.length - 1)) : 0;
-                root.selectedIndex = next[Math.min(next.length - 1, nc)];
+                root.selectedActionId = next[Math.min(next.length - 1, nc)];
             }
         } else if (action === "up") {
             if (rIdx > 0) {
                 const prev = rows[rIdx - 1];
                 const ratio = rows[rIdx].length > 1 ? cIdx / (rows[rIdx].length - 1) : 0;
                 const pc = prev.length > 1 ? Math.round(ratio * (prev.length - 1)) : 0;
-                root.selectedIndex = prev[Math.min(prev.length - 1, pc)];
+                root.selectedActionId = prev[Math.min(prev.length - 1, pc)];
             }
         } else if (action === "confirm") {
-            const cur = root.items[root.selectedIndex];
-            if (cur) emitAction(cur.id);
+            emitAction(root.selectedActionId);
+            return;
         } else if (action === "back") {
             emitAction("resume");
+            return;
         }
 
-        if (root.selectedIndex !== prevIdx) {
-            console.log("SANE_QAM_SFX:move");
-        }
-
-        if (!panel.wide && rows.length > 0) {
-            const approxY = Math.max(0, rIdx * 48 - 100);
-            narrowFlick.contentY = Math.min(approxY, Math.max(0, narrowFlick.contentHeight - narrowFlick.height));
+        if (root.selectedActionId !== prevAction) {
+            root.pendingConfirmId = "";
+            if (!root.sfxMuted) console.log("SANE_QAM_SFX:move");
         }
     }
 
@@ -262,8 +314,15 @@ ShellRoot {
 
         function openPanel(stateJson: string) {
             root.applyStateJson(stateJson);
-            root.selectedIndex = 0;
+            root.activeTab = 0;
             root.pendingConfirmId = "";
+            const rows = root.currentTabRows();
+            if (rows.length > 0 && rows[0].length > 0) {
+                root.selectedActionId = rows[0][0];
+            } else {
+                root.selectedActionId = "resume";
+            }
+            narrowFlick.contentY = 0;
             root.open = true;
             console.log("SANE_QAM_STATE:OPEN");
         }
@@ -291,32 +350,86 @@ ShellRoot {
         }
     }
 
+    // Componente QamBtn exacto según especificación
     component QamBtn: Rectangle {
         id: btnRoot
-        required property int idx
+        required property string actionId
         property bool compact: false
-        readonly property var item: root.items[idx]
-        readonly property bool focused: root.selectedIndex === idx
+
+        readonly property bool focused: root.selectedActionId === actionId
+        readonly property bool isPending: root.pendingConfirmId === actionId
+
+        // Mapeo dinámico de texto y tono según actionId
+        readonly property string computedLabel: {
+            if (actionId === "resume") return "Volver a " + root.gameTitle;
+            if (actionId === "close-session") return isPending ? "¿Confirmar?" : "Cerrar juego actual";
+            if (actionId === "sys-vol-down") return "Vol −5%";
+            if (actionId === "sys-mute") return root.sysMuted ? "MUTE (" + root.sysVolPct + "%)" : ("Vol " + root.sysVolPct + "%");
+            if (actionId === "sys-vol-up") return "Vol +5%";
+            if (actionId === "sys-sink-next") return root.sysSinkLabel.length > 0 ? ("Salida: " + root.sysSinkLabel) : "Cambiar salida";
+            if (actionId === "bright-down") return "Brillo −10%";
+            if (actionId === "bright-up") return "Brillo +10%";
+            if (actionId === "profile") return "Interfaz: " + root.profileLabel;
+            if (actionId === "cursor") return "Cursor: " + (root.cursorOn ? "ON" : "OFF");
+            if (actionId === "sfx-toggle") return "Sonidos UI: " + (root.sfxMuted ? "OFF" : "ON");
+            if (actionId.indexOf("identify-p") === 0) return "Identificar";
+            if (actionId === "rec-save") return root.saveClipLabel();
+            if (actionId === "rec-toggle") return root.recRecording ? ("■ Parar " + root.formatElapsed(root.recElapsedSecs)) : "● Grabar";
+            if (actionId === "rec-replay-toggle") return root.recRunning ? ("Repetición: ON (" + root.recBufferSecs + "/" + root.recDurationSecs + " s)") : "Repetición: OFF";
+            if (actionId === "rec-toggle-desktop") return root.recCaptureDesktop ? "Audio juego: ON" : "Audio juego: OFF";
+            if (actionId === "rec-toggle-mic") return root.recCaptureMic ? "Micrófono clip: ON" : "Micrófono clip: OFF";
+            if (actionId === "vesktop-mute") return !root.vesktopConnected ? "Micrófono" : (root.vesktopMute ? "Mic: MUTE" : "Mic: ON");
+            if (actionId === "vesktop-deaf") return !root.vesktopConnected ? "Audio" : (root.vesktopDeaf ? "Audio: DEAF" : "Audio: ON");
+            if (actionId === "vesktop-disconnect") return "Colgar";
+            if (actionId === "vesktop-focus") return "Abrir chat";
+            if (actionId === "sf-prev") return "Anterior";
+            if (actionId === "sf-toggle") return root.sfPlaying ? "Pausar" : "Reproducir";
+            if (actionId === "sf-next") return "Siguiente";
+            if (actionId === "sf-vol-down") return "Vol −5%";
+            if (actionId === "sf-vol-up") return "Vol +5% (" + root.sfVolPct + "%)";
+            if (actionId === "mode-all") return root.desktopModeLabel;
+            if (actionId === "suspend") return isPending ? "¿Confirmar?" : "Suspender";
+            if (actionId === "reboot") return isPending ? "¿Confirmar?" : "Reiniciar";
+            if (actionId === "poweroff") return isPending ? "¿Confirmar?" : "Apagar";
+            if (actionId === "quit") return "Salir de consola";
+            return actionId;
+        }
+
+        readonly property string computedTone: {
+            if (isPending) return "danger";
+            if (actionId === "close-session" || actionId === "poweroff") return "danger";
+            if (actionId === "sys-mute" && root.sysMuted) return "danger";
+            if (actionId === "vesktop-mute" && root.vesktopConnected && root.vesktopMute) return "danger";
+            if (actionId === "vesktop-deaf" && root.vesktopConnected && root.vesktopDeaf) return "danger";
+            if (actionId === "vesktop-disconnect") return "danger";
+            if (actionId === "rec-save") return "grape";
+            if (actionId === "rec-toggle" && root.recRecording) return "danger";
+            if (actionId === "rec-replay-toggle" && root.recRunning) return "mint";
+            if (actionId === "rec-toggle-desktop") return root.recCaptureDesktop ? "mint" : "danger";
+            if (actionId === "rec-toggle-mic" && root.recCaptureMic) return "mint";
+            if (actionId === "resume") return "primary";
+            return "neutral";
+        }
 
         Layout.fillWidth: true
-        implicitHeight: compact ? 38 : 42
+        implicitHeight: compact ? 40 : 44
         radius: 11
         color: {
             if (focused) {
-                if (item.tone === "danger") return "#E56B73";
+                if (computedTone === "danger") return "#E56B73";
                 return "#F2EDE4";
             }
             if (btnMa.containsMouse) return "#272430";
-            if (item.tone === "danger") return "#3C1E24";
-            if (item.tone === "mint") return "#1B3025";
-            if (item.tone === "grape") return "#362250";
+            if (computedTone === "danger") return "#3C1E24";
+            if (computedTone === "mint") return "#1B3025";
+            if (computedTone === "grape" || computedTone === "primary") return "#362250";
             return "#1E1C24";
         }
         border.color: {
             if (focused) return "#6E3EA1";
-            if (item.tone === "danger") return "#E56B7366";
-            if (item.tone === "mint") return "#84D9A666";
-            if (item.tone === "grape") return "#C9A9F055";
+            if (computedTone === "danger") return "#E56B7366";
+            if (computedTone === "mint") return "#84D9A666";
+            if (computedTone === "grape" || computedTone === "primary") return "#C9A9F055";
             return "#2E2A38";
         }
         border.width: focused ? 2 : 1
@@ -328,12 +441,12 @@ ShellRoot {
             anchors.leftMargin: btnRoot.compact ? 8 : 12
             anchors.rightMargin: btnRoot.compact ? 8 : 12
             horizontalAlignment: btnRoot.compact ? Text.AlignHCenter : Text.AlignLeft
-            text: btnRoot.item.label
+            text: btnRoot.computedLabel
             color: {
                 if (btnRoot.focused) return "#221730";
-                if (btnRoot.item.tone === "danger") return "#FDE0E3";
-                if (btnRoot.item.tone === "mint") return "#D5F3E0";
-                if (btnRoot.item.tone === "grape") return "#EFE4FA";
+                if (btnRoot.computedTone === "danger") return "#FDE0E3";
+                if (btnRoot.computedTone === "mint") return "#D5F3E0";
+                if (btnRoot.computedTone === "grape" || btnRoot.computedTone === "primary") return "#EFE4FA";
                 return "#F2EDE4";
             }
             font.pixelSize: btnRoot.compact ? 12 : 13
@@ -345,18 +458,20 @@ ShellRoot {
             id: btnMa
             anchors.fill: parent
             hoverEnabled: true
-            onEntered: root.selectedIndex = btnRoot.idx
-            onClicked: root.emitAction(btnRoot.item.id)
+            onEntered: {
+                root.selectedActionId = btnRoot.actionId;
+                root.pendingConfirmId = "";
+            }
+            onClicked: root.emitAction(btnRoot.actionId)
         }
     }
 
-    // ── 1. Centro de Control flotante adaptable (2 columnas en pantalla ancha) ─
+    // ── 2. Drawer Lateral Derecho QAM estilo Steam Deck / Xbox Guide ─
     PanelWindow {
         id: panel
         screen: root.targetScreen()
         visible: root.open
         color: "transparent"
-        readonly property bool wide: width >= 760
 
         anchors {
             top: true
@@ -370,7 +485,7 @@ ShellRoot {
         WlrLayershell.exclusionMode: ExclusionMode.Ignore
         WlrLayershell.keyboardFocus: root.open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
-        // Scrim oscuro clickeable para cerrar
+        // Scrim oscuro transparente clickeable
         Rectangle {
             anchors.fill: parent
             color: "#A60B0A0F"
@@ -380,11 +495,18 @@ ShellRoot {
             }
         }
 
+        // Tarjeta Drawer Lateral Derecho
         Rectangle {
             id: card
-            anchors.centerIn: parent
-            width: panel.wide ? Math.min(parent.width - 48, 780) : Math.min(parent.width - 24, 420)
-            height: Math.min(parent.height - 32, cardBody.implicitHeight + 36)
+            anchors {
+                top: parent.top
+                bottom: parent.bottom
+                right: parent.right
+                topMargin: 16
+                bottomMargin: 16
+                rightMargin: 16
+            }
+            width: Math.min(parent.width - 24, 440)
             radius: 22
             color: "#F7151419"
             border.color: "#2E2A38"
@@ -397,6 +519,8 @@ ShellRoot {
                 else if (event.key === Qt.Key_Down) { root.handleNav("down"); event.accepted = true; }
                 else if (event.key === Qt.Key_Left) { root.handleNav("left"); event.accepted = true; }
                 else if (event.key === Qt.Key_Right) { root.handleNav("right"); event.accepted = true; }
+                else if (event.key === Qt.Key_Tab || event.key === Qt.Key_E) { root.handleNav("rb"); event.accepted = true; }
+                else if (event.key === Qt.Key_Backtab || event.key === Qt.Key_Q) { root.handleNav("lb"); event.accepted = true; }
                 else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
                     root.handleNav("confirm"); event.accepted = true;
                 } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_F12) {
@@ -404,98 +528,127 @@ ShellRoot {
                 }
             }
 
-            // Absorbe clics dentro de la tarjeta
+            // Absorbe clics dentro
             MouseArea { anchors.fill: parent }
 
-            Flickable {
-                id: narrowFlick
+            ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 18
-                contentWidth: width
-                contentHeight: cardBody.implicitHeight
-                interactive: contentHeight > height
-                clip: true
+                anchors.margins: 16
+                spacing: 12
 
-                ColumnLayout {
-                    id: cardBody
-                    width: narrowFlick.width
-                    spacing: 12
+                // Cabecera compacta
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
 
-                    // Cabecera
-                    RowLayout {
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 10
-
-                        ColumnLayout {
+                        spacing: 3
+                        Text {
                             Layout.fillWidth: true
-                            spacing: 2
-                            Text {
-                                Layout.fillWidth: true
-                                text: root.gameTitle
-                                color: "#F2EDE4"
-                                font.pixelSize: 20
-                                font.bold: true
-                                elide: Text.ElideRight
+                            text: root.gameTitle
+                            color: "#F2EDE4"
+                            font.pixelSize: 20
+                            font.bold: true
+                            elide: Text.ElideRight
+                        }
+                        RowLayout {
+                            spacing: 6
+                            // Pill de voz Vesktop
+                            Rectangle {
+                                visible: root.vesktopInVoice && root.vesktopChannel.length > 0
+                                color: "#1B3025"
+                                border.color: "#84D9A666"
+                                border.width: 1
+                                radius: 999
+                                implicitHeight: 20
+                                implicitWidth: Math.min(200, voxTxt.implicitWidth + 14)
+                                Text {
+                                    id: voxTxt
+                                    anchors.centerIn: parent
+                                    text: "En voz · " + root.vesktopChannel
+                                    color: "#D5F3E0"
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    elide: Text.ElideRight
+                                    width: Math.min(180, implicitWidth)
+                                }
                             }
-                            RowLayout {
-                                spacing: 6
-                                Rectangle {
-                                    color: "#272430"
-                                    border.color: "#2E2A38"
-                                    border.width: 1
-                                    radius: 999
-                                    implicitHeight: 20
-                                    implicitWidth: profTxt.implicitWidth + 14
-                                    Text {
-                                        id: profTxt
-                                        anchors.centerIn: parent
-                                        text: root.profileLabel
-                                        color: "#C9A9F0"
-                                        font.pixelSize: 10
-                                        font.bold: true
-                                    }
-                                }
-                                Rectangle {
-                                    visible: root.vesktopInVoice && root.vesktopChannel.length > 0
-                                    color: "#1B3025"
-                                    border.color: "#84D9A666"
-                                    border.width: 1
-                                    radius: 999
-                                    implicitHeight: 20
-                                    implicitWidth: Math.min(220, voxTxt.implicitWidth + 14)
-                                    Text {
-                                        id: voxTxt
-                                        anchors.centerIn: parent
-                                        text: "En voz · " + root.vesktopChannel
-                                        color: "#D5F3E0"
-                                        font.pixelSize: 10
-                                        font.bold: true
-                                        elide: Text.ElideRight
-                                        width: Math.min(196, implicitWidth)
-                                    }
-                                }
-                                Rectangle {
-                                    visible: root.recRunning
-                                    color: "#1E1C24"
-                                    border.color: "#2E2A38"
-                                    border.width: 1
-                                    radius: 999
-                                    implicitHeight: 20
-                                    implicitWidth: bufPillTxt.implicitWidth + 14
-                                    Text {
-                                        id: bufPillTxt
-                                        anchors.centerIn: parent
-                                        text: "Búfer " + root.recBufferSecs + "/" + root.recDurationSecs + " s"
-                                        color: "#B3ACBE"
-                                        font.pixelSize: 10
-                                        font.bold: true
-                                    }
+                            // Pill REC
+                            Rectangle {
+                                visible: root.recRecording
+                                color: "#3C1E24"
+                                border.color: "#E56B7366"
+                                border.width: 1
+                                radius: 999
+                                implicitHeight: 20
+                                implicitWidth: recPillTxt.implicitWidth + 14
+                                Text {
+                                    id: recPillTxt
+                                    anchors.centerIn: parent
+                                    text: "● REC " + root.formatElapsed(root.recElapsedSecs)
+                                    color: "#FDE0E3"
+                                    font.pixelSize: 10
+                                    font.bold: true
                                 }
                             }
                         }
+                    }
 
+                    // Derecha: Reloj, pastillas de mandos / batería y botón cerrar
+                    RowLayout {
+                        spacing: 6
+                        Text {
+                            text: root.clockText
+                            color: "#F2EDE4"
+                            font.pixelSize: 13
+                            font.bold: true
+                        }
+
+                        // Pill de mandos conectados
                         Rectangle {
-                            width: 34; height: 34; radius: 17
+                            visible: root.controllers.length > 0
+                            color: "#1E1C24"
+                            border.color: "#2E2A38"
+                            border.width: 1
+                            radius: 999
+                            implicitHeight: 22
+                            implicitWidth: ctrlPillTxt.implicitWidth + 14
+                            Text {
+                                id: ctrlPillTxt
+                                anchors.centerIn: parent
+                                property var cList: Array.isArray(root.controllers) ? root.controllers : []
+                                property var p1: cList.length > 0 ? cList[0] : null
+                                property string battStr: (p1 && typeof p1.batteryPct === "number") ? (" · P1 " + Math.round(p1.batteryPct) + "%") : ""
+                                text: (cList.length === 1 ? "1 mando" : (cList.length + " mandos")) + battStr
+                                color: "#C9A9F0"
+                                font.pixelSize: 10
+                                font.bold: true
+                            }
+                        }
+
+                        // Pill batería portátil
+                        Rectangle {
+                            visible: root.batteryAvailable
+                            color: "#1E1C24"
+                            border.color: root.batteryCharging ? "#84D9A6" : (root.batteryPct <= 20 ? "#E56B73" : "#2E2A38")
+                            border.width: 1
+                            radius: 999
+                            implicitHeight: 22
+                            implicitWidth: battPillTxt.implicitWidth + 14
+                            Text {
+                                id: battPillTxt
+                                anchors.centerIn: parent
+                                text: root.batteryPct + "%"
+                                color: root.batteryPct <= 20 ? "#FDE0E3" : "#F2EDE4"
+                                font.pixelSize: 10
+                                font.bold: true
+                            }
+                        }
+
+                        // Botón circular ×
+                        Rectangle {
+                            width: 36; height: 36; radius: 18
                             color: closeArea.containsMouse ? "#312D3C" : "#1E1C24"
                             border.color: "#2E2A38"
                             border.width: 1
@@ -513,152 +666,407 @@ ShellRoot {
                             }
                         }
                     }
+                }
 
-                    // Fila 0: Volver al juego (ancho completo)
-                    QamBtn { idx: 0 }
+                // Barra de 4 pestañas
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
 
-                    // Cuerpo: 2 columnas en pantalla ancha, 1 columna apilada en pantalla estrecha
-                    GridLayout {
-                        Layout.fillWidth: true
-                        columns: panel.wide ? 2 : 1
-                        columnSpacing: 16
-                        rowSpacing: 10
+                    Repeater {
+                        model: root.tabNames
 
-                        // Columna izquierda: Media & Social
-                        ColumnLayout {
+                        delegate: Rectangle {
+                            id: tabItem
+                            required property int index
+                            required property string modelData
+
                             Layout.fillWidth: true
-                            Layout.alignment: Qt.AlignTop
-                            spacing: 6
+                            implicitHeight: 36
+                            radius: 10
+                            color: root.activeTab === tabItem.index ? "#F2EDE4" : "#1E1C24"
+                            border.color: root.activeTab === tabItem.index ? "#F2EDE4" : "#2E2A38"
+                            border.width: 1
 
                             Text {
-                                text: "Capturas · sane-rec"
-                                color: "#B3ACBE"
-                                font.pixelSize: 11
+                                anchors.centerIn: parent
+                                text: tabItem.modelData
+                                color: root.activeTab === tabItem.index ? "#221730" : "#B8B1C4"
+                                font.pixelSize: 12
                                 font.bold: true
-                                Layout.leftMargin: 4
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 6
-                                QamBtn { idx: 1; compact: true }
-                                QamBtn { idx: 2; compact: true }
-                            }
-                            QamBtn { idx: 3; compact: true }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 6
-                                QamBtn { idx: 18; compact: true }
-                                QamBtn { idx: 19; compact: true }
                             }
 
+                            MouseArea {
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: root.setActiveTab(tabItem.index)
+                            }
+                        }
+                    }
+                }
+
+                // Cuerpo en Flickable
+                Flickable {
+                    id: narrowFlick
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    contentWidth: width
+                    contentHeight: tabContentCol.implicitHeight
+                    interactive: contentHeight > height
+                    clip: true
+
+                    ColumnLayout {
+                        id: tabContentCol
+                        width: narrowFlick.width
+                        spacing: 12
+
+                        // ── PESTAÑA 0: RÁPIDO ──────────────────
+                        ColumnLayout {
+                            visible: root.activeTab === 0
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            QamBtn { actionId: "resume" }
+                            QamBtn { visible: root.hasActiveSession; actionId: "close-session" }
+
+                            // Audio del sistema
                             Text {
-                                text: "Voz · Vesktop"
-                                color: "#B3ACBE"
+                                text: "Audio del sistema"
+                                color: "#B8B1C4"
                                 font.pixelSize: 11
                                 font.bold: true
                                 Layout.topMargin: 4
-                                Layout.leftMargin: 4
+                                Layout.leftMargin: 2
                             }
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 6
-                                QamBtn { idx: 4; compact: true }
-                                QamBtn { idx: 5; compact: true }
-                                QamBtn { idx: 6; compact: true }
+                                QamBtn { actionId: "sys-vol-down"; compact: true }
+                                QamBtn { actionId: "sys-mute"; compact: true }
+                                QamBtn { actionId: "sys-vol-up"; compact: true }
+                            }
+                            QamBtn { actionId: "sys-sink-next"; compact: true }
+
+                            // Pantalla y brillo (si disponible)
+                            ColumnLayout {
+                                visible: root.brightnessAvailable
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Layout.topMargin: 4
+
+                                Text {
+                                    text: "Pantalla · Brillo " + root.brightnessPct + "%"
+                                    color: "#B8B1C4"
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                    Layout.leftMargin: 2
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    QamBtn { actionId: "bright-down"; compact: true }
+                                    QamBtn { actionId: "bright-up"; compact: true }
+                                }
+                            }
+
+                            // Consola
+                            Text {
+                                text: "Consola"
+                                color: "#B8B1C4"
+                                font.pixelSize: 11
+                                font.bold: true
+                                Layout.topMargin: 4
+                                Layout.leftMargin: 2
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                QamBtn { actionId: "profile"; compact: true }
+                                QamBtn { actionId: "cursor"; compact: true }
+                            }
+                            QamBtn { actionId: "sfx-toggle"; compact: true }
+                        }
+
+                        // ── PESTAÑA 1: MANDOS ──────────────────
+                        ColumnLayout {
+                            visible: root.activeTab === 1
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Repeater {
+                                model: 4
+
+                                delegate: ColumnLayout {
+                                    id: slotItem
+                                    required property int index
+                                    Layout.fillWidth: true
+                                    spacing: 0
+
+                                    property var cList: Array.isArray(root.controllers) ? root.controllers : []
+                                    property var ctrl: cList[slotItem.index] || null
+                                    property bool isConnected: ctrl !== null && (ctrl.connected || (ctrl.name && ctrl.name.length > 0))
+                                    property bool hasBatt: ctrl !== null && typeof ctrl.batteryPct === "number"
+                                    property int battVal: hasBatt ? Math.max(0, Math.min(100, Math.round(ctrl.batteryPct))) : 0
+                                    property string connBadge: {
+                                        if (!ctrl || !ctrl.connection) return "—";
+                                        const c = String(ctrl.connection).toLowerCase();
+                                        if (c === "usb") return "USB";
+                                        if (c === "bluetooth") return "BT";
+                                        if (c === "virtual") return "Virtual";
+                                        return c.toUpperCase();
+                                    }
+
+                                    // Si ocupado: tarjeta visual con slot P1..P4
+                                    Rectangle {
+                                        visible: slotItem.isConnected
+                                        Layout.fillWidth: true
+                                        implicitHeight: 74
+                                        radius: 12
+                                        color: "#1E1C24"
+                                        border.color: "#2E2A38"
+                                        border.width: 1
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.margins: 10
+                                            spacing: 10
+
+                                            // Badge P1..P4
+                                            Rectangle {
+                                                width: 32; height: 32; radius: 16
+                                                color: {
+                                                    if (slotItem.index === 0) return "#84D9A6";
+                                                    if (slotItem.index === 1) return "#C9A9F0";
+                                                    if (slotItem.index === 2) return "#E56B73";
+                                                    return "#E9C46A";
+                                                }
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: "P" + (slotItem.index + 1)
+                                                    color: "#1B1722"
+                                                    font.pixelSize: 12
+                                                    font.bold: true
+                                                }
+                                            }
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 4
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 6
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        text: (slotItem.ctrl && slotItem.ctrl.name) ? slotItem.ctrl.name : ("Mando P" + (slotItem.index + 1))
+                                                        color: "#F2EDE4"
+                                                        font.pixelSize: 13
+                                                        font.bold: true
+                                                        elide: Text.ElideRight
+                                                    }
+                                                    Rectangle {
+                                                        color: "#272430"
+                                                        border.color: "#2E2A38"
+                                                        border.width: 1
+                                                        radius: 4
+                                                        implicitHeight: 18
+                                                        implicitWidth: typeTxt.implicitWidth + 8
+                                                        Text {
+                                                            id: typeTxt
+                                                            anchors.centerIn: parent
+                                                            text: slotItem.connBadge
+                                                            color: "#C9A9F0"
+                                                            font.pixelSize: 9
+                                                            font.bold: true
+                                                        }
+                                                    }
+                                                }
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 6
+                                                    Rectangle {
+                                                        visible: slotItem.hasBatt
+                                                        Layout.fillWidth: true
+                                                        implicitHeight: 5
+                                                        radius: 3
+                                                        color: "#312D3C"
+                                                        Rectangle {
+                                                            anchors.left: parent.left
+                                                            anchors.top: parent.top
+                                                            anchors.bottom: parent.bottom
+                                                            width: Math.max(4, parent.width * (slotItem.battVal / 100.0))
+                                                            radius: 3
+                                                            color: (!slotItem.ctrl || !slotItem.ctrl.charging) && slotItem.battVal <= 20 ? "#E56B73" : "#84D9A6"
+                                                        }
+                                                    }
+                                                    Text {
+                                                        text: {
+                                                            if (slotItem.hasBatt) {
+                                                                return slotItem.battVal + "%" + (slotItem.ctrl && slotItem.ctrl.charging ? " · Cargando" : "");
+                                                            }
+                                                            return slotItem.connBadge === "USB" ? "USB · Conectado" : "Conectado";
+                                                        }
+                                                        color: "#B8B1C4"
+                                                        font.pixelSize: 11
+                                                    }
+                                                }
+                                            }
+
+                                            // Botón Identificar compacto dentro de la tarjeta
+                                            QamBtn {
+                                                Layout.fillWidth: false
+                                                Layout.preferredWidth: 96
+                                                implicitHeight: 36
+                                                actionId: "identify-p" + slotItem.index
+                                                compact: true
+                                            }
+                                        }
+                                    }
+
+                                    // Si libre: tarjeta sutil
+                                    Rectangle {
+                                        visible: !slotItem.isConnected
+                                        Layout.fillWidth: true
+                                        implicitHeight: 44
+                                        radius: 10
+                                        color: "#191720"
+                                        border.color: "#2E2A38"
+                                        border.width: 1
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 12
+                                            anchors.rightMargin: 12
+                                            spacing: 8
+
+                                            Text {
+                                                text: "P" + (slotItem.index + 1) + " · Ranura libre"
+                                                color: "#9A93A7"
+                                                font.pixelSize: 12
+                                                font.bold: true
+                                            }
+                                            Item { Layout.fillWidth: true }
+                                            Text {
+                                                text: "USB o Bluetooth"
+                                                color: "#9A93A7"
+                                                font.pixelSize: 11
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Si no hay mandos en absoluto
+                            QamBtn {
+                                visible: {
+                                    const cList = Array.isArray(root.controllers) ? root.controllers : [];
+                                    let activeCount = 0;
+                                    for (let i = 0; i < cList.length; i++) {
+                                        if (cList[i] && (cList[i].connected || cList[i].name)) activeCount++;
+                                    }
+                                    return activeCount === 0;
+                                }
+                                actionId: "resume"
+                            }
+                        }
+
+                        // ── PESTAÑA 2: MEDIA ──────────────────
+                        ColumnLayout {
+                            visible: root.activeTab === 2
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Text {
+                                text: "Capturas"
+                                color: "#B8B1C4"
+                                font.pixelSize: 11
+                                font.bold: true
+                                Layout.leftMargin: 2
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                QamBtn { actionId: "rec-save"; compact: true }
+                                QamBtn { actionId: "rec-toggle"; compact: true }
+                            }
+                            QamBtn { actionId: "rec-replay-toggle"; compact: true }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                QamBtn { actionId: "rec-toggle-desktop"; compact: true }
+                                QamBtn { actionId: "rec-toggle-mic"; compact: true }
                             }
 
                             Text {
-                                text: root.sfTrack.length > 0 ? ("Música · " + root.sfTrack) : root.musicLabel
-                                color: "#B3ACBE"
+                                text: "Chat de voz"
+                                color: "#B8B1C4"
+                                font.pixelSize: 11
+                                font.bold: true
+                                Layout.topMargin: 4
+                                Layout.leftMargin: 2
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                QamBtn { actionId: "vesktop-mute"; compact: true }
+                                QamBtn { actionId: "vesktop-deaf"; compact: true }
+                                QamBtn { actionId: root.vesktopInVoice ? "vesktop-disconnect" : "vesktop-focus"; compact: true }
+                            }
+
+                            Text {
+                                text: root.sfTrack.length > 0 ? ("Música · " + root.sfTrack) : "Música"
+                                color: "#B8B1C4"
                                 font.pixelSize: 11
                                 font.bold: true
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                                 Layout.topMargin: 4
-                                Layout.leftMargin: 4
+                                Layout.leftMargin: 2
                             }
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 6
-                                QamBtn { idx: 7; compact: true }
-                                QamBtn { idx: 8; compact: true }
+                                QamBtn { actionId: "sf-prev"; compact: true }
+                                QamBtn { actionId: "sf-toggle"; compact: true }
+                                QamBtn { actionId: "sf-next"; compact: true }
                             }
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 6
-                                QamBtn { idx: 9; compact: true }
-                                QamBtn { idx: 10; compact: true }
+                                QamBtn { actionId: "sf-vol-down"; compact: true }
+                                QamBtn { actionId: "sf-vol-up"; compact: true }
                             }
                         }
 
-                        // Columna derecha: Sesión, Consola & Energía
+                        // ── PESTAÑA 3: ENERGÍA ─────────────────
                         ColumnLayout {
+                            visible: root.activeTab === 3
                             Layout.fillWidth: true
-                            Layout.alignment: Qt.AlignTop
-                            spacing: 6
+                            spacing: 8
 
-                            Text {
-                                text: "Sesión y pantalla"
-                                color: "#B3ACBE"
-                                font.pixelSize: 11
-                                font.bold: true
-                                Layout.leftMargin: 4
+                            QamBtn { actionId: "mode-all" }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                QamBtn { actionId: "suspend"; compact: true }
+                                QamBtn { actionId: "reboot"; compact: true }
                             }
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 6
-                                QamBtn { idx: 11; compact: true }
-                                QamBtn { idx: 12; compact: true }
-                            }
-                            QamBtn { idx: 13; compact: true }
-
-                            Text {
-                                text: "Audio del sistema"
-                                color: "#B3ACBE"
-                                font.pixelSize: 11
-                                font.bold: true
-                                Layout.topMargin: 4
-                                Layout.leftMargin: 4
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 6
-                                QamBtn { idx: 20; compact: true }
-                                QamBtn { idx: 21; compact: true }
-                                QamBtn { idx: 22; compact: true }
-                            }
-                            QamBtn { idx: 23; compact: true }
-
-                            Text {
-                                text: "Sistema y energía"
-                                color: "#B3ACBE"
-                                font.pixelSize: 11
-                                font.bold: true
-                                Layout.topMargin: 4
-                                Layout.leftMargin: 4
-                            }
-                            QamBtn { idx: 14; compact: true }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 6
-                                QamBtn { idx: 24; compact: true }
-                                QamBtn { idx: 15; compact: true }
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 6
-                                QamBtn { idx: 16; compact: true }
-                                QamBtn { idx: 17; compact: true }
+                                QamBtn { actionId: "poweroff"; compact: true }
+                                QamBtn { actionId: "quit"; compact: true }
                             }
                         }
-                    }
 
-                    Text {
-                        Layout.fillWidth: true
-                        text: "Cruceta Navegar · Confirmar · Atrás / F12 Cerrar · Share+L1 Clip"
-                        color: "#7D7689"
-                        font.pixelSize: 11
-                        horizontalAlignment: Text.AlignHCenter
+                        // Pie de tarjeta fijo con instrucciones de navegación
+                        Text {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 12
+                            text: "Cruceta Navegar · L1/R1 Pestaña · Confirmar · Atrás / F12 Cerrar"
+                            color: "#9A93A7"
+                            font.pixelSize: 11
+                            horizontalAlignment: Text.AlignHCenter
+                        }
                     }
                 }
             }

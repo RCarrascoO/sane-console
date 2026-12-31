@@ -43,6 +43,8 @@ pub struct WizardConfigPatch {
     pub web_browser_bin: Option<String>,
     pub steam_libraries: Option<Vec<String>>,
     pub wizard_completed: Option<bool>,
+    #[serde(default)]
+    pub default_profile: Option<crate::types::GamingProfile>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -425,6 +427,9 @@ pub fn apply_wizard_patch(cfg: &AppConfig, patch: WizardConfigPatch) -> Result<A
     }
     if let Some(v) = steam_libraries {
         next.paths.steam_libraries = v;
+    }
+    if let Some(p) = patch.default_profile {
+        next.default_profile = p;
     }
     next.wizard_completed = patch.wizard_completed.unwrap_or(true);
     Ok(next)
@@ -1051,6 +1056,7 @@ mod tests {
                 web_browser_bin: Some("firefox".to_string()),
                 steam_libraries: Some(vec!["~/.local/share/Steam".to_string()]),
                 wizard_completed: None,
+                default_profile: None,
             },
         )
         .unwrap();
@@ -1075,6 +1081,7 @@ mod tests {
                 web_browser_bin: None,
                 steam_libraries: None,
                 wizard_completed: None,
+                default_profile: None,
             },
         );
         assert!(bad_backend.is_err());
@@ -1090,6 +1097,7 @@ mod tests {
                 web_browser_bin: None,
                 steam_libraries: None,
                 wizard_completed: Some(true),
+                default_profile: None,
             },
         );
         assert!(newline.is_err());
@@ -1182,11 +1190,33 @@ mod tests {
                 web_browser_bin: Some("   ".to_string()),
                 steam_libraries: None,
                 wizard_completed: Some(true),
+                default_profile: None,
             },
         )
         .unwrap();
         assert!(!next.paths.web_browser_bin.is_empty());
         assert_eq!(next.paths.web_browser_bin, config::detect_browser());
+    }
+
+    #[test]
+    fn wizard_patch_applies_default_profile() {
+        let cfg = base_cfg();
+        let next = apply_wizard_patch(
+            &cfg,
+            WizardConfigPatch {
+                primary_monitor: None,
+                secondary_monitor: None,
+                disable_secondary_on_tv_mobile: None,
+                music_backend: None,
+                preferred_player: None,
+                web_browser_bin: None,
+                steam_libraries: None,
+                wizard_completed: None,
+                default_profile: Some(crate::types::GamingProfile::Tv),
+            },
+        )
+        .unwrap();
+        assert_eq!(next.default_profile, crate::types::GamingProfile::Tv);
     }
 
     #[test]

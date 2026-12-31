@@ -70,10 +70,23 @@ struct CaptureToastPayload<'a> {
 
 fn profile_label(p: GamingProfile) -> &'static str {
     match p {
-        GamingProfile::Pc => "PC",
+        GamingProfile::Pc => "Monitor",
         GamingProfile::Tv => "TV",
-        GamingProfile::Mobile => "MÓVIL",
+        GamingProfile::Mobile => "Portátil",
     }
+}
+
+fn clamp_brightness_step(current: u8, delta: i16) -> u8 {
+    (current as i16 + delta).clamp(5, 100) as u8
+}
+
+fn parse_identify_action(action: &str) -> Option<usize> {
+    let rest = action.strip_prefix("identify-p")?;
+    if rest.len() != 1 || !rest.as_bytes()[0].is_ascii_digit() {
+        return None;
+    }
+    let idx = rest.parse::<usize>().ok()?;
+    (idx < 4).then_some(idx)
 }
 
 async fn cfg_snapshot(state: &AppState) -> AppConfig {
@@ -82,17 +95,43 @@ async fn cfg_snapshot(state: &AppState) -> AppConfig {
 
 async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String {
     let cfg = cfg_snapshot(state).await;
+    let current_session = state.sessions.current().await;
+    let live_session = if current_session.is_some() {
+        None
+    } else {
+        modes::detect_live_game_session().await
+    };
+    let has_active_session = current_session.is_some() || live_session.is_some();
     let title = match game_title {
         Some(t) => t,
-        None => match state.sessions.current().await {
+        None => match current_session {
             Some(s) => s.title,
-            None => modes::detect_live_game_session()
-                .await
+            None => live_session
                 .map(|s| s.title)
                 .unwrap_or_else(|| "Juego".to_string()),
         },
     };
     let profile = *state.profile.lock().await;
+    let controllers: Vec<serde_json::Value> = state
+        .controllers
+        .lock()
+        .map(|c| {
+            c.iter()
+                .take(4)
+                .map(|c| {
+                    serde_json::json!({
+                        "id": c.id,
+                        "name": c.name,
+                        "layout": c.layout,
+                        "connection": c.connection,
+                        "batteryPct": c.battery_pct,
+                        "charging": c.charging,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let ind = network::read_system_indicators();
     let (np, rec, vs, sys_audio) = tokio::join!(
         spotifast::get_status_mpris_with_config(&cfg.music),
         sanerec::get_status(&cfg.paths.sanerec_bin),
@@ -105,7 +144,7 @@ async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String 
         format!("Música · {}", np.player_name)
     };
     let desktop_mode_label = if modes::backend_info().supports_modes {
-        "Cambiar a ALL (Escritorio)"
+        "Cambiar a Escritorio"
     } else {
         "Salir al escritorio"
     };
@@ -149,6 +188,14 @@ async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String 
         "vesktopChannel": vs.channel_name,
         "vesktopMute": vs.self_mute,
         "vesktopDeaf": vs.self_deaf,
+        "controllers": controllers,
+        "batteryAvailable": ind.battery_available,
+        "batteryPct": ind.battery_pct.unwrap_or(0),
+        "batteryCharging": ind.battery_charging,
+        "brightnessAvailable": ind.brightness_available,
+        "brightnessPct": ind.brightness_pct.unwrap_or(50),
+        "sfxMuted": crate::sfx::is_muted(),
+        "hasActiveSession": has_active_session,
     })
     .to_string()
 }
@@ -220,12 +267,12 @@ async fn handle_qam_action(app: AppHandle, action: String) {
             state.overlay_active.store(false, Ordering::SeqCst);
         }
         "rec-save" => {
+            state.qam.close_panel().await;
+            state.overlay_active.store(false, Ordering::SeqCst);
             let ah = app.clone();
             tauri::async_runtime::spawn(async move {
                 run_capture_clip_flow(ah).await;
             });
-            let json = build_qam_json(&state, None).await;
-            state.qam.set_state(&json).await;
         }
         "rec-toggle" => {
             match sanerec::toggle_record(&cfg.paths.sanerec_bin).await {
@@ -357,6 +404,38 @@ async fn handle_qam_action(app: AppHandle, action: String) {
             let json = build_qam_json(&state, None).await;
             state.qam.set_state(&json).await;
         }
+        "sf-prev" => {
+            if let Ok(np) = spotifast::run_command_with_config(
+                &cfg.paths.spotifast_bin,
+                &cfg.music,
+                "previous",
+                None,
+            )
+            .await
+            {
+                let _ = app.emit("spotifast-changed", &np);
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let json = build_qam_json(&state, None).await;
+            state.qam.set_state(&json).await;
+        }
+        "bright-down" | "bright-up" => {
+            let ind = network::read_system_indicators();
+            let delta = if action == "bright-down" { -10 } else { 10 };
+            let next = clamp_brightness_step(ind.brightness_pct.unwrap_or(50), delta);
+            if let Err(err) = network::set_brightness(next) {
+                state.qam.show_toast("Pantalla", &err, "error").await;
+            }
+            let json = build_qam_json(&state, None).await;
+            state.qam.set_state(&json).await;
+        }
+        "sfx-toggle" => {
+            let next = !crate::sfx::is_muted();
+            crate::sfx::set_muted(next);
+            let _ = app.emit("sfx-changed", next);
+            let json = build_qam_json(&state, None).await;
+            state.qam.set_state(&json).await;
+        }
         "sf-vol-down" | "sf-vol-up" => {
             let cmd = if action == "sf-vol-down" {
                 "volume-down"
@@ -459,7 +538,21 @@ async fn handle_qam_action(app: AppHandle, action: String) {
                 let _ = modes::power_action(&action).await;
             }
         }
-        _ => {}
+        _ => {
+            if let Some(idx) = parse_identify_action(&action) {
+                match state.gamepad_handle.identify(idx) {
+                    Ok(()) => {
+                        state
+                            .qam
+                            .show_toast(&format!("Identificando P{}", idx + 1), "Mando", "saved")
+                            .await;
+                    }
+                    Err(err) => {
+                        state.qam.show_toast("Mandos", &err, "error").await;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1330,15 +1423,27 @@ async fn detect_environment(
 
 #[tauri::command]
 async fn save_wizard_config(
+    app: AppHandle,
     state: State<'_, AppState>,
     patch: system_extras::WizardConfigPatch,
 ) -> Result<system_extras::EnvironmentReport, String> {
     let current = cfg_snapshot(&state).await;
+    let has_profile = patch.default_profile.is_some();
     let next = system_extras::apply_wizard_patch(&current, patch)?;
     config::save_config(&next)?;
     {
         let mut guard = state.cfg.write().await;
         *guard = next.clone();
+    }
+    if has_profile {
+        *state.profile.lock().await = next.default_profile;
+        let _ = app.emit(
+            "mode-changed",
+            ModeChangedPayload {
+                mode: *state.mode.lock().await,
+                profile: next.default_profile,
+            },
+        );
     }
     Ok(system_extras::detect_environment(&next).await)
 }
@@ -1510,7 +1615,7 @@ fn main() {
                             });
                         } else if matches!(
                             action,
-                            "up" | "down" | "left" | "right" | "confirm" | "back"
+                            "up" | "down" | "left" | "right" | "confirm" | "back" | "lb" | "rb"
                         ) {
                             let act = action.to_string();
                             tauri::async_runtime::spawn(async move {
@@ -1684,8 +1789,8 @@ fn main() {
                         continue;
                     }
 
-                    if qam_open && !console_focused && !overlay_open {
-                        if !was_suspended {
+                    if qam_open {
+                        if !console_focused && !was_suspended {
                             was_suspended = true;
                             let _ = sf_handle.emit("console-suspended", true);
                         }
@@ -1695,7 +1800,7 @@ fn main() {
                             last_qam_json = qam_json.clone();
                             state.qam.set_state(&qam_json).await;
                         }
-                        tokio::time::sleep(Duration::from_millis(1200)).await;
+                        tokio::time::sleep(Duration::from_millis(1000)).await;
                         continue;
                     }
 
@@ -1851,4 +1956,32 @@ fn main() {
                 let _ = std::fs::remove_file(instance_sock_path());
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn brightness_step_clamps_between_5_and_100() {
+        assert_eq!(clamp_brightness_step(50, 10), 60);
+        assert_eq!(clamp_brightness_step(50, -10), 40);
+        assert_eq!(clamp_brightness_step(95, 10), 100);
+        assert_eq!(clamp_brightness_step(10, -10), 5);
+        assert_eq!(clamp_brightness_step(0, 0), 5);
+    }
+
+    #[test]
+    fn identify_action_parses_only_player_0_to_3() {
+        assert_eq!(parse_identify_action("identify-p0"), Some(0));
+        assert_eq!(parse_identify_action("identify-p1"), Some(1));
+        assert_eq!(parse_identify_action("identify-p2"), Some(2));
+        assert_eq!(parse_identify_action("identify-p3"), Some(3));
+        assert_eq!(parse_identify_action("identify-p4"), None);
+        assert_eq!(parse_identify_action("identify-p-1"), None);
+        assert_eq!(parse_identify_action("identify-p+1"), None);
+        assert_eq!(parse_identify_action("identify-p 1"), None);
+        assert_eq!(parse_identify_action("identify-p01"), None);
+        assert_eq!(parse_identify_action("other"), None);
+    }
 }
