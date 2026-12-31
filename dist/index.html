@@ -544,6 +544,26 @@
 
               <!-- Actualizaciones -->
               <div id="sys-pane-updates" class="sys-pane hidden" data-sys-pane="updates">
+                <div id="app-upd-card" class="updates-card app-upd-card">
+                  <div class="updates-head">
+                    <div>
+                      <h2 id="app-upd-title">sane-console</h2>
+                      <p id="app-upd-sub" class="voice-sub">Comprobando versión…</p>
+                    </div>
+                    <div class="head-actions">
+                      <button id="btn-app-upd-check" type="button" class="cta-ghost">Buscar versión</button>
+                      <button id="btn-app-upd-install" type="button" class="cta-primary hidden">Actualizar y reiniciar</button>
+                    </div>
+                  </div>
+                  <div id="app-upd-progress" class="app-upd-progress hidden" aria-live="polite">
+                    <div class="upd-stage-row">
+                      <span id="app-upd-stage">Preparando…</span>
+                      <span id="app-upd-pct" class="tabular-nums">0%</span>
+                    </div>
+                    <div class="dl-bar"><div id="app-upd-bar" class="dl-fill"></div></div>
+                  </div>
+                  <p id="app-upd-notes" class="app-upd-notes hidden"></p>
+                </div>
                 <div class="updates-card">
                   <div class="updates-head">
                     <div>

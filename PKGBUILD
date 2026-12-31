@@ -1,6 +1,6 @@
 # Maintainer: RCarrascoO
 pkgname=sane-console-git
-pkgver=0.4.0.r0.g0000000
+pkgver=2.0.0
 pkgrel=1
 pkgdesc="Consola y lanzador de juegos para Linux operable con mando"
 arch=('x86_64')
@@ -31,7 +31,11 @@ sha256sums=('SKIP')
 
 pkgver() {
   cd "$srcdir/sane-console"
-  printf "0.4.0.r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+  if git describe --long --tags --abbrev=7 >/dev/null 2>&1; then
+    git describe --long --tags --abbrev=7 | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+  else
+    printf "2.0.0.r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+  fi
 }
 
 build() {
@@ -54,4 +58,6 @@ package() {
     "$pkgdir/usr/share/applications/sane-console.desktop"
   install -Dm644 src-tauri/icons/sane-console.svg \
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/sane-console.svg"
+  install -Dm644 LICENSE \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

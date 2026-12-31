@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_updater;
 mod audio;
 mod bluetooth;
 mod config;
@@ -1507,6 +1508,58 @@ async fn remove_custom_game(
 }
 
 #[tauri::command]
+async fn app_update_status() -> Result<app_updater::AppUpdateStatus, String> {
+    Ok(app_updater::read_cached_status())
+}
+
+#[tauri::command]
+async fn app_update_check(
+    app: AppHandle,
+    force: Option<bool>,
+) -> Result<app_updater::AppUpdateStatus, String> {
+    let status = app_updater::check_app_update(force.unwrap_or(false)).await;
+    let _ = app.emit("app-update-changed", &status);
+    Ok(status)
+}
+
+#[tauri::command]
+async fn app_update_install(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
+    let emit_app = app.clone();
+    let (new_version, exe_path) = app_updater::install_app_update(move |ev| {
+        let _ = emit_app.emit("app-update-progress", &ev);
+    })
+    .await?;
+
+    state.cursor.set_enabled(false);
+    state.qam.stop();
+    state.inhibit.lock().await.stop();
+    let _ = std::fs::remove_file(instance_sock_path());
+
+    let exe_str = exe_path.to_string_lossy().into_owned();
+    let spawned = std::process::Command::new("setsid")
+        .args(["-f", "/bin/sh", "-c", "sleep 0.6; exec \"$1\"", "_", &exe_str])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    if spawned.is_err() {
+        let _ = std::process::Command::new("/bin/sh")
+            .args(["-c", "sleep 0.6; exec \"$1\"", "_", &exe_str])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+
+    let app_exit = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        app_exit.exit(0);
+    });
+    Ok(new_version)
+}
+
+#[tauri::command]
 async fn power_action(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1731,6 +1784,12 @@ fn main() {
             // Arranca música y sane-rec en segundo plano/tray (búfer OFF), sincroniza Vesktop
             // y suspende todo polling/emisión al WebView cuando un juego está en foco.
             let sf_handle = handle.clone();
+            let upd_check_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                let st = app_updater::check_app_update(false).await;
+                let _ = upd_check_handle.emit("app-update-changed", &st);
+            });
             tauri::async_runtime::spawn(async move {
                 vesktop::sync_bridge_if_active();
                 bluetooth::ensure_agent().await;
@@ -1897,6 +1956,9 @@ fn main() {
             updates_launch_terminal,
             updates_needs_sudo,
             updates_run_native,
+            app_update_status,
+            app_update_check,
+            app_update_install,
             vesktop_status,
             vesktop_action,
             vesktop_prepare_bridge,

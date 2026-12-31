@@ -8,7 +8,7 @@ web
 
 ## Users
 
-`sane`, gamer y usuario diario en CachyOS Linux con compositor Wayland `niri` y GPU AMD Radeon RX 570 8 GB (Polaris 10), que alterna entre escritorio dual-monitor (`DVI-D-1` 1360×768 principal y `HDMI-A-1` 1366×768 vertical 90°) y juego por mando/Sunshine/Moonlight en perfiles `PC`, `TV` y `Móvil`.
+Usuario Linux que juega con mando (local o por Sunshine/Moonlight) y alterna entre escritorio y modo consola en perfiles `Monitor`, `TV` y `Portátil` (incluyendo setups multi-monitor y portátiles OLED 16:10).
 
 ## Product Purpose
 
@@ -16,7 +16,7 @@ web
 
 ## Positioning
 
-Shell de consola nativo ultraligero (Tauri v2 + Quickshell `wlr-layer-shell`) adaptado específicamente al ecosistema local `sane` (`niri` + RX 570 Polaris 10 + `sane-rec` + `Spotifast` + `Vesktop`), sin depender de Steam Big Picture ni apagar/romper monitores verticales en Polaris 10.
+Shell de consola nativo ultraligero (Tauri v2 + Quickshell `wlr-layer-shell`) con soporte multi-compositor (`niri`, `Hyprland`, `Sway`, `KDE`, fallback `GNOME`/`X11`) e integración directa con `sane-rec`, `Spotifast`/MPRIS y `Vesktop`, sin depender de Steam Big Picture.
 
 ## Operating Context
 
@@ -45,8 +45,8 @@ Shell de consola nativo ultraligero (Tauri v2 + Quickshell `wlr-layer-shell`) ad
 
 ## Evidence on Hand
 
-- Código fuente activo en `/home/sane/Proyectos/sane-console` (Tauri v2 Rust + HTML/CSS/JS + Quickshell QML).
-- Sistema de diseño de referencia: `/mnt/Files/Proyectos/sane-rec/ui/theme.slint` y fuente `/mnt/Files/Proyectos/sane-rec/assets/fonts/Fraunces-Bold.ttf`.
+- Código fuente activo del proyecto (Tauri v2 Rust + HTML/CSS/JS + Quickshell QML).
+- Sistema de diseño de referencia basado en `sane-rec` (`Fraunces-Bold.ttf` local incluido en `dist/fonts/`).
 - Daemons/apps reales en la máquina: `sane-rec`, `spotifast`, `vesktop` v1.7.3, `niri`, `quickshell`, `gamescope`, `ffmpeg`/`ffprobe`, `wl-copy`.
 
 ## Product Principles

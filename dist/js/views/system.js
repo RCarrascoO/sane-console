@@ -1,8 +1,8 @@
 /**
  * sane-console - Sistema (perfiles, modos, actualizaciones, energía, sonidos)
  */
-import { $, call, captureFocus, isTauri, restoreFocus, toast } from "../ipc.js";
-import { PREVIEW_UPDATES } from "../state.js";
+import { $, call, captureFocus, invoke, isTauri, restoreFocus, toast } from "../ipc.js";
+import { PREVIEW_APP_UPDATE, PREVIEW_UPDATES } from "../state.js";
 
 const UPDATE_LOG_MAX_LINES = 180;
 const OLED_STORAGE_KEY = "sane-oled-mode";
@@ -20,6 +20,8 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
   let sysPowerPending = "";
   let sysPowerTimer = null;
   let navFocusTimer = null;
+  let notifiedAppVersion = "";
+  let appChecking = false;
 
   const focus = (el) => {
     if (!el) return;
@@ -129,6 +131,14 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
     changeProfile(order[(order.indexOf(state.profile) + 1) % order.length]);
   }
 
+  function syncUpdatesBadge() {
+    const u = state.updates || {};
+    const au = state.appUpdate || {};
+    const sysCount = u.available !== false ? Number(u.total || 0) : 0;
+    const hasApp = Boolean(au.update_available);
+    $("dock-dot-updates")?.classList.toggle("hidden", sysCount === 0 && !hasApp);
+  }
+
   function renderUpdates() {
     const pane = $("sys-pane-updates");
     const listEl = $("upd-list");
@@ -143,7 +153,7 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
         pill.classList.toggle("hidden", !available || total === 0);
         pillTxt.textContent = String(total);
       }
-      $("dock-dot-updates")?.classList.toggle("hidden", !available || total === 0);
+      syncUpdatesBadge();
 
       const titleEl = $("upd-title");
       const subEl = $("upd-sub");
@@ -218,6 +228,132 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
     if (st) {
       state.updates = st;
       renderUpdates();
+    }
+  }
+
+  function renderAppUpdate() {
+    const card = $("app-upd-card");
+    if (!card) return;
+    const captured = captureFocus(card);
+    try {
+      const au = state.appUpdate || {};
+      const titleEl = $("app-upd-title");
+      const subEl = $("app-upd-sub");
+      const notesEl = $("app-upd-notes");
+      const checkBtn = $("btn-app-upd-check");
+      const installBtn = $("btn-app-upd-install");
+
+      if (titleEl) {
+        if (au.update_available && au.latest_version) {
+          titleEl.textContent = `Nueva versión v${au.latest_version}`;
+        } else if (au.current_version) {
+          titleEl.textContent = `sane-console v${au.current_version}`;
+        } else {
+          titleEl.textContent = "sane-console";
+        }
+      }
+
+      if (subEl) {
+        let msg = "";
+        if (au.update_available) {
+          msg = `Actual: v${au.current_version} · Disponible: v${au.latest_version}`;
+        } else if (au.error) {
+          msg = `v${au.current_version || "?"} · ${au.error}`;
+        } else {
+          msg = `v${au.current_version || "?"} · Al día`;
+        }
+        if (au.install_hint) msg += ` · ${au.install_hint}`;
+        subEl.textContent = msg;
+      }
+
+      if (checkBtn) checkBtn.disabled = appChecking || Boolean(state.appUpdating);
+      if (installBtn) {
+        installBtn.classList.toggle("hidden", !(Boolean(au.update_available && au.can_self_update)));
+        installBtn.disabled = Boolean(state.appUpdating);
+      }
+      if (notesEl) {
+        const showNotes = Boolean(au.update_available && au.notes);
+        notesEl.classList.toggle("hidden", !showNotes);
+        notesEl.textContent = showNotes ? String(au.notes) : "";
+      }
+
+      syncUpdatesBadge();
+
+      if (au.update_available && au.latest_version && au.latest_version !== notifiedAppVersion) {
+        notifiedAppVersion = au.latest_version;
+        toast(`Nueva versión de sane-console disponible (v${au.latest_version})`, 4200);
+      }
+    } finally {
+      restoreFocus(card, captured, [$("btn-app-upd-install"), $("btn-app-upd-check")], [], focus);
+    }
+  }
+
+  async function refreshAppUpdate(force = false) {
+    if (!isTauri) {
+      state.appUpdate = { ...PREVIEW_APP_UPDATE };
+      renderAppUpdate();
+      if (force) toast("sane-console al día (preview)");
+      return;
+    }
+    appChecking = true;
+    renderAppUpdate();
+    try {
+      const st = await call("app_update_check", { force });
+      if (st) {
+        state.appUpdate = st;
+        if (force) {
+          if (st.error) toast(st.error, 4000);
+          else if (st.update_available) toast(`Disponible v${st.latest_version}`);
+          else toast("sane-console está al día");
+        }
+      }
+    } finally {
+      appChecking = false;
+      renderAppUpdate();
+    }
+  }
+
+  function handleAppUpdateProgress(payload) {
+    if (!payload) return;
+    const progressEl = $("app-upd-progress");
+    const stageEl = $("app-upd-stage");
+    const pctEl = $("app-upd-pct");
+    const barEl = $("app-upd-bar");
+    if (progressEl) progressEl.classList.remove("hidden");
+    const pct = Math.max(0, Math.min(100, Number(payload.percent ?? 0)));
+    if (stageEl) stageEl.textContent = payload.stage || "Actualizando…";
+    if (pctEl) pctEl.textContent = `${pct}%`;
+    if (barEl) barEl.style.width = `${pct}%`;
+
+    if (payload.done && !payload.ok) {
+      state.appUpdating = false;
+      renderAppUpdate();
+      if (payload.error) toast(String(payload.error), 4500);
+    }
+    if (payload.done && payload.ok && payload.restarting) {
+      toast("Actualizado. Reiniciando sane-console…");
+    }
+  }
+
+  async function installAppUpdate() {
+    if (!isTauri) { toast("[preview] app_update_install"); return; }
+    if (state.appUpdating || !state.appUpdate?.can_self_update || !state.appUpdate?.update_available) return;
+    state.appUpdating = true;
+    renderAppUpdate();
+    const progressEl = $("app-upd-progress");
+    const stageEl = $("app-upd-stage");
+    const pctEl = $("app-upd-pct");
+    const barEl = $("app-upd-bar");
+    if (progressEl) progressEl.classList.remove("hidden");
+    if (stageEl) stageEl.textContent = "Preparando actualización…";
+    if (pctEl) pctEl.textContent = "0%";
+    if (barEl) barEl.style.width = "0%";
+    try {
+      await invoke("app_update_install");
+    } catch (err) {
+      state.appUpdating = false;
+      renderAppUpdate();
+      toast(String(err || "Error al actualizar sane-console"), 4500);
     }
   }
 
@@ -474,6 +610,8 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
       toast("Abriendo PepoMote...");
       call("launch_pepomote");
     });
+    $("btn-app-upd-check")?.addEventListener("click", () => refreshAppUpdate(true));
+    $("btn-app-upd-install")?.addEventListener("click", () => installAppUpdate());
     $("btn-upd-check")?.addEventListener("click", async () => {
       if (state.updates?.available === false) {
         toast("Actualizaciones no disponibles en esta distro");
@@ -524,6 +662,7 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
     renderProfile, renderModes, changeMode, changeProfile, cycleProfile,
     initOledMode, toggleOledMode, renderOledUi, renderLibraryStats,
     renderUpdates, refreshUpdates, appendUpdateLog,
+    renderAppUpdate, refreshAppUpdate, installAppUpdate, handleAppUpdateProgress,
     openUpdateModal, closeUpdateModal, startNativeUpdate,
     clearSysPowerConfirm, renderSfxUi, toggleSfxMute, bindEvents,
   };

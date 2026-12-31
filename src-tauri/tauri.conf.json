@@ -26,8 +26,6 @@
         "scope": [
           "$HOME/.local/share/Steam/appcache/librarycache/**",
           "$HOME/.config/sane-console/**",
-          "/mnt/BigCabezon/**",
-          "/mnt/Files/Videos/Replays/**",
           "$HOME/Videos/SaneRec/**",
           "$HOME/.cache/sane-console/**",
           "$HOME/.steam/**",

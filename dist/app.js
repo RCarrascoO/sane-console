@@ -2,7 +2,7 @@ import { OnScreenKeyboard } from "./osk.js";
 import { sfx } from "./sfx.js";
 import { createConnectivityController } from "./connectivity.js";
 import { initWizard } from "./wizard.js";
-import { state, PREVIEW_GAMES, PREVIEW_MEDIA, PREVIEW_SF, PREVIEW_REC, PREVIEW_VESKTOP, PREVIEW_UPDATES } from "./js/state.js";
+import { state, PREVIEW_GAMES, PREVIEW_MEDIA, PREVIEW_SF, PREVIEW_REC, PREVIEW_VESKTOP, PREVIEW_UPDATES, PREVIEW_APP_UPDATE } from "./js/state.js";
 import { invoke, listen, isTauri, $, toast, call, playConfirm } from "./js/ipc.js";
 import { createNavController } from "./js/nav.js";
 import { createGamesController } from "./js/views/games.js";
@@ -147,6 +147,7 @@ function setTab(tab) {
   }
   if (tab === "voice") views.voice.refreshVesktop();
   if (tab === "system") {
+    views.system.renderAppUpdate?.();
     views.system.refreshUpdates();
     views.system.renderLibraryStats?.();
     connectivity.onTabChanged(tab);
@@ -358,6 +359,14 @@ function bindTauriEvents() {
     if (payload) { state.updates = payload; views.system.renderUpdates(); }
   });
 
+  listen("app-update-changed", ({ payload }) => {
+    if (payload) { state.appUpdate = payload; views.system.renderAppUpdate?.(); }
+  });
+
+  listen("app-update-progress", ({ payload }) => {
+    views.system.handleAppUpdateProgress?.(payload);
+  });
+
   listen("update-progress", ({ payload }) => {
     if (!payload) return;
     if (payload.stage && $("upd-stage")) $("upd-stage").textContent = payload.stage;
@@ -442,7 +451,7 @@ async function init() {
   bindTauriEvents();
 
   if (isTauri) {
-    const [st, games, media, sf, protons, rec, vk, upd] = await Promise.all([
+    const [st, games, media, sf, protons, rec, vk, upd, appUpd] = await Promise.all([
       call("get_state"),
       call("list_games"),
       call("list_media_apps"),
@@ -451,6 +460,7 @@ async function init() {
       call("sanerec_status"),
       call("vesktop_status"),
       call("updates_status"),
+      call("app_update_status"),
     ]);
     if (Array.isArray(protons) && protons.length > 0) state.protonTools = protons;
     if (st) {
@@ -465,6 +475,7 @@ async function init() {
     if (rec) state.rec = rec;
     if (vk) state.vesktop = vk;
     if (upd) state.updates = upd;
+    if (appUpd) state.appUpdate = appUpd;
   } else {
     state.games = PREVIEW_GAMES;
     state.media = PREVIEW_MEDIA;
@@ -472,6 +483,7 @@ async function init() {
     state.rec = PREVIEW_REC;
     state.vesktop = PREVIEW_VESKTOP;
     state.updates = PREVIEW_UPDATES;
+    state.appUpdate = { ...PREVIEW_APP_UPDATE };
   }
 
   if (state.controllers.length > 0 && state.controllers[0]?.layout) {
@@ -493,6 +505,7 @@ async function init() {
   views.clips.renderClipVolume();
   views.voice.renderVesktop();
   views.system.renderUpdates();
+  views.system.renderAppUpdate?.();
   views.system.renderSfxUi();
   await wizard.init();
   views.system.renderModes();

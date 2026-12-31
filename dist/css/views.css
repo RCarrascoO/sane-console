@@ -1894,6 +1894,25 @@ body[data-profile="mobile"] .settings-nav-item {
   gap: 0.75rem;
   padding-bottom: 0.85rem;
 }
+.app-upd-card {
+  margin-bottom: 0.9rem;
+}
+.app-upd-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.app-upd-notes {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+  white-space: pre-line;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0;
+}
 .updates-card {
   background: var(--surface-card);
   border: 1px solid var(--border);

@@ -1,0 +1,157 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag existente a publicar (opcional)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:22.04
+
+    steps:
+      - name: Install system dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential pkg-config \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libdbus-1-dev libudev-dev \
+            jq tar gzip
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Resolve and validate tag/version
+        shell: bash
+        run: |
+          set -euo pipefail
+          CARGO_VER=$(sed -n 's/^version = "\([^"]*\)"/\1/p' src-tauri/Cargo.toml | head -n1)
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            if [[ "${TAG#v}" != "$CARGO_VER" ]]; then
+              echo "::error::El tag $TAG no coincide con version=$CARGO_VER en src-tauri/Cargo.toml"
+              exit 1
+            fi
+          else
+            TAG="${{ inputs.tag }}"
+            if [[ -z "$TAG" ]]; then
+              TAG="v${CARGO_VER}"
+            fi
+          fi
+          VERSION="${TAG#v}"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "TARBALL=sane-console-${TAG}-linux-x86_64.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Run tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Build release binary
+        run: cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Package tarball and SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf pkg dist-release
+          mkdir -p pkg/bin pkg/share/sane-console/overlay pkg/share/sane-console/scripts pkg/share/applications pkg/share/icons/hicolor/scalable/apps dist-release
+
+          install -m 0755 src-tauri/target/release/sane-console pkg/bin/sane-console
+          install -m 0644 overlay/shell.qml pkg/share/sane-console/overlay/shell.qml
+          install -m 0644 config.example.toml pkg/share/sane-console/config.example.toml
+          install -m 0755 scripts/ds4-clone-connect.sh pkg/share/sane-console/scripts/ds4-clone-connect.sh
+          install -m 0644 sane-console.desktop pkg/share/applications/sane-console.desktop
+          install -m 0644 src-tauri/icons/sane-console.svg pkg/share/icons/hicolor/scalable/apps/sane-console.svg
+
+          tar -C pkg -czf "dist-release/${TARBALL}" bin share
+          (cd dist-release && sha256sum "${TARBALL}" > SHA256SUMS.txt)
+
+      - name: Sign tarball with Minisign 0.12
+        shell: bash
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          KEY_FILE="/tmp/minisign.key"
+          trap 'rm -f "$KEY_FILE"' EXIT
+
+          if [[ -z "$MINISIGN_SECRET_KEY" ]]; then
+            echo "::error::Falta el secreto MINISIGN_SECRET_KEY"
+            exit 1
+          fi
+
+          curl -fsSL "https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-linux.tar.gz" -o /tmp/minisign.tar.gz
+          echo "9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73  /tmp/minisign.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/minisign.tar.gz -C /tmp
+          MINISIGN_BIN="/tmp/minisign-linux/x86_64/minisign"
+          chmod +x "$MINISIGN_BIN"
+
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+
+          "$MINISIGN_BIN" -S -W \
+            -s "$KEY_FILE" \
+            -m "dist-release/${TARBALL}" \
+            -t "sane-console ${TAG} linux-x86_64" \
+            -x "dist-release/${TARBALL}.minisig"
+
+          "$MINISIGN_BIN" -V \
+            -P "RWTAFZ7fSEKwezaP+Jya+awc010GqGwWAY5iKdbyyowx4wa9dT0LuCjU" \
+            -m "dist-release/${TARBALL}" \
+            -x "dist-release/${TARBALL}.minisig"
+
+          rm -f /tmp/minisign.tar.gz
+          rm -rf /tmp/minisign-linux
+
+      - name: Generate latest.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          PUB_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          SHA256=$(awk '{print $1}' dist-release/SHA256SUMS.txt)
+          SIG=$(cat "dist-release/${TARBALL}.minisig")
+          NOTES=$(git tag -l --format='%(contents)' "$TAG" | head -c 500 || true)
+          if [[ -z "${NOTES// /}" ]]; then
+            NOTES=$(git log -1 --pretty=%s "$TAG" | head -c 500)
+          fi
+          URL="https://github.com/RCarrascoO/sane-console/releases/download/${TAG}/${TARBALL}"
+
+          jq -n \
+            --arg version "$VERSION" \
+            --arg tag "$TAG" \
+            --arg pub_date "$PUB_DATE" \
+            --arg notes "$NOTES" \
+            --arg url "$URL" \
+            --arg sha256 "$SHA256" \
+            --arg signature "$SIG" \
+            '{version: $version, tag: $tag, pub_date: $pub_date, notes: $notes, url: $url, sha256: $sha256, signature: $signature}' \
+            > dist-release/latest.json
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' || inputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          generate_release_notes: true
+          files: dist-release/*

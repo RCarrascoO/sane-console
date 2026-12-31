@@ -8,7 +8,7 @@
 
 ## Architecture (`dist/` & `overlay/`)
 
-- **CSS modular** (cargado vía `<link rel="stylesheet">` directo en [dist/index.html](file:///home/sane/Proyectos/sane-console/dist/index.html), sin bundler ni hexes fuera de `:root`):
+- **CSS modular** (cargado vía `<link rel="stylesheet">` directo en [dist/index.html](dist/index.html), sin bundler ni hexes fuera de `:root`):
   - `dist/css/tokens.css` — paleta `:root`, `@font-face` local `Fraunces`, modo OLED `html[data-oled="true"]` (negro puro `#000000` en superficies, scrims y glass), variables por perfil (`html[data-profile="pc|tv|mobile"]`), `@media (min-height: 800px)` para `16:10` y `@media (prefers-reduced-motion: reduce)`.
   - `dist/css/base.css` — reset, controles Tier 1 (`min-height: var(--ctrl-h)`), anillo de foco, `scroll-margin`, chips, inputs y badges.
   - `dist/css/shell.css` — crossfade `.hero-bg` exclusivamente por `opacity`, `.topbar` pasiva de 2 pestañas sin desborde en PC/TV/Móvil (oculta `#pill-activity` de voz/música en Home para no duplicar `.home-ambient`), `.topbar-back-pill` y `.bottombar` compacta (5 glifos contextuales).

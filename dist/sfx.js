@@ -1,4 +1,4 @@
-// /home/sane/Proyectos/sane-console/dist/sfx.js
+// sane-console - Web Audio procedural SFX
 let audioCtx = null;
 let lastMoveTime = 0;
 const STORAGE_KEY = 'sane-sfx-muted';

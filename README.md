@@ -45,7 +45,22 @@ Launcher / consola Linux para mando, con interfaz estilo consola (Tauri v2 + fro
 | Guardar clip con `sane-rec` | `Share+LB` o `Select+L1` | `F10` |
 | Alternar Gamescope | `X` / `□` | `X` |
 
-## Instalación
+## Instalación rápida (interactiva)
+
+Un solo comando detecta tu distro (`Arch`/`CachyOS`, `Debian`/`Ubuntu`/`Mint`/`Pop!_OS`, `Fedora`/`Nobara`/`Bazzite`, `openSUSE`), verifica dependencias, ofrece extras opcionales y descarga la última release verificada:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/RCarrascoO/sane-console/main/install.sh | bash
+```
+
+Opciones útiles del instalador:
+
+- `--yes` / `-y`: acepta las opciones recomendadas sin preguntar.
+- `--dry-run` / `-n`: simula todo el proceso sin modificar el sistema.
+- `--no-extras`: instala solo `sane-console` en `~/.local/`.
+- `--from-source`: compila localmente con `cargo build --release --locked`.
+- `--version <tag>`: instala una versión concreta (ej. `v2.0.0`).
+- `--uninstall`: elimina los archivos instalados en `~/.local/` (conserva tu `config.toml` salvo que confirmes borrarlo).
 
 **Desde fuente:**
 
@@ -60,9 +75,21 @@ cargo build --release --manifest-path src-tauri/Cargo.toml
 makepkg -si
 ```
 
-> Nota: mientras el repositorio sea privado, para compilar localmente desde tu clone reemplaza temporalmente `source=` por `source=("sane-console::git+file://$PWD")` en una copia del `PKGBUILD`.
+Instala el binario en `/usr/bin/sane-console`, el panel QML en `/usr/share/sane-console/overlay/shell.qml`, la configuración de ejemplo, el helper DS4, la licencia MIT y el archivo `.desktop` junto al icono SVG.
 
-Instala el binario en `/usr/bin/sane-console`, el panel QML en `/usr/share/sane-console/overlay/shell.qml`, la configuración de ejemplo, el helper DS4 y el archivo `.desktop` junto al icono SVG.
+## Actualizaciones automáticas
+
+Las instalaciones realizadas con `install.sh` (bajo `~/.local/`) incluyen comprobación y actualización automática integrada en **Ajustes → Actualizaciones**:
+
+- Descarga las releases oficiales desde GitHub y verifica su firma criptográfica **Minisign (Ed25519)** y `SHA-256` (incluyendo verificación anti-rollback en el comentario firmado).
+- Reemplaza atómicamente el binario y los recursos (`overlay/shell.qml`, scripts, icono) **sin `sudo`** y sin tocar `~/.config/sane-console/config.toml`.
+- Las compilaciones de desarrollo (`target/`) y paquetes de sistema (`/usr/bin/`) no se sobrescriben automáticamente.
+
+## Portátiles y pantallas OLED
+
+- Durante la instalación en portátiles con `/sys/class/backlight/*` sin permiso de escritura, `install.sh` ofrece configurar una regla `udev` (`/etc/udev/rules.d/90-sane-backlight.rules`) y añadir tu usuario al grupo `video` para ajustar el brillo sin contraseña desde el mando.
+- Activa **Modo OLED** en el asistente inicial o en **Ajustes → Pantalla y estilo** para usar negro puro (`#000000`) y piso mínimo de brillo del `5%`.
+- En portátiles ASUS (p. ej. Zenbook OLED) se recomienda opcionalmente `asusctl` / `powerprofilesctl` y límite de carga al **80%** a nivel de sistema (herramientas externas, no instaladas automáticamente).
 
 ## Configuración y primer arranque
 

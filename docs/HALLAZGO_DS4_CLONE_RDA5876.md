@@ -4,7 +4,7 @@
 > **Entorno:** CachyOS (Arch Linux x86_64) · Kernel `7.4.0-5-cachyos-eac` · BlueZ `5.88` · Driver `hid_playstation`  
 > **Hardware investigado:**  
 > - **Mando:** Clon DualShock 4 (`Wireless Controller`, USB/PnP `054C:09CC`, OUI `8C:41:F2` → **RDA Technologies Ltd.**, chip **RDA5876**, `hw_version=0x00006404`, `fw_version=0x00007008`)  
-> - **Adaptador BT:** Realtek Semiconductor Corp. (`RTL8761B`, `Manufacturer: 0x005d`, `FC:22:1C:30:44:A2`, driver `btrtl`)
+> - **Adaptador BT:** Realtek Semiconductor Corp. (`RTL8761B`, `Manufacturer: 0x005d`, `FC:22:1C:XX:XX:XX`, driver `btrtl`)
 
 ---
 
@@ -23,7 +23,7 @@ El bloqueo proviene de **dos bugs distintos en el firmware del `RDA5876`**, uno 
 ### Hallazgo A — Colisión de radio en Realtek `btrtl` con `StartDiscovery` activo
 Cuando un cliente D-Bus invoca `Device1.Pair()` mientras `Adapter1.StartDiscovery()` sigue activo en un dongle Realtek single-radio (`RTL8761B`), `bluetoothd` falla con:
 ```text
-bluetoothd: src/device.c:search_cb() 8C:41:F2:0E:C4:D0: error updating services: Input/output error (5)
+bluetoothd: src/device.c:search_cb() 8C:41:F2:XX:XX:XX: error updating services: Input/output error (5)
 ```
 **Solución aplicada en `sane-console` (`src-tauri/src/bluetooth.rs`):**
 1. Conexión D-Bus persistente (`OnceCell<zbus::Connection>`), ya que BlueZ cancela `StartDiscovery` en cuanto el cliente cierra su conexión.
@@ -66,13 +66,13 @@ Al inyectar los `[ServiceRecords]` estándar del DS4 (`054C:09CC`, HID `0x1124` 
 3. Si se empareja mediante **`btmgmt bondable on` + `btmgmt pair -c 3 -t 0 <MAC>`**, el kernel negocia `Dedicated Bonding (0x02)` y emite `MGMT Event: New Link Key` con **`store_hint=1`**, guardando `[LinkKey]` en disco (`Bonded: yes`) **sin disparar `SDP (PSM 1)`**.
 4. Acto seguido, `bluetoothctl connect <MAC>` abre `PSM 17/19` sobre el dispositivo ya `Bonded: yes`, y el kernel registra el mando nativamente:
    ```text
-   playstation 0005:054C:09CC.000C: hidraw5: BLUETOOTH HID v1.00 Gamepad [Wireless Controller] on fc:22:1c:30:44:a2
+   playstation 0005:054C:09CC.000C: hidraw5: BLUETOOTH HID v1.00 Gamepad [Wireless Controller] on fc:22:1c:xx:xx:xx
    input: Wireless Controller as /devices/virtual/misc/uhid/0005:054C:09CC.000C/input/input55
    input: Wireless Controller Motion Sensors as /devices/virtual/misc/uhid/0005:054C:09CC.000C/input/input56
    input: Wireless Controller Touchpad as /devices/virtual/misc/uhid/0005:054C:09CC.000C/input/input57
    playstation 0005:054C:09CC.000C: Registered DualShock4 controller hw_version=0x00006404 fw_version=0x00007008
    ```
-   - Dispositivos creados: `/dev/input/js0`, `/dev/hidraw5`, Touchpad, Motion Sensors, LED azul fijo (Jugador 1) y batería en `/sys/class/power_supply/ps-controller-battery-8c:41:f2:0e:c4:d0` (`capacity`, `status`).
+   - Dispositivos creados: `/dev/input/js0`, `/dev/hidraw5`, Touchpad, Motion Sensors, LED azul fijo (Jugador 1) y batería en `/sys/class/power_supply/ps-controller-battery-8c:41:f2:xx:xx:xx` (`capacity`, `status`).
    - **Cero cambios en `/etc/bluetooth/input.conf`** (`ClassicBondedOnly=true` permanece intacto).
 
 ---
@@ -81,11 +81,11 @@ Al inyectar los `[ServiceRecords]` estándar del DS4 (`054C:09CC`, HID `0x1124` 
 Se investigó también el flujo de reconexión autónoma al pulsar únicamente `PS` (sin `Share`):
 
 1. **Cable pairing USB (`sixaxis` de BlueZ vs clones DS4):**
-   - Leer `HIDIOCGFEATURE(0x12)` sobre USB devolvió `Controller MAC: 8C:41:F2:0E:C4:D0` y `Stored Host MAC: FC:22:1C:30:44:A2`.
+   - Leer `HIDIOCGFEATURE(0x12)` sobre USB devolvió `Controller MAC: 8C:41:F2:XX:XX:XX` y `Stored Host MAC: FC:22:1C:XX:XX:XX`.
    - El plugin `sixaxis` de BlueZ escribe `SET_FEATURE 0x13` con una `LinkKey` de **puros ceros** y omite el reporte de commit **`SET_FEATURE 0x14 (0x02)`**.
    - Al escribir por USB `SET_FEATURE 0x13` (23 B: `0x13` + MAC del adaptador en *little-endian* + `LinkKey` real de 16 B de BlueZ) seguido de `SET_FEATURE 0x14` (`14 02 ...`, 17 B) y bajar el intervalo de Page Scan con `btmgmt fast-conn on` (de `1280 ms` a `160 ms`), el mando **sí inició activamente la conexión al PC** al pulsar solo `PS`:
      ```text
-     > HCI Event: Connect Request (0x04)         Address: 8C:41:F2:0E:C4:D0
+     > HCI Event: Connect Request (0x04)         Address: 8C:41:F2:XX:XX:XX
      < HCI Command: Accept Connection Request    Role: Central (0x00)
      > HCI Event: Role Change (0x12)             Status: Success (0x00) · Role: Central (0x00)
      > HCI Event: Connect Complete (0x03)        Status: Connection Timeout (0x08)  [+21.6 s]
@@ -114,7 +114,7 @@ El script [`scripts/ds4-clone-connect.sh`](../scripts/ds4-clone-connect.sh) no d
 
 ```bash
 chmod +x ds4-clone-connect.sh
-./ds4-clone-connect.sh 8C:41:F2:0E:C4:D0
+./ds4-clone-connect.sh 8C:41:F2:XX:XX:XX
 ```
 *(Admite `-n` para dry-run, `-r <N>` para reintentos y `-a <ADAPTER_MAC>` si hay más de un adaptador Bluetooth. Si no recuerdas la MAC en otro PC, obténla con `bluetoothctl --timeout 6 scan on` mientras el mando está en `Share + PS`).*
 
