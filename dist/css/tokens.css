@@ -1,0 +1,169 @@
+/* ── Sane Material Console · Design Tokens ───────────────────────────────── */
+@font-face {
+  font-family: "Fraunces";
+  src: url("../fonts/Fraunces-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* Surfaces */
+  --surface: #151419;
+  --surface-low: #191720;
+  --surface-card: #1E1C24;
+  --surface-high: #272430;
+  --surface-highest: #312D3C;
+  --border: #2E2A38;
+  --border-strong: #464056;
+
+  /* Ink */
+  --text: #F2EDE4;
+  --text-muted: #B8B1C4;
+  --text-dim: #9A93A7;
+
+  /* Primary (ivory) */
+  --primary: #F2EDE4;
+  --on-primary: #221730;
+  --on-primary-muted: #3A2C4E;
+  --primary-hover: #FAF7F2;
+
+  /* Grape */
+  --grape: #6E3EA1;
+  --grape-hover: #7D4AB4;
+  --grape-container: #362250;
+  --on-grape-container: #EFE4FA;
+  --lavender: #C9A9F0;
+
+  /* Mint (live / voice) */
+  --mint: #84D9A6;
+  --mint-container: #1B3025;
+  --on-mint-container: #D5F3E0;
+  --ink-on-mint: #0E1F16;
+
+  /* Coral (record / danger) */
+  --coral: #E56B73;
+  --coral-container: #3C1E24;
+  --on-coral-container: #FDE0E3;
+  --coral-hover: #50252C;
+
+  /* Warning */
+  --warning: #E9C46A;
+  --warning-container: #362C17;
+  --on-warning-container: #FCE9B4;
+
+  /* Functional accents */
+  --ink-on-accent: #1B1722;
+  --log-bg: #100F14;
+  --video-bg: #0B0A0E;
+
+  /* Scrims, glass & translucent lines */
+  --focus-ring: rgba(110, 62, 161, 0.52);
+  --scrim-strong: rgba(21, 20, 25, 0.94);
+  --scrim-modal: rgba(10, 9, 14, 0.78);
+  --scrim-overlay: rgba(11, 10, 15, 0.72);
+  --scrim-soft: rgba(12, 11, 16, 0.7);
+  --surface-glass: rgba(21, 20, 25, 0.86);
+  --surface-glass-strong: rgba(21, 20, 25, 0.94);
+  --panel-glass: rgba(21, 20, 25, 0.97);
+  --launch-card-bg: rgba(30, 28, 36, 0.94);
+  --pill-track-bg: rgba(25, 23, 32, 0.82);
+  --pill-counter-bg: rgba(25, 23, 32, 0.72);
+  --spinner-track: rgba(242, 237, 228, 0.16);
+  --divider-soft: rgba(255, 255, 255, 0.05);
+  --pulse-ring: rgba(201, 169, 240, 0.12);
+
+  --line-grape-soft: rgba(201, 169, 240, 0.28);
+  --line-grape: rgba(201, 169, 240, 0.45);
+  --line-grape-strong: rgba(201, 169, 240, 0.55);
+  --line-mint-soft: rgba(132, 217, 166, 0.35);
+  --line-mint: rgba(132, 217, 166, 0.45);
+  --line-mint-strong: rgba(132, 217, 166, 0.55);
+  --line-coral-soft: rgba(229, 107, 115, 0.4);
+  --line-coral: rgba(229, 107, 115, 0.5);
+  --line-coral-strong: rgba(229, 107, 115, 0.55);
+  --line-warning: rgba(233, 196, 106, 0.5);
+
+  /* Gradients */
+  --hero-scrim-bg:
+    radial-gradient(115% 110% at 0% 100%, rgba(21, 20, 25, 0.98) 0%, rgba(21, 20, 25, 0.86) 30%, rgba(21, 20, 25, 0.38) 58%, rgba(21, 20, 25, 0.06) 80%),
+    linear-gradient(180deg, rgba(21, 20, 25, 0.78) 0%, rgba(21, 20, 25, 0.16) 24%, rgba(21, 20, 25, 0.08) 48%, rgba(21, 20, 25, 0.72) 100%);
+  --hero-scrim-flat: linear-gradient(180deg, rgba(21, 20, 25, 0.92) 0%, rgba(21, 20, 25, 0.96) 100%);
+  --hero-fade-left: linear-gradient(90deg, rgba(21, 20, 25, 0.85) 0%, rgba(21, 20, 25, 0) 100%);
+  --hero-fade-right: linear-gradient(270deg, rgba(21, 20, 25, 0.85) 0%, rgba(21, 20, 25, 0) 100%);
+  --tile-cap-bg: linear-gradient(180deg, rgba(21, 20, 25, 0) 0%, rgba(21, 20, 25, 0.9) 100%);
+  --tile-fallback-bg: linear-gradient(145deg, #2B1D45 0%, #1E1C24 100%);
+  --gradient-installed: linear-gradient(90deg, rgba(27, 48, 37, 0.6), var(--surface-low) 55%);
+  --gradient-chip-installed: linear-gradient(90deg, rgba(27, 48, 37, 0.5), var(--surface-low) 70%);
+
+  /* Elevation */
+  --shadow-card: 0 12px 28px rgba(0, 0, 0, 0.45);
+  --shadow-tile: 0 10px 26px rgba(0, 0, 0, 0.45);
+  --shadow-panel: 0 24px 60px rgba(0, 0, 0, 0.58);
+  --shadow-modal: 0 22px 54px rgba(0, 0, 0, 0.58);
+  --shadow-deep: 0 24px 60px rgba(0, 0, 0, 0.62);
+  --shadow-toast: 0 12px 30px rgba(0, 0, 0, 0.48);
+  --text-shadow-hero: 0 2px 18px rgba(0, 0, 0, 0.55);
+
+  /* Radii */
+  --radius-card: 18px;
+  --radius-tile: 16px;
+  --radius-control: 11px;
+  --radius-pill: 999px;
+
+  /* Type */
+  --display-font: "Fraunces", Georgia, serif;
+  --ui-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono-font: ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  /* Motion & scale */
+  --scale: 1;
+  --ease: 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-slow: 280ms ease;
+
+  /* Joystick / profile defaults */
+  --ctrl-h: 44px;
+  --poster-w: 130px;
+  --poster-h: 195px;
+  --grid-poster-min: 148px;
+}
+
+/* Profile ergonomics (root font-size drives every rem token) */
+html[data-profile="pc"] {
+  font-size: 15px;
+  --scale: 1;
+  --ctrl-h: 44px;
+  --poster-w: 130px;
+  --poster-h: 195px;
+  --grid-poster-min: 148px;
+}
+
+html[data-profile="tv"] {
+  font-size: 17.5px;
+  --scale: 1.16;
+  --ctrl-h: 50px;
+  --poster-w: 150px;
+  --poster-h: 225px;
+  --grid-poster-min: 168px;
+}
+
+html[data-profile="mobile"] {
+  font-size: 18px;
+  --scale: 1.24;
+  --ctrl-h: 48px;
+  --poster-w: 116px;
+  --poster-h: 174px;
+  --grid-poster-min: 128px;
+}
+
+/* Reduced motion keeps focus & selection states intact */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

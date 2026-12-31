@@ -1,0 +1,494 @@
+/* ── Sane Material Console · Base, reset & Tier 1 controls ───────────────── */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--ui-font);
+  font-size: 1rem;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  user-select: none;
+}
+
+input,
+textarea {
+  user-select: text;
+  caret-color: var(--lavender);
+}
+
+::selection {
+  background: var(--grape);
+  color: var(--text);
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+button {
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+img,
+svg,
+video {
+  max-width: 100%;
+}
+
+/* Scrollbars */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--surface-highest);
+  border-radius: var(--radius-pill);
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--grape);
+}
+* {
+  scrollbar-color: var(--surface-highest) transparent;
+  scrollbar-width: thin;
+}
+
+/* Utilities */
+.hidden {
+  display: none !important;
+}
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+.icon {
+  width: 1.15rem;
+  height: 1.15rem;
+  flex-shrink: 0;
+}
+.icon-sm {
+  width: 1.05rem;
+  height: 1.05rem;
+  flex-shrink: 0;
+}
+
+/* Typography defaults */
+h1,
+h2,
+h3,
+h4 {
+  color: var(--text);
+  line-height: 1.15;
+  font-weight: 700;
+}
+p {
+  line-height: 1.45;
+}
+strong,
+b {
+  font-weight: 700;
+}
+a {
+  color: var(--lavender);
+}
+
+/* Focus ring (joystick / keyboard) */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible,
+.is-focused {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px var(--focus-ring);
+}
+
+/* Keep focused tiles clear from scroller / viewport edges */
+button,
+.tab,
+.game-tile,
+.grid-game-tile,
+.all-games-tile,
+.mode-tile,
+.sub-tile,
+.media-tile,
+.clip-card,
+.result-card,
+.conn-device,
+.member-row,
+.channel-row,
+.dl-cat-card,
+.dl-inst-card,
+.dl-item,
+.ov-item,
+.wizard-choice,
+.proton-opt,
+.ctrl-slot,
+.osk-key,
+.osk-action-btn,
+.guild-pill,
+.home-widget,
+.add-game-candidate,
+.add-game-row,
+.add-game-custom-row {
+  scroll-margin-block: 56px;
+  scroll-margin-inline: 56px;
+}
+
+/* ── Tier 1: controls and chips (min-height follows --ctrl-h) ────────────── */
+.cta-primary,
+.cta-ghost,
+.cta-danger,
+.cta-grape,
+.chip,
+.dur-chip,
+.conn-mini-btn,
+.hw-btn,
+.t-btn,
+.vol-btn,
+.vol-mini,
+.brightness-btn,
+.ov-item,
+.wizard-choice,
+.proton-opt,
+.osk-key,
+.osk-action-btn,
+.add-game-candidate,
+.add-game-row,
+.add-game-custom-row {
+  min-height: var(--ctrl-h);
+}
+
+.icon-btn {
+  width: var(--ctrl-h);
+  height: var(--ctrl-h);
+  min-height: var(--ctrl-h);
+}
+
+.cta-primary,
+.cta-ghost,
+.cta-danger,
+.cta-grape {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0 1.05rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+  transition: background var(--ease), border-color var(--ease), color var(--ease), opacity var(--ease);
+}
+.cta-primary {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: var(--primary);
+}
+.cta-primary:hover {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+.cta-primary:disabled,
+.cta-ghost:disabled,
+.cta-danger:disabled,
+.cta-grape:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.cta-ghost {
+  background: var(--surface-card);
+  color: var(--text);
+  border-color: var(--border);
+}
+.cta-ghost:hover {
+  background: var(--surface-high);
+  border-color: var(--border-strong);
+}
+
+.cta-grape {
+  background: var(--grape);
+  color: var(--text);
+  border-color: var(--line-grape-soft);
+}
+.cta-grape:hover {
+  background: var(--grape-hover);
+}
+
+.cta-danger {
+  background: var(--coral-container);
+  color: var(--on-coral-container);
+  border-color: var(--line-coral);
+}
+.cta-danger:hover {
+  background: var(--coral-hover);
+}
+
+/* Chips */
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.chip,
+.dur-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  padding: 0 0.9rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  border: 1px solid var(--border);
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+  transition: background var(--ease), color var(--ease), border-color var(--ease);
+}
+.chip:hover,
+.dur-chip:hover {
+  background: var(--surface-high);
+  color: var(--text);
+}
+.chip.active,
+.dur-chip.active {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: var(--primary);
+}
+.chip:disabled,
+.dur-chip:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.dur-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+.dur-label {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  margin-right: 0.15rem;
+}
+
+/* Small pill controls */
+.conn-mini-btn {
+  padding: 0 0.78rem;
+  font-size: 0.82rem;
+}
+.conn-mini-btn.active {
+  background: var(--grape-container);
+  border-color: var(--line-grape-strong);
+  color: var(--on-grape-container);
+}
+
+/* Icon button (topbar, modals) */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  border: 1px solid var(--border);
+  color: var(--text);
+  transition: background var(--ease), border-color var(--ease), color var(--ease);
+}
+.icon-btn:hover {
+  background: var(--surface-high);
+  border-color: var(--border-strong);
+}
+.icon-btn.muted {
+  color: var(--text-dim);
+}
+
+/* Square media / audio controls */
+.t-btn,
+.vol-btn,
+.vol-mini,
+.brightness-btn {
+  width: var(--ctrl-h);
+  height: var(--ctrl-h);
+  min-width: var(--ctrl-h);
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-high);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-weight: 700;
+  line-height: 1;
+  transition: background var(--ease), border-color var(--ease);
+}
+.t-btn:hover,
+.vol-btn:hover,
+.vol-mini:hover,
+.brightness-btn:hover {
+  background: var(--surface-highest);
+  border-color: var(--border-strong);
+}
+.t-btn.primary {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: var(--primary);
+}
+.t-btn.primary:hover {
+  background: var(--primary-hover);
+}
+.brightness-btn {
+  font-size: 1.1rem;
+}
+.brightness-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* Metatags */
+.meta-tag,
+.meta-state,
+.meta-live,
+.meta-fav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.24rem 0.65rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.meta-tag {
+  background: var(--grape-container);
+  color: var(--on-grape-container);
+  border: 1px solid var(--line-grape-soft);
+}
+.meta-state {
+  background: var(--surface-card);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+.meta-state.missing {
+  background: var(--coral-container);
+  color: var(--on-coral-container);
+  border-color: var(--line-coral);
+}
+.meta-live {
+  background: var(--mint-container);
+  color: var(--on-mint-container);
+  border: 1px solid var(--line-mint);
+}
+.meta-fav {
+  background: var(--warning-container);
+  color: var(--on-warning-container);
+  border: 1px solid var(--line-warning);
+}
+
+/* Progress bars */
+.progress-track,
+.vol-track,
+.clip-vol-track,
+.dl-bar,
+.hw-prog,
+.ctrl-bat-track {
+  border-radius: var(--radius-pill);
+  background: var(--surface-highest);
+  overflow: hidden;
+}
+.progress-fill,
+.vol-fill,
+.clip-vol-fill,
+.dl-fill,
+.hw-prog-fill,
+.ctrl-bat-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+}
+
+/* Inputs */
+input:not([type="checkbox"]):not([type="radio"]) {
+  min-height: var(--ctrl-h);
+  color: var(--text);
+  font-size: 0.9rem;
+}
+input::placeholder {
+  color: var(--text-dim);
+  opacity: 1;
+}
+
+/* Shared keycap glyphs */
+.g-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.12rem 0.45rem;
+  border-radius: 6px;
+  background: var(--surface-card);
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.g-svg {
+  width: 1.25rem;
+  height: 1.25rem;
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+.g-svg.wide {
+  width: auto;
+  min-width: 1.7rem;
+}
+.g-plus,
+.g-sep {
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+.g-plus {
+  font-weight: 800;
+  margin: 0 0.04rem;
+}
+.g-sep {
+  margin: 0 0.06rem;
+}

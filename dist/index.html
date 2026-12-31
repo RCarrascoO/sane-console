@@ -489,26 +489,26 @@
           <div id="sys-pane-general" class="sys-pane" data-sys-pane="general">
             <!-- 1. Modos de sesión -->
             <div class="sys-block">
-              <h3 class="sys-block-title">Modos de sesión</h3>
+              <h2 class="sys-block-title">Modos de sesión</h2>
               <div id="sys-modes-grid" class="modes-grid" data-nav-zone="sys-modes" data-nav-layout="row">
                 <button type="button" class="mode-tile active" data-mode="gaming">
                   <svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="6" width="20" height="12" rx="6"/><path d="M8 12h4M10 10v4M15 11h.01M17 13h.01"/></svg>
                   <div class="mode-tile-copy">
-                    <h2>Gaming</h2>
+                    <h3>Gaming</h3>
                     <p>Consola completa en pantalla principal sin reposo.</p>
                   </div>
                 </button>
                 <button type="button" class="mode-tile" data-mode="all">
                   <svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
                   <div class="mode-tile-copy">
-                    <h2>Escritorio (ALL)</h2>
+                    <h3>Escritorio (ALL)</h3>
                     <p>Entorno de escritorio principal configurado.</p>
                   </div>
                 </button>
                 <button type="button" class="mode-tile muted-tile" data-mode="trabajo">
                   <svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>
                   <div class="mode-tile-copy">
-                    <h2>Trabajo <span class="dl-exp">Standby</span></h2>
+                    <h3>Trabajo <span class="dl-exp">Standby</span></h3>
                     <p>En pausa; Escritorio cubre el flujo actual.</p>
                   </div>
                 </button>
@@ -520,7 +520,7 @@
 
             <!-- 2. Perfil de pantalla -->
             <div class="sys-block">
-              <h3 class="sys-block-title">Perfil de pantalla</h3>
+              <h2 class="sys-block-title">Perfil de pantalla</h2>
               <div class="sub-grid" data-nav-zone="sys-profiles" data-nav-layout="row">
                 <button type="button" class="sub-tile active" data-profile="pc">
                   <strong>PC</strong>
@@ -540,7 +540,7 @@
             <!-- 3. Entorno y extras -->
             <section id="sys-extras" class="sys-block extras-section" aria-label="Entorno y extras">
               <div class="conn-section-head">
-                <h3 class="sys-block-title">Entorno y extras</h3>
+                <h2 class="sys-block-title">Entorno y extras</h2>
                 <div class="extras-actions" data-nav-zone="sys-extras-actions" data-nav-layout="row">
                   <button id="btn-sys-sfx" type="button" class="cta-ghost conn-mini-btn" aria-pressed="false">Sonidos: ON</button>
                   <button id="btn-open-wizard" type="button" class="cta-ghost conn-mini-btn" title="Abrir asistente de configuración">Asistente</button>
@@ -551,7 +551,7 @@
                 <div id="extras-sunshine-card" class="conn-card extras-card" data-nav-col="0">
                   <div class="conn-card-head">
                     <div>
-                      <h4>Sunshine</h4>
+                      <h3>Sunshine</h3>
                       <small id="sunshine-status" class="conn-status">Leyendo…</small>
                     </div>
                     <div class="conn-card-actions">
@@ -564,7 +564,7 @@
                 <div id="extras-tailscale-card" class="conn-card extras-card" data-nav-col="1">
                   <div class="conn-card-head">
                     <div>
-                      <h4>Tailscale</h4>
+                      <h3>Tailscale</h3>
                       <small id="tailscale-status" class="conn-status">Leyendo…</small>
                     </div>
                     <div class="conn-card-actions">
@@ -581,7 +581,7 @@
             <!-- 4. Energía aislada al fondo (2 toques en Suspender / Reiniciar / Apagar) -->
             <section id="sys-power-section" class="sys-block sys-power-section" aria-label="Energía">
               <div class="sys-power-head">
-                <h3 class="sys-block-title">Energía</h3>
+                <h2 class="sys-block-title">Energía</h2>
                 <span class="sys-power-hint">Suspender, Reiniciar y Apagar piden confirmación en 2 toques.</span>
               </div>
               <div class="sub-grid sub-grid-4" data-nav-zone="sys-power" data-nav-layout="row">
@@ -608,7 +608,7 @@
           <div id="sys-pane-connectivity" class="sys-pane hidden" data-sys-pane="connectivity">
             <section id="sys-connectivity" class="connectivity-section" aria-label="Conectividad">
               <div class="conn-section-head">
-                <h3>Conectividad</h3>
+                <h2>Conectividad</h2>
                 <div id="sys-brightness" class="brightness-box hidden" aria-label="Brillo de pantalla" data-nav-zone="sys-brightness" data-nav-layout="row">
                   <span class="brightness-label">Brillo</span>
                   <button id="btn-bright-down" type="button" class="brightness-btn" title="Bajar brillo" aria-label="Bajar brillo">−</button>
@@ -621,7 +621,7 @@
                 <div id="conn-bt-card" class="conn-card" data-nav-col="0">
                   <div class="conn-card-head">
                     <div>
-                      <h4>Bluetooth</h4>
+                      <h3>Bluetooth</h3>
                       <small id="bt-adapter-status" class="conn-status">Leyendo…</small>
                     </div>
                     <div class="conn-card-actions">
@@ -635,7 +635,7 @@
                 <div id="conn-wifi-card" class="conn-card" data-nav-col="1">
                   <div class="conn-card-head">
                     <div>
-                      <h4>Wi-Fi</h4>
+                      <h3>Wi-Fi</h3>
                       <small id="wifi-adapter-status" class="conn-status">Leyendo…</small>
                     </div>
                     <div class="conn-card-actions">
@@ -654,7 +654,7 @@
               <div class="updates-card">
                 <div class="updates-head">
                   <div>
-                    <h3 id="upd-title">Actualizaciones del sistema</h3>
+                    <h2 id="upd-title">Actualizaciones del sistema</h2>
                     <p id="upd-sub" class="voice-sub">Leyendo estado de actualizaciones…</p>
                   </div>
                   <div class="head-actions" data-nav-zone="sys-upd-actions" data-nav-layout="row">
