@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 
 use crate::cursor::CursorController;
 use crate::gamepad::{GamepadHandle, GamepadService};
@@ -42,7 +42,7 @@ use crate::types::{
 };
 
 struct AppState {
-    cfg: AppConfig,
+    cfg: RwLock<AppConfig>,
     mode: Mutex<Mode>,
     profile: Mutex<GamingProfile>,
     inhibit: Mutex<InhibitGuard>,
@@ -75,7 +75,12 @@ fn profile_label(p: GamingProfile) -> &'static str {
     }
 }
 
+async fn cfg_snapshot(state: &AppState) -> AppConfig {
+    state.cfg.read().await.clone()
+}
+
 async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String {
+    let cfg = cfg_snapshot(state).await;
     let title = match game_title {
         Some(t) => t,
         None => match state.sessions.current().await {
@@ -88,11 +93,21 @@ async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String 
     };
     let profile = *state.profile.lock().await;
     let (np, rec, vs, sys_audio) = tokio::join!(
-        spotifast::get_status_mpris_only(),
-        sanerec::get_status(&state.cfg.paths.sanerec_bin),
+        spotifast::get_status_mpris_with_config(&cfg.music),
+        sanerec::get_status(&cfg.paths.sanerec_bin),
         vesktop::get_state(),
         audio::get_state(),
     );
+    let music_label = if np.player_name.is_empty() {
+        "Música".to_string()
+    } else {
+        format!("Música · {}", np.player_name)
+    };
+    let desktop_mode_label = if modes::backend_info().supports_modes {
+        "Cambiar a ALL (Escritorio)"
+    } else {
+        "Salir al escritorio"
+    };
     let sf_track = if np.available && !np.title.is_empty() {
         if np.artist.is_empty() {
             np.title
@@ -105,8 +120,10 @@ async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String 
     let sf_vol_pct = (np.volume.clamp(0.0, 1.0) * 100.0).round() as i32;
     serde_json::json!({
         "gameTitle": title,
-        "primaryOutput": state.cfg.monitors.primary,
+        "primaryOutput": cfg.monitors.primary,
         "profileLabel": profile_label(profile),
+        "musicLabel": music_label,
+        "desktopModeLabel": desktop_mode_label,
         "cursorOn": state.cursor.is_enabled(),
         "sfPlaying": np.playing,
         "sfTrack": sf_track,
@@ -137,7 +154,7 @@ async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String 
 
 async fn run_capture_clip_flow(app: AppHandle) {
     let state = app.state::<AppState>();
-    let bin = state.cfg.paths.sanerec_bin.clone();
+    let bin = cfg_snapshot(&state).await.paths.sanerec_bin;
     state
         .qam
         .show_toast("Guardando clip…", "sane-rec", "saving")
@@ -195,6 +212,7 @@ async fn run_capture_clip_flow(app: AppHandle) {
 
 async fn handle_qam_action(app: AppHandle, action: String) {
     let state = app.state::<AppState>();
+    let cfg = cfg_snapshot(&state).await;
     match action.as_str() {
         "resume" => {
             state.qam.close_panel().await;
@@ -209,7 +227,7 @@ async fn handle_qam_action(app: AppHandle, action: String) {
             state.qam.set_state(&json).await;
         }
         "rec-toggle" => {
-            match sanerec::toggle_record(&state.cfg.paths.sanerec_bin).await {
+            match sanerec::toggle_record(&cfg.paths.sanerec_bin).await {
                 Ok(res) => {
                     let (t, tone) = if res.status.is_recording {
                         ("Grabación iniciada", "recording")
@@ -227,7 +245,7 @@ async fn handle_qam_action(app: AppHandle, action: String) {
             state.qam.set_state(&json).await;
         }
         "rec-replay-toggle" => {
-            match sanerec::toggle_replay(&state.cfg.paths.sanerec_bin).await {
+            match sanerec::toggle_replay(&cfg.paths.sanerec_bin).await {
                 Ok(res) => {
                     let msg = if res.status.is_running {
                         "Búfer de clips activado"
@@ -245,7 +263,7 @@ async fn handle_qam_action(app: AppHandle, action: String) {
             state.qam.set_state(&json).await;
         }
         "rec-toggle-desktop" | "rec-toggle-mic" => {
-            let bin = &state.cfg.paths.sanerec_bin;
+            let bin = &cfg.paths.sanerec_bin;
             let cur = sanerec::get_status(bin).await;
             let res = if action == "rec-toggle-desktop" {
                 sanerec::set_capture_desktop(bin, !cur.capture_desktop).await
@@ -291,7 +309,7 @@ async fn handle_qam_action(app: AppHandle, action: String) {
                 "vesktop-deaf" => "toggle_deafen",
                 _ => "disconnect",
             };
-            match vesktop::run_action(&state.cfg.paths.vesktop_bin, v_act, None, None, None).await {
+            match vesktop::run_action(&cfg.paths.vesktop_bin, v_act, None, None, None).await {
                 Ok(vs) => {
                     let _ = app.emit("vesktop-changed", &vs);
                 }
@@ -306,12 +324,17 @@ async fn handle_qam_action(app: AppHandle, action: String) {
             state.qam.close_panel().await;
             state.overlay_active.store(false, Ordering::SeqCst);
             let _ =
-                vesktop::run_action(&state.cfg.paths.vesktop_bin, "focus_vesktop", None, None, None)
+                vesktop::run_action(&cfg.paths.vesktop_bin, "focus_vesktop", None, None, None)
                     .await;
         }
         "sf-toggle" => {
-            if let Ok(np) =
-                spotifast::run_command(&state.cfg.paths.spotifast_bin, "play-pause", None).await
+            if let Ok(np) = spotifast::run_command_with_config(
+                &cfg.paths.spotifast_bin,
+                &cfg.music,
+                "play-pause",
+                None,
+            )
+            .await
             {
                 let _ = app.emit("spotifast-changed", &np);
             }
@@ -319,8 +342,13 @@ async fn handle_qam_action(app: AppHandle, action: String) {
             state.qam.set_state(&json).await;
         }
         "sf-next" => {
-            if let Ok(np) =
-                spotifast::run_command(&state.cfg.paths.spotifast_bin, "next", None).await
+            if let Ok(np) = spotifast::run_command_with_config(
+                &cfg.paths.spotifast_bin,
+                &cfg.music,
+                "next",
+                None,
+            )
+            .await
             {
                 let _ = app.emit("spotifast-changed", &np);
             }
@@ -334,8 +362,13 @@ async fn handle_qam_action(app: AppHandle, action: String) {
             } else {
                 "volume-up"
             };
-            if let Ok(np) =
-                spotifast::run_command(&state.cfg.paths.spotifast_bin, cmd, Some("5")).await
+            if let Ok(np) = spotifast::run_command_with_config(
+                &cfg.paths.spotifast_bin,
+                &cfg.music,
+                cmd,
+                Some("5"),
+            )
+            .await
             {
                 let _ = app.emit("spotifast-changed", &np);
             }
@@ -354,7 +387,7 @@ async fn handle_qam_action(app: AppHandle, action: String) {
             };
             if *state.mode.lock().await == Mode::Gaming {
                 let mut inhibit = state.inhibit.lock().await;
-                let _ = modes::apply_mode(Mode::Gaming, next, &state.cfg, &mut inhibit).await;
+                let _ = modes::apply_mode(Mode::Gaming, next, &cfg, &mut inhibit).await;
             }
             let _ = app.emit(
                 "mode-changed",
@@ -377,7 +410,7 @@ async fn handle_qam_action(app: AppHandle, action: String) {
             state.overlay_active.store(false, Ordering::SeqCst);
             let _ = state
                 .sessions
-                .launch_pepomote(&state.cfg.paths.pepomote_bin)
+                .launch_pepomote(&cfg.paths.pepomote_bin)
                 .await;
         }
         "close-session" => {
@@ -407,7 +440,7 @@ async fn handle_qam_action(app: AppHandle, action: String) {
             state.cursor.set_enabled(false);
             let profile = *state.profile.lock().await;
             let mut inhibit = state.inhibit.lock().await;
-            let _ = modes::apply_mode(target, profile, &state.cfg, &mut inhibit).await;
+            let _ = modes::apply_mode(target, profile, &cfg, &mut inhibit).await;
             app.exit(0);
         }
         "suspend" => {
@@ -488,7 +521,7 @@ async fn get_state(state: State<'_, AppState>) -> Result<ConsoleState, String> {
 
 #[tauri::command]
 async fn get_config(state: State<'_, AppState>) -> Result<AppConfig, String> {
-    Ok(state.cfg.clone())
+    Ok(cfg_snapshot(&state).await)
 }
 
 #[tauri::command]
@@ -513,8 +546,9 @@ async fn switch_mode(
     }
 
     {
+        let cfg = cfg_snapshot(&state).await;
         let mut inhibit = state.inhibit.lock().await;
-        modes::apply_mode(mode, target_profile, &state.cfg, &mut inhibit).await?;
+        modes::apply_mode(mode, target_profile, &cfg, &mut inhibit).await?;
     }
 
     *state.mode.lock().await = mode;
@@ -553,8 +587,9 @@ async fn set_gaming_profile(
     let current_mode = *state.mode.lock().await;
 
     if current_mode == Mode::Gaming {
+        let cfg = cfg_snapshot(&state).await;
         let mut inhibit = state.inhibit.lock().await;
-        modes::apply_mode(Mode::Gaming, profile, &state.cfg, &mut inhibit).await?;
+        modes::apply_mode(Mode::Gaming, profile, &cfg, &mut inhibit).await?;
     }
 
     let _ = app.emit(
@@ -570,14 +605,14 @@ async fn set_gaming_profile(
 
 #[tauri::command]
 async fn list_games(state: State<'_, AppState>) -> Result<Vec<GameEntry>, String> {
-    Ok(library::scan_all(&state.cfg))
+    Ok(library::scan_all(&cfg_snapshot(&state).await))
 }
 
 #[tauri::command]
 async fn list_steam_downloads(
     state: State<'_, AppState>,
 ) -> Result<downloads::DownloadsSnapshot, String> {
-    Ok(downloads::scan_steam_downloads(&state.cfg))
+    Ok(downloads::scan_steam_downloads(&cfg_snapshot(&state).await))
 }
 
 #[tauri::command]
@@ -617,7 +652,7 @@ async fn list_epic_catalog(
     state: State<'_, AppState>,
     query: String,
 ) -> Result<Vec<downloads::EpicCatalogItem>, String> {
-    Ok(downloads::list_epic_catalog(&query, &state.cfg))
+    Ok(downloads::list_epic_catalog(&query, &cfg_snapshot(&state).await))
 }
 
 #[tauri::command]
@@ -631,7 +666,7 @@ async fn search_steam_catalog(
     state: State<'_, AppState>,
     query: String,
 ) -> Result<Vec<downloads::SteamCatalogItem>, String> {
-    Ok(downloads::search_steam_catalog(&query, &state.cfg).await)
+    Ok(downloads::search_steam_catalog(&query, &cfg_snapshot(&state).await).await)
 }
 
 #[tauri::command]
@@ -660,12 +695,14 @@ async fn set_app_gamescope(
     app_id: String,
     enable: bool,
 ) -> Result<bool, String> {
-    proton::set_app_gamescope(&app_id, &state.cfg.gamescope, enable).await
+    let cfg = cfg_snapshot(&state).await;
+    proton::set_app_gamescope(&app_id, &cfg.gamescope, enable).await
 }
 
 #[tauri::command]
 async fn sanerec_status(state: State<'_, AppState>) -> Result<sanerec::SaneRecStatus, String> {
-    Ok(sanerec::get_status(&state.cfg.paths.sanerec_bin).await)
+    let bin = cfg_snapshot(&state).await.paths.sanerec_bin;
+    Ok(sanerec::get_status(&bin).await)
 }
 
 #[tauri::command]
@@ -680,7 +717,8 @@ async fn sanerec_toggle_record(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<sanerec::SaneRecActionResult, String> {
-    let res = sanerec::toggle_record(&state.cfg.paths.sanerec_bin).await?;
+    let bin = cfg_snapshot(&state).await.paths.sanerec_bin;
+    let res = sanerec::toggle_record(&bin).await?;
     let _ = app.emit("sanerec-changed", &res.status);
     let (t, tone) = if res.status.is_recording {
         ("Grabación iniciada", "recording")
@@ -696,7 +734,8 @@ async fn sanerec_toggle_replay(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<sanerec::SaneRecActionResult, String> {
-    let res = sanerec::toggle_replay(&state.cfg.paths.sanerec_bin).await?;
+    let bin = cfg_snapshot(&state).await.paths.sanerec_bin;
+    let res = sanerec::toggle_replay(&bin).await?;
     let _ = app.emit("sanerec-changed", &res.status);
     Ok(res)
 }
@@ -707,7 +746,8 @@ async fn sanerec_set_duration(
     state: State<'_, AppState>,
     secs: u32,
 ) -> Result<sanerec::SaneRecActionResult, String> {
-    let res = sanerec::set_duration(&state.cfg.paths.sanerec_bin, secs).await?;
+    let bin = cfg_snapshot(&state).await.paths.sanerec_bin;
+    let res = sanerec::set_duration(&bin, secs).await?;
     let _ = app.emit("sanerec-changed", &res.status);
     Ok(res)
 }
@@ -718,7 +758,8 @@ async fn sanerec_set_max_memory(
     state: State<'_, AppState>,
     mb: u32,
 ) -> Result<sanerec::SaneRecActionResult, String> {
-    let res = sanerec::set_max_memory(&state.cfg.paths.sanerec_bin, mb).await?;
+    let bin = cfg_snapshot(&state).await.paths.sanerec_bin;
+    let res = sanerec::set_max_memory(&bin, mb).await?;
     let _ = app.emit("sanerec-changed", &res.status);
     Ok(res)
 }
@@ -729,7 +770,8 @@ async fn sanerec_set_capture_desktop(
     state: State<'_, AppState>,
     enabled: bool,
 ) -> Result<sanerec::SaneRecActionResult, String> {
-    let res = sanerec::set_capture_desktop(&state.cfg.paths.sanerec_bin, enabled).await?;
+    let bin = cfg_snapshot(&state).await.paths.sanerec_bin;
+    let res = sanerec::set_capture_desktop(&bin, enabled).await?;
     let _ = app.emit("sanerec-changed", &res.status);
     Ok(res)
 }
@@ -740,7 +782,8 @@ async fn sanerec_set_capture_mic(
     state: State<'_, AppState>,
     enabled: bool,
 ) -> Result<sanerec::SaneRecActionResult, String> {
-    let res = sanerec::set_capture_mic(&state.cfg.paths.sanerec_bin, enabled).await?;
+    let bin = cfg_snapshot(&state).await.paths.sanerec_bin;
+    let res = sanerec::set_capture_mic(&bin, enabled).await?;
     let _ = app.emit("sanerec-changed", &res.status);
     Ok(res)
 }
@@ -782,7 +825,8 @@ async fn sanerec_copy_clip(path: String) -> Result<String, String> {
 
 #[tauri::command]
 async fn sanerec_open_app(state: State<'_, AppState>) -> Result<(), String> {
-    sanerec::open_app(&state.cfg.paths.sanerec_bin).await
+    let bin = cfg_snapshot(&state).await.paths.sanerec_bin;
+    sanerec::open_app(&bin).await
 }
 
 #[tauri::command]
@@ -845,8 +889,9 @@ async fn vesktop_action(
     user_id: Option<String>,
     volume: Option<f64>,
 ) -> Result<vesktop::VesktopState, String> {
+    let bin = cfg_snapshot(&state).await.paths.vesktop_bin;
     let vs = vesktop::run_action(
-        &state.cfg.paths.vesktop_bin,
+        &bin,
         &action,
         channel_id.as_deref(),
         user_id.as_deref(),
@@ -884,12 +929,14 @@ async fn vesktop_share_clip(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<String, String> {
-    vesktop::share_clip_to_vesktop(&path, &state.cfg.paths.vesktop_bin).await
+    let bin = cfg_snapshot(&state).await.paths.vesktop_bin;
+    vesktop::share_clip_to_vesktop(&path, &bin).await
 }
 
 #[tauri::command]
 async fn vesktop_restart(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
-    let msg = vesktop::restart_vesktop(&state.cfg.paths.vesktop_bin).await?;
+    let bin = cfg_snapshot(&state).await.paths.vesktop_bin;
+    let msg = vesktop::restart_vesktop(&bin).await?;
     let vs = vesktop::get_state().await;
     let _ = app.emit("vesktop-changed", &vs);
     Ok(msg)
@@ -897,7 +944,7 @@ async fn vesktop_restart(app: AppHandle, state: State<'_, AppState>) -> Result<S
 
 #[tauri::command]
 async fn list_media_apps(state: State<'_, AppState>) -> Result<Vec<MediaApp>, String> {
-    Ok(library::list_media_apps(&state.cfg))
+    Ok(library::list_media_apps(&cfg_snapshot(&state).await))
 }
 
 #[tauri::command]
@@ -907,7 +954,8 @@ async fn launch_game(
     id: String,
     gamescope: Option<bool>,
 ) -> Result<ActiveSession, String> {
-    let game = library::scan_all(&state.cfg)
+    let cfg = cfg_snapshot(&state).await;
+    let game = library::scan_all(&cfg)
         .into_iter()
         .find(|g| g.id == id)
         .ok_or_else(|| format!("Juego no encontrado: {id}"))?;
@@ -936,7 +984,7 @@ async fn launch_game(
     let app_exit = app.clone();
     let session = match state
         .sessions
-        .launch_game(&game, &state.cfg, gamescope, move || {
+        .launch_game(&game, &cfg, gamescope, move || {
             if is_steam {
                 // El launcher CLI `steam -silent -applaunch` puede salir al instante
                 // cuando Steam ya corre: vigilamos la ventana real del juego.
@@ -1011,7 +1059,8 @@ async fn launch_media(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<ActiveSession, String> {
-    let media = library::list_media_apps(&state.cfg)
+    let cfg = cfg_snapshot(&state).await;
+    let media = library::list_media_apps(&cfg)
         .into_iter()
         .find(|m| m.id == id)
         .ok_or_else(|| format!("App media no encontrada: {id}"))?;
@@ -1062,7 +1111,8 @@ async fn launch_media(
 
 #[tauri::command]
 async fn launch_pepomote(state: State<'_, AppState>) -> Result<(), String> {
-    state.sessions.launch_pepomote(&state.cfg.paths.pepomote_bin).await
+    let bin = cfg_snapshot(&state).await.paths.pepomote_bin;
+    state.sessions.launch_pepomote(&bin).await
 }
 
 #[tauri::command]
@@ -1091,9 +1141,17 @@ async fn set_overlay_open(
     };
     if open {
         state.gamepad_muted.store(false, Ordering::SeqCst);
+        if active.is_some() && !state.qam.is_open() {
+            state.qam.pause_game_input();
+        }
         let _ = app.emit("session-changed", &active);
-    } else if active.is_some() {
-        state.gamepad_muted.store(true, Ordering::SeqCst);
+    } else {
+        if !state.qam.is_open() {
+            state.qam.resume_game_input();
+        }
+        if active.is_some() {
+            state.gamepad_muted.store(true, Ordering::SeqCst);
+        }
     }
     Ok(())
 }
@@ -1110,7 +1168,8 @@ async fn focus_game() -> Result<(), String> {
 
 #[tauri::command]
 async fn spotifast_status(state: State<'_, AppState>) -> Result<NowPlaying, String> {
-    Ok(spotifast::get_status(&state.cfg.paths.spotifast_bin).await)
+    let cfg = cfg_snapshot(&state).await;
+    Ok(spotifast::get_status_with_config(&cfg.paths.spotifast_bin, &cfg.music).await)
 }
 
 #[tauri::command]
@@ -1120,7 +1179,14 @@ async fn spotifast_cmd(
     action: String,
     value: Option<String>,
 ) -> Result<NowPlaying, String> {
-    let np = spotifast::run_command(&state.cfg.paths.spotifast_bin, &action, value.as_deref()).await?;
+    let cfg = cfg_snapshot(&state).await;
+    let np = spotifast::run_command_with_config(
+        &cfg.paths.spotifast_bin,
+        &cfg.music,
+        &action,
+        value.as_deref(),
+    )
+    .await?;
     let _ = app.emit("spotifast-changed", &np);
     Ok(np)
 }
@@ -1132,7 +1198,8 @@ async fn spotifast_play_search(
     query: String,
     kind: Option<String>,
 ) -> Result<NowPlaying, String> {
-    let np = spotifast::play_search(&state.cfg.paths.spotifast_bin, &query, kind.as_deref()).await?;
+    let bin = cfg_snapshot(&state).await.paths.spotifast_bin;
+    let np = spotifast::play_search(&bin, &query, kind.as_deref()).await?;
     let _ = app.emit("spotifast-changed", &np);
     Ok(np)
 }
@@ -1151,14 +1218,16 @@ async fn spotifast_play_uri(
     state: State<'_, AppState>,
     uri: String,
 ) -> Result<NowPlaying, String> {
-    let np = spotifast::play_uri(&state.cfg.paths.spotifast_bin, &uri).await?;
+    let bin = cfg_snapshot(&state).await.paths.spotifast_bin;
+    let np = spotifast::play_uri(&bin, &uri).await?;
     let _ = app.emit("spotifast-changed", &np);
     Ok(np)
 }
 
 #[tauri::command]
 async fn spotifast_devices(state: State<'_, AppState>) -> Result<String, String> {
-    spotifast::devices(&state.cfg.paths.spotifast_bin).await
+    let bin = cfg_snapshot(&state).await.paths.spotifast_bin;
+    spotifast::devices(&bin).await
 }
 
 #[tauri::command]
@@ -1290,18 +1359,6 @@ fn main() {
     let Some(instance_listener) = acquire_single_instance() else {
         return;
     };
-    std::thread::spawn(move || {
-        for mut stream in instance_listener.incoming().flatten() {
-            let mut buf = [0u8; 32];
-            let _ = stream.read(&mut buf);
-            let _ = std::process::Command::new("sh")
-                .args([
-                    "-c",
-                    "ID=$(niri msg -j windows | jq -r '.[] | select(.app_id==\"sane-console\") | .id' | head -n1); [ -n \"$ID\" ] && niri msg action focus-window --id \"$ID\"",
-                ])
-                .status();
-        }
-    });
 
     let cfg = config::load_config();
     let default_mode = cfg.default_mode;
@@ -1323,6 +1380,21 @@ fn main() {
     tauri::Builder::default()
         .setup(move |app| {
             let handle = app.handle().clone();
+            let focus_handle = handle.clone();
+            std::thread::spawn(move || {
+                for mut stream in instance_listener.incoming().flatten() {
+                    let mut buf = [0u8; 32];
+                    let _ = stream.read(&mut buf);
+                    let fh = focus_handle.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = modes::focus_console().await;
+                        if let Some(w) = fh.get_webview_window("main") {
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                        }
+                    });
+                }
+            });
             let action_handle = handle.clone();
             let input_handle = handle.clone();
             let ctrl_handle = handle.clone();
@@ -1382,19 +1454,27 @@ fn main() {
                         // Bloquear inmediatamente botones normales hasta saber si abrió el QAM flotante.
                         mu.store(true, Ordering::SeqCst);
                         tauri::async_runtime::spawn(async move {
-                            let live = modes::detect_live_game_session().await;
+                            let tracking = modes::supports_window_tracking();
+                            let live = if tracking {
+                                modes::detect_live_game_session().await
+                            } else {
+                                ah.state::<AppState>().sessions.current().await
+                            };
                             if let Some(live) = live {
                                 let state = ah.state::<AppState>();
-                                let json = build_qam_json(&state, Some(live.title.clone())).await;
-                                if q.open_panel(&json).await {
-                                    ov.store(true, Ordering::SeqCst);
-                                    mu.store(true, Ordering::SeqCst);
-                                    let _ = ah.emit("session-changed", Some(live));
-                                    return;
+                                if q.is_available() {
+                                    let json = build_qam_json(&state, Some(live.title.clone())).await;
+                                    if q.open_panel(&json).await {
+                                        ov.store(true, Ordering::SeqCst);
+                                        mu.store(true, Ordering::SeqCst);
+                                        let _ = ah.emit("session-changed", Some(live));
+                                        return;
+                                    }
                                 }
                                 // Fallback al overlay integrado si quickshell no está disponible.
                                 let _ = ah.emit("session-changed", Some(live));
-                            } else if mu.load(Ordering::SeqCst)
+                            } else if tracking
+                                && mu.load(Ordering::SeqCst)
                                 && ah.state::<AppState>().sessions.current().await.is_some()
                             {
                                 // Ventana splash temporal cerrada entre id=48 -> id=49: no desmutear juego vivo.
@@ -1440,11 +1520,9 @@ fn main() {
                 },
             );
 
-            let sf_bin = cfg.paths.spotifast_bin.clone();
-            let sr_bin = cfg.paths.sanerec_bin.clone();
             let controllers = gamepad_handle.controllers.clone();
             app.manage(AppState {
-                cfg,
+                cfg: RwLock::new(cfg),
                 mode: Mutex::new(default_mode),
                 profile: Mutex::new(default_profile),
                 inhibit: Mutex::new(InhibitGuard::new()),
@@ -1458,14 +1536,19 @@ fn main() {
                 qam,
             });
 
-            // Arranca Spotifast y sane-rec en segundo plano/tray (búfer OFF), sincroniza Vesktop
+            // Arranca música y sane-rec en segundo plano/tray (búfer OFF), sincroniza Vesktop
             // y suspende todo polling/emisión al WebView cuando un juego está en foco.
             let sf_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
                 vesktop::sync_bridge_if_active();
                 bluetooth::ensure_agent().await;
-                spotifast::ensure_background(&sf_bin).await;
-                sanerec::ensure_background(&sr_bin).await;
+                let init_cfg = cfg_snapshot(&sf_handle.state::<AppState>()).await;
+                spotifast::ensure_background_with_config(
+                    &init_cfg.paths.spotifast_bin,
+                    &init_cfg.music,
+                )
+                .await;
+                sanerec::ensure_background(&init_cfg.paths.sanerec_bin).await;
                 let mut last_live_id: Option<String> = None;
                 let mut last_np_json = String::new();
                 let mut last_rec_json = String::new();
@@ -1475,8 +1558,14 @@ fn main() {
                 let mut was_suspended = false;
                 let mut upd_ticks: u32 = 0;
                 loop {
-                    let (live, console_focused) = modes::query_window_state().await;
+                    let win_focused = sf_handle
+                        .get_webview_window("main")
+                        .and_then(|w| w.is_focused().ok())
+                        .unwrap_or(true);
+                    let (live, console_focused) =
+                        modes::query_window_state_with_focus(win_focused).await;
                     let state = sf_handle.state::<AppState>();
+                    let loop_cfg = cfg_snapshot(&state).await;
                     let qam_open = state.qam.is_open();
                     let overlay_open = state.overlay_active.load(Ordering::SeqCst);
 
@@ -1532,8 +1621,8 @@ fn main() {
                     }
 
                     let (np, rec, vs) = tokio::join!(
-                        spotifast::get_status_mpris_only(),
-                        sanerec::get_status(&sr_bin),
+                        spotifast::get_status_mpris_with_config(&loop_cfg.music),
+                        sanerec::get_status(&loop_cfg.paths.sanerec_bin),
                         vesktop::get_state(),
                     );
                     if let Ok(np_json) = serde_json::to_string(&np) {

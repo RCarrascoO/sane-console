@@ -14,6 +14,105 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::process::Command;
 
+fn has_bin(name: &str) -> bool {
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path_var).any(|dir| {
+        let candidate = dir.join(name);
+        if !candidate.is_file() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(&candidate)
+                .map(|m| m.permissions().mode() & 0o111 != 0)
+                .unwrap_or(false)
+        }
+        #[cfg(not(unix))]
+        {
+            true
+        }
+    })
+}
+
+pub fn select_clipboard_tool(
+    is_wayland: bool,
+    has_wl_copy: bool,
+    has_xclip: bool,
+    has_xsel: bool,
+) -> Option<&'static str> {
+    if is_wayland && has_wl_copy {
+        Some("wl-copy")
+    } else if has_xclip {
+        Some("xclip")
+    } else if has_xsel {
+        Some("xsel")
+    } else {
+        None
+    }
+}
+
+async fn pipe_to_clipboard(data: &[u8], mime_uri_list: bool) -> Result<(), String> {
+    let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    let tool = select_clipboard_tool(
+        is_wayland,
+        has_bin("wl-copy"),
+        has_bin("xclip"),
+        has_bin("xsel"),
+    )
+    .ok_or_else(|| {
+        "Instala wl-copy (Wayland) o xclip/xsel (X11) para copiar al portapapeles".to_string()
+    })?;
+
+    let mut cmd = Command::new(tool);
+    match tool {
+        "wl-copy" => {
+            if mime_uri_list {
+                cmd.args(["--type", "text/uri-list"]);
+            }
+        }
+        "xclip" => {
+            if mime_uri_list {
+                cmd.args(["-selection", "clipboard", "-t", "text/uri-list"]);
+            } else {
+                cmd.args(["-selection", "clipboard"]);
+            }
+        }
+        _ => {
+            cmd.args(["--clipboard", "--input"]);
+        }
+    }
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("No se pudo ejecutar {tool}: {e}"))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        use tokio::io::AsyncWriteExt;
+        stdin
+            .write_all(data)
+            .await
+            .map_err(|e| format!("Error escribiendo portapapeles: {e}"))?;
+        drop(stdin);
+    }
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| format!("{tool} falló: {e}"))?;
+    if !status.success() {
+        return Err(format!("{tool} devolvió error"));
+    }
+    Ok(())
+}
+
+pub async fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
+    pipe_to_clipboard(text.as_bytes(), false).await
+}
+
 fn default_discord_target_mb() -> u32 {
     20
 }
@@ -841,28 +940,7 @@ pub async fn copy_clip_to_clipboard(path: &str) -> Result<String, String> {
     let target = validate_clip_inside_dir(path, &base)?;
     let uri_list = format!("{}\r\n", encode_file_uri(&target));
 
-    let mut child = Command::new("wl-copy")
-        .args(["--type", "text/uri-list"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("No se pudo ejecutar wl-copy: {e}"))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        use tokio::io::AsyncWriteExt;
-        stdin
-            .write_all(uri_list.as_bytes())
-            .await
-            .map_err(|e| format!("Error escribiendo portapapeles: {e}"))?;
-    }
-    let status = child
-        .wait()
-        .await
-        .map_err(|e| format!("wl-copy falló: {e}"))?;
-    if !status.success() {
-        return Err("wl-copy devolvió error".to_string());
-    }
+    pipe_to_clipboard(uri_list.as_bytes(), true).await?;
     Ok(target.to_string_lossy().into_owned())
 }
 
@@ -1286,6 +1364,23 @@ mod tests {
 
         let _ = fs::remove_file(&outside);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn selects_clipboard_tool() {
+        // Wayland con wl-copy gana.
+        assert_eq!(select_clipboard_tool(true, true, true, true), Some("wl-copy"));
+        assert_eq!(select_clipboard_tool(true, true, false, false), Some("wl-copy"));
+        // Wayland sin wl-copy cae a xclip/xsel.
+        assert_eq!(select_clipboard_tool(true, false, true, true), Some("xclip"));
+        assert_eq!(select_clipboard_tool(true, false, false, true), Some("xsel"));
+        // X11 con xclip/xsel (wl-copy ignorado fuera de Wayland).
+        assert_eq!(select_clipboard_tool(false, true, true, false), Some("xclip"));
+        assert_eq!(select_clipboard_tool(false, false, false, true), Some("xsel"));
+        assert_eq!(select_clipboard_tool(false, true, false, false), None);
+        // Sin herramientas.
+        assert_eq!(select_clipboard_tool(true, false, false, false), None);
+        assert_eq!(select_clipboard_tool(false, false, false, false), None);
     }
 
     #[test]

@@ -1,8 +1,9 @@
-use crate::types::NowPlaying;
+use crate::types::{MusicConfig, NowPlaying};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::Mutex as StdMutex;
 use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::process::Command;
@@ -10,8 +11,174 @@ use tokio::sync::Mutex;
 use zbus::zvariant::OwnedValue;
 
 const MPRIS_SERVICE: &str = "org.mpris.MediaPlayer2.spotifast";
+const MPRIS_PREFIX: &str = "org.mpris.MediaPlayer2.";
 const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
 const MPRIS_INTERFACE: &str = "org.mpris.MediaPlayer2.Player";
+const MPRIS_ROOT_INTERFACE: &str = "org.mpris.MediaPlayer2";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MprisCandidate {
+    pub bus_name: String,
+    pub identity: String,
+    pub playing: bool,
+}
+
+fn is_spotifast(bus: &str) -> bool {
+    bus == MPRIS_SERVICE || bus.starts_with("org.mpris.MediaPlayer2.spotifast.")
+}
+
+fn is_browser_candidate(candidate: &MprisCandidate) -> bool {
+    let bus = candidate.bus_name.to_lowercase();
+    let identity = candidate.identity.to_lowercase();
+    ["chromium", "firefox", "zen", "brave", "chrome", "edge", "vivaldi", "librewolf"]
+        .iter()
+        .any(|marker| bus.contains(marker) || identity.contains(marker))
+}
+
+fn derived_player_name(bus: &str) -> String {
+    let suffix = bus.strip_prefix(MPRIS_PREFIX).unwrap_or(bus);
+    let first = suffix.split('.').next().unwrap_or("").trim();
+    if first.is_empty() {
+        return "MPRIS".to_string();
+    }
+    let mut chars = first.chars();
+    match chars.next() {
+        Some(head) => head.to_uppercase().collect::<String>() + chars.as_str(),
+        None => "MPRIS".to_string(),
+    }
+}
+
+fn has_bin(name: &str) -> bool {
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path_var).any(|dir| {
+        let candidate = dir.join(name);
+        if !candidate.is_file() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(&candidate)
+                .map(|m| m.permissions().mode() & 0o111 != 0)
+                .unwrap_or(false)
+        }
+        #[cfg(not(unix))]
+        {
+            true
+        }
+    })
+}
+
+fn bin_exists(bin: &str) -> bool {
+    let trimmed = bin.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.contains('/') {
+        crate::config::expand_tilde(trimmed).is_file()
+    } else {
+        has_bin(trimmed)
+    }
+}
+
+pub fn choose_mpris_service(
+    candidates: &[MprisCandidate],
+    music: &MusicConfig,
+) -> Option<String> {
+    if candidates.is_empty() {
+        return None;
+    }
+
+    let preferred = music.preferred_player.trim();
+    if !preferred.is_empty() {
+        let pref = preferred.to_lowercase();
+        let exact = |c: &MprisCandidate| {
+            let suffix = c.bus_name.strip_prefix(MPRIS_PREFIX).unwrap_or(&c.bus_name);
+            c.bus_name.to_lowercase() == pref
+                || suffix.to_lowercase() == pref
+                || c.identity.to_lowercase() == pref
+        };
+        let contains = |c: &MprisCandidate| {
+            c.bus_name.to_lowercase().contains(&pref)
+                || c.identity.to_lowercase().contains(&pref)
+        };
+        for use_exact in [true, false] {
+            let matches = |c: &MprisCandidate| {
+                if use_exact {
+                    exact(c)
+                } else {
+                    contains(c)
+                }
+            };
+            if let Some(c) = candidates.iter().find(|c| c.playing && matches(c)) {
+                return Some(c.bus_name.clone());
+            }
+            if let Some(c) = candidates.iter().find(|c| matches(c)) {
+                return Some(c.bus_name.clone());
+            }
+        }
+        // Sin coincidencia con lo preferido, se sigue con la prioridad del backend.
+    }
+
+    if music.backend.eq_ignore_ascii_case("spotifast") {
+        if let Some(c) = candidates
+            .iter()
+            .find(|c| c.playing && is_spotifast(&c.bus_name))
+        {
+            return Some(c.bus_name.clone());
+        }
+        return candidates
+            .iter()
+            .find(|c| is_spotifast(&c.bus_name))
+            .map(|c| c.bus_name.clone());
+    }
+
+    if music.backend.eq_ignore_ascii_case("mpris") {
+        // Excluir Spotifast salvo que sea el único candidato.
+        let pool: Vec<&MprisCandidate> = if candidates.len() == 1 {
+            candidates.iter().collect()
+        } else {
+            candidates
+                .iter()
+                .filter(|c| !is_spotifast(&c.bus_name))
+                .collect()
+        };
+        let pool: Vec<&MprisCandidate> = if pool.is_empty() {
+            candidates.iter().collect()
+        } else {
+            pool
+        };
+        let pick = |playing: bool, browser: bool| {
+            pool.iter()
+                .copied()
+                .find(|c| c.playing == playing && is_browser_candidate(c) == browser)
+                .map(|c| c.bus_name.clone())
+        };
+        return pick(true, false)
+            .or_else(|| pick(true, true))
+            .or_else(|| pick(false, false))
+            .or_else(|| pick(false, true));
+    }
+
+    // auto u otro backend: reproduciendo manda sobre pausado.
+    let rank = |c: &MprisCandidate| {
+        let browser = is_browser_candidate(c);
+        match (is_spotifast(&c.bus_name), browser, c.playing) {
+            (true, _, true) => 0,
+            (false, false, true) => 1,
+            (false, true, true) => 2,
+            (true, _, false) => 3,
+            (false, false, false) => 4,
+            (false, true, false) => 5,
+        }
+    };
+    candidates
+        .iter()
+        .min_by_key(|c| rank(c))
+        .map(|c| c.bus_name.clone())
+}
 
 /// Lista blanca estricta de acciones que se pueden enviar al CLI de Spotifast.
 const ALLOWED_ACTIONS: &[&str] = &[
@@ -51,6 +218,12 @@ const VALID_URI_PREFIXES: &[&str] = &[
     "spotify:artist:",
     "spotify:show:",
 ];
+
+static SAVED_VOLUME: OnceLock<StdMutex<f64>> = OnceLock::new();
+
+fn saved_volume_cell() -> &'static StdMutex<f64> {
+    SAVED_VOLUME.get_or_init(|| StdMutex::new(0.5))
+}
 
 static FALLBACK_WATCHER_STARTED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -155,6 +328,14 @@ fn metadata_artists(metadata: &HashMap<String, OwnedValue>, key: &str) -> Option
 }
 
 fn status_from_mpris(props: &HashMap<String, OwnedValue>) -> Result<NowPlaying, String> {
+    status_from_mpris_for(props, MPRIS_SERVICE, "Spotifast")
+}
+
+fn status_from_mpris_for(
+    props: &HashMap<String, OwnedValue>,
+    bus_name: &str,
+    player_name: &str,
+) -> Result<NowPlaying, String> {
     let playback_status = prop_string(props, "PlaybackStatus")
         .ok_or_else(|| "MPRIS sin PlaybackStatus".to_string())?;
     let metadata = props
@@ -181,41 +362,139 @@ fn status_from_mpris(props: &HashMap<String, OwnedValue>) -> Result<NowPlaying, 
         volume: prop_f64(props, "Volume").unwrap_or(0.0).max(0.0),
         shuffle: prop_bool(props, "Shuffle").unwrap_or(false),
         repeat: normalize_repeat(&prop_string(props, "LoopStatus").unwrap_or_default()),
-        player_name: "Spotifast".to_string(),
-        supports_search: true,
-        supports_like: true,
+        player_name: if player_name.trim().is_empty() {
+            derived_player_name(bus_name)
+        } else {
+            player_name.to_string()
+        },
+        supports_search: is_spotifast(bus_name),
+        supports_like: is_spotifast(bus_name),
     })
 }
 
-/// Consulta el reproductor por MPRIS (D-Bus de sesión) reutilizando una sola conexión.
-async fn mpris_status() -> Result<NowPlaying, String> {
-    let connection = session_bus().await?;
-
-    let proxy = zbus::fdo::PropertiesProxy::builder(&connection)
-        .destination(MPRIS_SERVICE)
-        .map_err(|err| err.to_string())?
+async fn mpris_get_all(
+    connection: &zbus::Connection,
+    bus_name: &str,
+    interface: &str,
+) -> Option<HashMap<String, OwnedValue>> {
+    let proxy = zbus::fdo::PropertiesProxy::builder(connection)
+        .destination(bus_name)
+        .ok()?
         .path(MPRIS_PATH)
-        .map_err(|err| err.to_string())?
+        .ok()?
         .build()
         .await
-        .map_err(|err| format!("MPRIS no disponible: {}", err))?;
-
-    let interface =
-        zbus::names::InterfaceName::try_from(MPRIS_INTERFACE).map_err(|err| err.to_string())?;
-    let props = match tokio::time::timeout(MPRIS_TIMEOUT, proxy.get_all(interface)).await {
-        Ok(Ok(p)) => p,
+        .ok()?;
+    let interface = zbus::names::InterfaceName::try_from(interface).ok()?;
+    match tokio::time::timeout(MPRIS_TIMEOUT, proxy.get_all(interface)).await {
+        Ok(Ok(p)) => Some(p),
         Ok(Err(err)) => {
             if matches!(err, zbus::fdo::Error::ZBus(zbus::Error::InputOutput(_))) {
                 reset_session_bus().await;
             }
-            return Err(format!("error MPRIS: {}", err));
+            None
         }
-        Err(_) => {
-            return Err("tiempo de espera agotado consultando MPRIS".to_string());
-        }
-    };
+        Err(_) => None,
+    }
+}
 
-    status_from_mpris(&props)
+async fn read_mpris_identity(connection: &zbus::Connection, bus_name: &str) -> Option<String> {
+    let props = mpris_get_all(connection, bus_name, MPRIS_ROOT_INTERFACE).await?;
+    prop_string(&props, "Identity")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Consulta un servicio MPRIS concreto por D-Bus de sesión reutilizando una sola conexión.
+async fn mpris_status_for_service(bus_name: &str) -> Result<NowPlaying, String> {
+    let connection = session_bus().await?;
+    let props = mpris_get_all(&connection, bus_name, MPRIS_INTERFACE)
+        .await
+        .ok_or_else(|| "MPRIS no disponible".to_string())?;
+    let player_name = read_mpris_identity(&connection, bus_name)
+        .await
+        .unwrap_or_else(|| derived_player_name(bus_name));
+    status_from_mpris_for(&props, bus_name, &player_name)
+}
+
+/// Consulta el reproductor por MPRIS (D-Bus de sesión) reutilizando una sola conexión.
+#[allow(dead_code)]
+async fn mpris_status() -> Result<NowPlaying, String> {
+    mpris_status_for_service(MPRIS_SERVICE).await
+}
+
+async fn discover_mpris_candidates() -> Vec<MprisCandidate> {
+    let Ok(connection) = session_bus().await else {
+        return Vec::new();
+    };
+    let Ok(proxy) = zbus::fdo::DBusProxy::new(&connection).await else {
+        return Vec::new();
+    };
+    let Ok(names) = proxy.list_names().await else {
+        return Vec::new();
+    };
+    let mut buses: Vec<String> = names
+        .iter()
+        .map(|n| n.as_str().to_string())
+        .filter(|n| n.starts_with(MPRIS_PREFIX) && n != "org.mpris.MediaPlayer2.playerctld")
+        .collect();
+    buses.sort();
+    buses.dedup();
+
+    let mut out = Vec::new();
+    for bus in buses {
+        let props = mpris_get_all(&connection, &bus, MPRIS_INTERFACE).await;
+        let playing = props
+            .as_ref()
+            .and_then(|p| prop_string(p, "PlaybackStatus"))
+            .is_some_and(|s| s.eq_ignore_ascii_case("Playing"));
+        let identity = read_mpris_identity(&connection, &bus)
+            .await
+            .unwrap_or_else(|| derived_player_name(&bus));
+        out.push(MprisCandidate {
+            bus_name: bus,
+            identity,
+            playing,
+        });
+    }
+    out
+}
+
+pub async fn discover_and_choose_service(music: &MusicConfig) -> Option<String> {
+    let candidates = discover_mpris_candidates().await;
+    choose_mpris_service(&candidates, music)
+}
+
+pub async fn list_mpris_players() -> Vec<String> {
+    let Ok(connection) = session_bus().await else {
+        return Vec::new();
+    };
+    let Ok(proxy) = zbus::fdo::DBusProxy::new(&connection).await else {
+        return Vec::new();
+    };
+    let Ok(names) = proxy.list_names().await else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = names
+        .iter()
+        .map(|n| n.as_str())
+        .filter(|n| n.starts_with(MPRIS_PREFIX) && *n != "org.mpris.MediaPlayer2.playerctld")
+        .filter_map(|n| n.strip_prefix(MPRIS_PREFIX))
+        .map(|s| s.to_string())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+pub async fn get_status_mpris_with_config(music: &MusicConfig) -> NowPlaying {
+    let candidates = discover_mpris_candidates().await;
+    let Some(service) = choose_mpris_service(&candidates, music) else {
+        return NowPlaying::default();
+    };
+    mpris_status_for_service(&service)
+        .await
+        .unwrap_or_default()
 }
 
 async fn run_cli(bin: &str, args: &[String]) -> Result<String, String> {
@@ -367,7 +646,7 @@ async fn cli_status(bin: &str) -> NowPlaying {
 
 /// Estado solo por MPRIS D-Bus (sin lanzar el binario CLI; seguro para polling).
 pub async fn get_status_mpris_only() -> NowPlaying {
-    mpris_status().await.unwrap_or_default()
+    get_status_mpris_with_config(&MusicConfig::default()).await
 }
 
 async fn is_running() -> bool {
@@ -472,6 +751,13 @@ pub async fn ensure_fallback_watcher() -> bool {
 
 /// Arranca spotifast oculto en segundo plano/tray (creando tray watcher mínimo si falta).
 pub async fn ensure_background(bin: &str) {
+    ensure_background_with_config(bin, &MusicConfig::default()).await
+}
+
+pub async fn ensure_background_with_config(bin: &str, music: &MusicConfig) {
+    if music.backend.eq_ignore_ascii_case("mpris") || !bin_exists(bin) {
+        return;
+    }
     let watcher_ok = ensure_fallback_watcher().await;
     if is_running().await || !watcher_ok {
         return;
@@ -483,13 +769,158 @@ pub async fn ensure_background(bin: &str) {
 
 /// Estado actual: MPRIS primero; solo usa CLI `now-playing` si spotifast ya corre.
 pub async fn get_status(bin: &str) -> NowPlaying {
-    if let Ok(status) = mpris_status().await {
+    get_status_with_config(bin, &MusicConfig::default()).await
+}
+
+pub async fn get_status_with_config(bin: &str, music: &MusicConfig) -> NowPlaying {
+    let status = get_status_mpris_with_config(music).await;
+    if status.available {
         return status;
     }
-    if !is_running().await {
-        return NowPlaying::default();
+    if music.backend.eq_ignore_ascii_case("mpris") || !is_running().await {
+        return status;
     }
     cli_status(bin).await
+}
+
+async fn run_command_cli(
+    bin: &str,
+    music: &MusicConfig,
+    action: &str,
+    value: Option<&str>,
+) -> Result<NowPlaying, String> {
+    if action == "show" && !is_running().await {
+        spawn_spotifast(bin, false)?;
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        return Ok(get_status_mpris_with_config(music).await);
+    }
+
+    let mut args: Vec<String> = vec![action.to_string()];
+    if let Some(value) = value {
+        args.push(value.to_string());
+    }
+    match run_cli(bin, &args).await {
+        Ok(_) => Ok(get_status_with_config(bin, music).await),
+        Err(err) if action == "show" && err.contains("Connection refused") => {
+            spawn_spotifast(bin, false)?;
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            Ok(get_status_mpris_with_config(music).await)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+async fn mpris_proxy<'a>(
+    connection: &'a zbus::Connection,
+    service: &'a str,
+    interface: &'static str,
+) -> Result<zbus::Proxy<'a>, String> {
+    zbus::Proxy::new(connection, service, MPRIS_PATH, interface)
+        .await
+        .map_err(|err| format!("MPRIS no disponible: {err}"))
+}
+
+async fn call_mpris_method(proxy: &zbus::Proxy<'_>, method: &str) -> Result<(), String> {
+    proxy
+        .call_method(method, &())
+        .await
+        .map(|_| ())
+        .map_err(|err| format!("MPRIS {method} falló: {err}"))
+}
+
+fn parse_f64_value(value: Option<&str>, what: &str) -> Result<f64, String> {
+    value
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .ok_or_else(|| format!("valor de {what} inválido"))
+}
+
+async fn run_command_mpris(
+    music: &MusicConfig,
+    service: &str,
+    action: &str,
+    value: Option<&str>,
+) -> Result<NowPlaying, String> {
+    if matches!(action, "like" | "transfer") {
+        return Err("Solo disponible en Spotifast".to_string());
+    }
+    let connection = session_bus().await?;
+    let proxy = mpris_proxy(&connection, service, MPRIS_INTERFACE).await?;
+
+    match action {
+        "play-pause" => call_mpris_method(&proxy, "PlayPause").await?,
+        "play" => call_mpris_method(&proxy, "Play").await?,
+        "pause" => call_mpris_method(&proxy, "Pause").await?,
+        "next" => call_mpris_method(&proxy, "Next").await?,
+        "previous" => call_mpris_method(&proxy, "Previous").await?,
+        "volume-up" | "volume-down" => {
+            let current: f64 = proxy.get_property("Volume").await.unwrap_or(0.0);
+            let delta = if action == "volume-up" { 0.05 } else { -0.05 };
+            let next = (current + delta).clamp(0.0, 1.0);
+            proxy
+                .set_property("Volume", next)
+                .await
+                .map_err(|err| format!("MPRIS Volume falló: {err}"))?;
+        }
+        "volume" => {
+            let raw = parse_f64_value(value, "volumen")?;
+            let next = if raw > 1.0 { raw / 100.0 } else { raw }.clamp(0.0, 1.0);
+            proxy
+                .set_property("Volume", next)
+                .await
+                .map_err(|err| format!("MPRIS Volume falló: {err}"))?;
+        }
+        "mute" => {
+            let current: f64 = proxy.get_property("Volume").await.unwrap_or(0.0);
+            let next = if current > 0.001 {
+                let cell = saved_volume_cell();
+                let mut guard = cell.lock().unwrap_or_else(|p| p.into_inner());
+                *guard = current;
+                0.0
+            } else {
+                let cell = saved_volume_cell();
+                let guard = cell.lock().unwrap_or_else(|p| p.into_inner());
+                (*guard).clamp(0.0, 1.0)
+            };
+            proxy
+                .set_property("Volume", next)
+                .await
+                .map_err(|err| format!("MPRIS Volume falló: {err}"))?;
+        }
+        "shuffle" => {
+            let current: bool = proxy.get_property("Shuffle").await.unwrap_or(false);
+            proxy
+                .set_property("Shuffle", !current)
+                .await
+                .map_err(|err| format!("MPRIS Shuffle falló: {err}"))?;
+        }
+        "repeat" => {
+            let current: String = proxy.get_property("LoopStatus").await.unwrap_or_default();
+            let next = match current.trim().to_ascii_lowercase().as_str() {
+                "playlist" | "context" => "Track",
+                "track" => "None",
+                _ => "Playlist",
+            };
+            proxy
+                .set_property("LoopStatus", next)
+                .await
+                .map_err(|err| format!("MPRIS LoopStatus falló: {err}"))?;
+        }
+        "show" => {
+            let root = mpris_proxy(&connection, service, MPRIS_ROOT_INTERFACE).await?;
+            call_mpris_method(&root, "Raise").await?;
+        }
+        "seek" => {
+            let secs = parse_f64_value(value, "seek")?;
+            let micros = (secs * 1_000_000.0) as i64;
+            proxy
+                .call_method("Seek", &(micros,))
+                .await
+                .map_err(|err| format!("MPRIS Seek falló: {err}"))?;
+        }
+        _ => return Err(format!("acción no permitida: {action}")),
+    }
+
+    Ok(get_status_mpris_with_config(music).await)
 }
 
 /// Ejecuta una acción de la lista blanca contra el CLI y devuelve el estado nuevo.
@@ -498,29 +929,32 @@ pub async fn run_command(
     action: &str,
     value: Option<&str>,
 ) -> Result<NowPlaying, String> {
+    run_command_with_config(bin, &MusicConfig::default(), action, value).await
+}
+
+pub async fn run_command_with_config(
+    bin: &str,
+    music: &MusicConfig,
+    action: &str,
+    value: Option<&str>,
+) -> Result<NowPlaying, String> {
     if !ALLOWED_ACTIONS.contains(&action) {
         return Err(format!("acción no permitida: {}", action));
     }
 
-    if action == "show" && !is_running().await {
-        spawn_spotifast(bin, false)?;
-        tokio::time::sleep(Duration::from_millis(600)).await;
-        return Ok(get_status_mpris_only().await);
+    let service = discover_and_choose_service(music).await;
+    let backend_mpris = music.backend.eq_ignore_ascii_case("mpris");
+    let use_cli = music.backend.eq_ignore_ascii_case("spotifast")
+        || service.as_deref().is_some_and(is_spotifast)
+        || (service.is_none() && !backend_mpris && bin_exists(bin));
+    if use_cli {
+        return run_command_cli(bin, music, action, value).await;
     }
 
-    let mut args: Vec<String> = vec![action.to_string()];
-    if let Some(value) = value {
-        args.push(value.to_string());
-    }
-    match run_cli(bin, &args).await {
-        Ok(_) => Ok(get_status(bin).await),
-        Err(err) if action == "show" && err.contains("Connection refused") => {
-            spawn_spotifast(bin, false)?;
-            tokio::time::sleep(Duration::from_millis(600)).await;
-            Ok(get_status_mpris_only().await)
-        }
-        Err(err) => Err(err),
-    }
+    let Some(service) = service else {
+        return Err("No hay ningún reproductor MPRIS activo".to_string());
+    };
+    run_command_mpris(music, &service, action, value).await
 }
 
 /// Busca en Spotify y reproduce el mejor resultado.
@@ -884,6 +1318,140 @@ mod tests {
         assert!(play_uri("/bin/false", "http://evil").await.is_err());
         assert!(play_uri("/bin/false", "spotify:track:abc def").await.is_err());
         assert!(ALLOWED_ACTIONS.contains(&"mute"));
+    }
+
+    fn cand(bus: &str, identity: &str, playing: bool) -> MprisCandidate {
+        MprisCandidate {
+            bus_name: bus.to_string(),
+            identity: identity.to_string(),
+            playing,
+        }
+    }
+
+    fn music(backend: &str, preferred: &str) -> MusicConfig {
+        MusicConfig {
+            backend: backend.to_string(),
+            preferred_player: preferred.to_string(),
+        }
+    }
+
+    #[test]
+    fn choose_mpris_service_priorities() {
+        let spotifast = cand("org.mpris.MediaPlayer2.spotifast", "Spotifast", true);
+        let vlc_playing = cand("org.mpris.MediaPlayer2.vlc", "VLC", true);
+        let firefox_playing = cand("org.mpris.MediaPlayer2.firefox", "Firefox", true);
+        let vlc_paused = cand("org.mpris.MediaPlayer2.vlc", "VLC", false);
+        let firefox_paused = cand("org.mpris.MediaPlayer2.firefox", "Firefox", false);
+        let spotifast_paused = cand("org.mpris.MediaPlayer2.spotifast", "Spotifast", false);
+
+        // auto con Spotifast reproduciendo gana a un dedicado reproduciendo.
+        assert_eq!(
+            choose_mpris_service(
+                &[vlc_playing.clone(), spotifast.clone()],
+                &music("auto", "")
+            ),
+            Some("org.mpris.MediaPlayer2.spotifast".to_string())
+        );
+        // auto sin nadie reproduciendo: Spotifast gana igualmente.
+        assert_eq!(
+            choose_mpris_service(
+                &[vlc_paused.clone(), spotifast_paused.clone()],
+                &music("auto", "")
+            ),
+            Some("org.mpris.MediaPlayer2.spotifast".to_string())
+        );
+        // auto con player genérico reproduciendo: dedicado > navegador,
+        // y ambos ganan a Spotifast pausado.
+        assert_eq!(
+            choose_mpris_service(
+                &[
+                    spotifast_paused.clone(),
+                    firefox_playing.clone(),
+                    vlc_playing.clone()
+                ],
+                &music("auto", "")
+            ),
+            Some("org.mpris.MediaPlayer2.vlc".to_string())
+        );
+        assert_eq!(
+            choose_mpris_service(
+                &[spotifast_paused.clone(), firefox_playing.clone()],
+                &music("auto", "")
+            ),
+            Some("org.mpris.MediaPlayer2.firefox".to_string())
+        );
+        // mpris prioriza dedicado sobre navegador y excluye Spotifast.
+        assert_eq!(
+            choose_mpris_service(
+                &[
+                    spotifast.clone(),
+                    firefox_playing.clone(),
+                    vlc_playing.clone()
+                ],
+                &music("mpris", "")
+            ),
+            Some("org.mpris.MediaPlayer2.vlc".to_string())
+        );
+        assert_eq!(
+            choose_mpris_service(
+                &[spotifast.clone(), firefox_playing.clone()],
+                &music("mpris", "")
+            ),
+            Some("org.mpris.MediaPlayer2.firefox".to_string())
+        );
+        // mpris: pausado dedicado > pausado navegador, y Spotifast único vale.
+        assert_eq!(
+            choose_mpris_service(
+                &[firefox_paused.clone(), vlc_paused.clone()],
+                &music("mpris", "")
+            ),
+            Some("org.mpris.MediaPlayer2.vlc".to_string())
+        );
+        assert_eq!(
+            choose_mpris_service(&[spotifast.clone()], &music("mpris", "")),
+            Some("org.mpris.MediaPlayer2.spotifast".to_string())
+        );
+        // spotifast estricto: sin Spotifast en bus no hay servicio.
+        assert_eq!(
+            choose_mpris_service(
+                &[vlc_playing.clone(), firefox_playing.clone()],
+                &music("spotifast", "")
+            ),
+            None
+        );
+        assert_eq!(
+            choose_mpris_service(
+                &[vlc_playing.clone(), spotifast_paused.clone()],
+                &music("spotifast", "")
+            ),
+            Some("org.mpris.MediaPlayer2.spotifast".to_string())
+        );
+        // preferred_player manda aunque esté pausado y otro reproduzca.
+        assert_eq!(
+            choose_mpris_service(
+                &[vlc_playing.clone(), firefox_paused.clone()],
+                &music("auto", "firefox")
+            ),
+            Some("org.mpris.MediaPlayer2.firefox".to_string())
+        );
+        // preferred_player por identidad (case-insensitive) y por bus completo.
+        let by_identity = cand("org.mpris.MediaPlayer2.vlc", "Mi Reproductor", false);
+        assert_eq!(
+            choose_mpris_service(
+                &[firefox_playing.clone(), by_identity],
+                &music("auto", "mi reproductor")
+            ),
+            Some("org.mpris.MediaPlayer2.vlc".to_string())
+        );
+        assert_eq!(
+            choose_mpris_service(
+                &[vlc_paused.clone(), firefox_paused.clone()],
+                &music("auto", "org.mpris.MediaPlayer2.Firefox")
+            ),
+            Some("org.mpris.MediaPlayer2.firefox".to_string())
+        );
+        // Sin candidatos no hay servicio.
+        assert_eq!(choose_mpris_service(&[], &music("auto", "")), None);
     }
 
     #[test]

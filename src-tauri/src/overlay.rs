@@ -79,8 +79,72 @@ fn find_wine_hid_pids() -> Vec<u32> {
         .collect()
 }
 
-fn default_qml_path() -> PathBuf {
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../overlay/shell.qml"))
+// Sin spawnear el binario: basta comprobar PATH para saber si existe.
+fn has_bin(name: &str) -> bool {
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path_var).any(|dir| {
+        let candidate = dir.join(name);
+        if !candidate.is_file() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(&candidate)
+                .map(|m| m.permissions().mode() & 0o111 != 0)
+                .unwrap_or(false)
+        }
+        #[cfg(not(unix))]
+        {
+            true
+        }
+    })
+}
+
+pub fn resolve_qml_path() -> PathBuf {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("../share/sane-console/overlay/shell.qml"));
+        }
+    }
+    candidates.push(PathBuf::from(
+        "/usr/share/sane-console/overlay/shell.qml",
+    ));
+    candidates.push(crate::config::expand_tilde(
+        "~/.local/share/sane-console/overlay/shell.qml",
+    ));
+    candidates.push(PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../overlay/shell.qml"
+    )));
+    candidates
+        .iter()
+        .find(|p| p.is_file())
+        .cloned()
+        .unwrap_or_else(|| candidates.into_iter().last().unwrap())
+}
+
+pub fn can_use_quickshell_layer_shell(
+    wayland_display: Option<&str>,
+    xdg_desktop: Option<&str>,
+    has_quickshell_bin: bool,
+) -> bool {
+    let Some(display) = wayland_display else {
+        return false;
+    };
+    if display.trim().is_empty() || !has_quickshell_bin {
+        return false;
+    }
+    // GNOME no expone wlr-layer-shell de forma fiable.
+    if let Some(desktop) = xdg_desktop {
+        if desktop.to_lowercase().contains("gnome") {
+            return false;
+        }
+    }
+    true
 }
 
 pub fn parse_action_line(line: &str) -> Option<&str> {
@@ -110,7 +174,7 @@ impl QamOverlay {
             pid: Arc::new(AtomicU32::new(0)),
             paused_input_pids: Arc::new(StdMutex::new(Vec::new())),
             grabbed_input_fds: Arc::new(StdMutex::new(Vec::new())),
-            qml_path: default_qml_path(),
+            qml_path: resolve_qml_path(),
         }
     }
 
@@ -162,6 +226,10 @@ impl QamOverlay {
         self.open.load(Ordering::SeqCst)
     }
 
+    pub fn is_available(&self) -> bool {
+        self.pid.load(Ordering::SeqCst) != 0
+    }
+
     pub fn open_flag(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.open)
     }
@@ -173,6 +241,16 @@ impl QamOverlay {
     {
         if !self.qml_path.is_file() {
             eprintln!("[qam] no se encontró {}", self.qml_path.display());
+            return;
+        }
+        let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
+        let xdg_desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
+        if !can_use_quickshell_layer_shell(
+            wayland_display.as_deref(),
+            xdg_desktop.as_deref(),
+            has_bin("quickshell"),
+        ) {
+            eprintln!("[qam] quickshell/layer-shell no disponible en este escritorio; QAM desactivado");
             return;
         }
         let qml = self.qml_path.clone();
@@ -302,7 +380,34 @@ impl QamOverlay {
     }
 
     pub async fn show_toast(&self, title: &str, subtitle: &str, tone: &str) {
-        let _ = self.ipc(&["showToast", title, subtitle, tone]).await;
+        if self.ipc(&["showToast", title, subtitle, tone]).await {
+            return;
+        }
+        if !has_bin("notify-send") {
+            return;
+        }
+        let title = title.to_string();
+        let subtitle = subtitle.to_string();
+        // En spawn + wait para no bloquear ni dejar zombis si el QAM no está.
+        tokio::spawn(async move {
+            let mut child = match Command::new("notify-send")
+                .arg("-a")
+                .arg("sane-console")
+                .arg("-t")
+                .arg("3000")
+                .arg("--")
+                .arg(&title)
+                .arg(&subtitle)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                Ok(c) => c,
+                Err(_) => return,
+            };
+            let _ = child.wait().await;
+        });
     }
 
     pub fn stop(&self) {
@@ -347,6 +452,55 @@ mod tests {
         assert_eq!(parse_sfx_line("SANE_QAM_SFX:confirm\n"), Some("confirm"));
         assert_eq!(parse_sfx_line("SANE_QAM_SFX:   "), None);
         assert_eq!(parse_sfx_line("SANE_QAM_ACTION:resume"), None);
+    }
+
+    #[test]
+    fn quickshell_layer_shell_gate() {
+        // Niri/KDE con binario: sí.
+        assert!(can_use_quickshell_layer_shell(
+            Some("wayland-1"),
+            Some("niri"),
+            true
+        ));
+        assert!(can_use_quickshell_layer_shell(
+            Some("wayland-1"),
+            Some("KDE"),
+            true
+        ));
+        assert!(can_use_quickshell_layer_shell(
+            Some("wayland-1"),
+            None,
+            true
+        ));
+        // GNOME (incl. Ubuntu:GNOME): no.
+        assert!(!can_use_quickshell_layer_shell(
+            Some("wayland-1"),
+            Some("GNOME"),
+            true
+        ));
+        assert!(!can_use_quickshell_layer_shell(
+            Some("wayland-1"),
+            Some("Ubuntu:GNOME"),
+            true
+        ));
+        // X11 / sin WAYLAND_DISPLAY: no.
+        assert!(!can_use_quickshell_layer_shell(None, Some("niri"), true));
+        assert!(!can_use_quickshell_layer_shell(
+            Some(""),
+            Some("niri"),
+            true
+        ));
+        assert!(!can_use_quickshell_layer_shell(
+            Some("   "),
+            Some("niri"),
+            true
+        ));
+        // Sin binario quickshell: no.
+        assert!(!can_use_quickshell_layer_shell(
+            Some("wayland-1"),
+            Some("niri"),
+            false
+        ));
     }
 
     #[test]
