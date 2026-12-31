@@ -3,6 +3,41 @@
  */
 import { $, call, fmtTime, imgUrl, setArtSlot, toast } from "../ipc.js";
 
+function syncActivityPill(state) {
+  const pill = $("pill-activity");
+  const txt = $("pill-activity-txt");
+  if (!pill || !txt) return;
+  const r = state.rec || {};
+  const v = state.vesktop || {};
+  const sf = state.sf || {};
+  const activeDl = (state.downloads?.items || []).find(
+    (it) => String(it.status ?? it.state ?? "").toLowerCase() === "downloading" || it.active === true
+  );
+  pill.classList.remove("rec", "live");
+  if (r.is_recording) {
+    txt.textContent = `REC ${fmtTime(r.recording_elapsed_secs)}`;
+    pill.dataset.targetTab = "clips";
+    pill.classList.add("rec");
+    pill.classList.remove("hidden");
+  } else if (v.in_voice) {
+    txt.textContent = `En voz · ${v.channel_name || "Sala"}`;
+    pill.dataset.targetTab = "voice";
+    pill.classList.add("live");
+    pill.classList.remove("hidden");
+  } else if (activeDl) {
+    const pct = Math.round(Math.max(0, Math.min(100, Number(activeDl.progress_pct ?? activeDl.progress ?? 0))));
+    txt.textContent = `Descargando · ${pct}%`;
+    pill.dataset.targetTab = "downloads";
+    pill.classList.remove("hidden");
+  } else if (sf.available && sf.playing && sf.title) {
+    txt.textContent = sf.title;
+    pill.dataset.targetTab = "music";
+    pill.classList.remove("hidden");
+  } else {
+    pill.classList.add("hidden");
+  }
+}
+
 export function createMusicController({ state, osk, nav, onHomeWidgets } = {}) {
   const focus = (el) => {
     if (!el) return;
@@ -20,7 +55,9 @@ export function createMusicController({ state, osk, nav, onHomeWidgets } = {}) {
     $("sf-artist").textContent = sf.artist || (sf.available ? playerLabel : "Pulsa «Abrir música» para iniciar.");
     const musicLabel = $("ov-music-label");
     if (musicLabel) musicLabel.textContent = playerLabel;
-    $("ov-sf").textContent = sf.playing ? "Pausar" : "Reproducir";
+    if ($("ov-sf")) $("ov-sf").textContent = sf.playing ? "Pausar" : "Reproducir";
+    $("dock-dot-music")?.classList.toggle("hidden", !Boolean(sf.available && sf.playing));
+    syncActivityPill(state);
 
     const searchSupported = !(sf.available && !sf.supports_search);
     const searchBar = $("sf-search-bar");

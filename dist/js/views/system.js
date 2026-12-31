@@ -5,6 +5,7 @@ import { $, call, captureFocus, isTauri, restoreFocus, toast } from "../ipc.js";
 import { PREVIEW_UPDATES } from "../state.js";
 
 const UPDATE_LOG_MAX_LINES = 180;
+const OLED_STORAGE_KEY = "sane-oled-mode";
 
 const PROFILE_ICONS = {
   pc: '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
@@ -18,6 +19,7 @@ const SFX_ICON_OFF = '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" strok
 export function createSystemController({ state, sfx, osk, nav, getWizard, getConnectivity, onSetTab } = {}) {
   let sysPowerPending = "";
   let sysPowerTimer = null;
+  let navFocusTimer = null;
 
   const focus = (el) => {
     if (!el) return;
@@ -34,13 +36,51 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
     state.profile = p;
     document.documentElement.dataset.profile = p;
     document.body.dataset.profile = p;
-    const label = p === "tv" ? "TV" : p === "mobile" ? "MÓVIL" : "PC";
+    const label = p === "tv" ? "TV" : p === "mobile" ? "Portátil" : "Monitor";
     if ($("txt-profile")) $("txt-profile").textContent = label;
     if ($("ico-profile")) $("ico-profile").innerHTML = PROFILE_ICONS[p];
     if ($("ov-profile")) $("ov-profile").textContent = label;
     document.querySelectorAll("#view-system [data-profile]").forEach((b) => {
       b.classList.toggle("active", b.dataset.profile === p);
     });
+  }
+
+  function renderOledUi() {
+    const on = Boolean(state.oledMode);
+    document.documentElement.dataset.oled = on ? "true" : "false";
+    const btn = $("btn-sys-oled");
+    if (btn) {
+      btn.textContent = on ? "Modo OLED (negro puro): ON" : "Modo OLED (negro puro): OFF";
+      btn.setAttribute("aria-pressed", String(on));
+      btn.classList.toggle("active", on);
+    }
+    const check = $("wizard-oled-mode");
+    if (check) check.checked = on;
+  }
+
+  function initOledMode() {
+    let on = false;
+    try { on = localStorage.getItem(OLED_STORAGE_KEY) === "1"; } catch {}
+    state.oledMode = on;
+    renderOledUi();
+  }
+
+  function toggleOledMode() {
+    state.oledMode = !state.oledMode;
+    try { localStorage.setItem(OLED_STORAGE_KEY, state.oledMode ? "1" : "0"); } catch {}
+    renderOledUi();
+    toast(`Modo OLED: ${state.oledMode ? "ON" : "OFF"}`);
+  }
+
+  function renderLibraryStats() {
+    const box = $("sys-library-stats");
+    if (!box) return;
+    const games = Array.isArray(state.games) ? state.games : [];
+    const counts = { steam: 0, dolphin: 0, epic: 0, custom: 0 };
+    for (const g of games) {
+      if (g?.source && counts[g.source] !== undefined) counts[g.source] += 1;
+    }
+    box.textContent = `${games.length} juegos en total · Steam: ${counts.steam} · Dolphin: ${counts.dolphin} · Epic: ${counts.epic} · Personalizados: ${counts.custom}`;
   }
 
   function renderModes() {
@@ -52,10 +92,10 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
     if (grid) grid.classList.toggle("hidden", !supports);
     if (fallback) fallback.classList.toggle("hidden", supports);
     if (fallbackText && env?.backend) {
-      fallbackText.textContent = `${env.backend.label || "Este entorno"} no soporta el cambio de modos de sesión. Puedes salir al escritorio o usar los perfiles de la consola.`;
+      fallbackText.textContent = `${env.backend.label || "Este entorno"} no soporta el cambio automático de modos. Puedes salir al escritorio desde el menú rápido.`;
     }
     const allBtn = $("overlay-mode-all");
-    if (allBtn) allBtn.textContent = supports ? "Cambiar a Escritorio (ALL)" : "Salir al escritorio";
+    if (allBtn) allBtn.textContent = supports ? "Cambiar a Escritorio" : "Salir al escritorio";
     document.querySelectorAll("#view-system [data-mode]").forEach((b) => {
       b.classList.toggle("active", supports && b.dataset.mode === state.mode);
       b.disabled = !supports;
@@ -101,8 +141,9 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
       const pillTxt = $("pill-updates-txt");
       if (pill && pillTxt) {
         pill.classList.toggle("hidden", !available || total === 0);
-        pillTxt.textContent = total === 1 ? "1 act." : `${total} act.`;
+        pillTxt.textContent = String(total);
       }
+      $("dock-dot-updates")?.classList.toggle("hidden", !available || total === 0);
 
       const titleEl = $("upd-title");
       const subEl = $("upd-sub");
@@ -348,12 +389,12 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
     }
     const sysBtn = $("btn-sys-sfx");
     if (sysBtn) {
-      sysBtn.textContent = muted ? "Sonidos: OFF" : "Sonidos: ON";
+      sysBtn.textContent = muted ? "Sonidos de interfaz: OFF" : "Sonidos de interfaz: ON";
       sysBtn.setAttribute("aria-pressed", String(on));
       sysBtn.classList.toggle("active", on);
     }
     const ovSpan = $("ov-sfx");
-    if (ovSpan) ovSpan.textContent = muted ? "Sonidos: OFF" : "Sonidos: ON";
+    if (ovSpan) ovSpan.textContent = muted ? "Sonidos UI: OFF" : "Sonidos UI: ON";
   }
 
   function toggleSfxMute() {
@@ -413,7 +454,16 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
       })
     );
 
+    $("btn-sys-oled")?.addEventListener("click", toggleOledMode);
     $("btn-sys-sfx")?.addEventListener("click", toggleSfxMute);
+    document.querySelectorAll(".settings-nav-item[data-sys-tab]").forEach((btn) => {
+      btn.addEventListener("focus", () => {
+        clearTimeout(navFocusTimer);
+        navFocusTimer = setTimeout(() => {
+          connectivity()?.setSystemPane?.(btn.dataset.sysTab);
+        }, 150);
+      });
+    });
     $("btn-pepomote")?.addEventListener("click", () => {
       toast("Abriendo PepoMote...");
       call("launch_pepomote");
@@ -466,6 +516,7 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
 
   return {
     renderProfile, renderModes, changeMode, changeProfile, cycleProfile,
+    initOledMode, toggleOledMode, renderOledUi, renderLibraryStats,
     renderUpdates, refreshUpdates, appendUpdateLog,
     openUpdateModal, closeUpdateModal, startNativeUpdate,
     clearSysPowerConfirm, renderSfxUi, toggleSfxMute, bindEvents,

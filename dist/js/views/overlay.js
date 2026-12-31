@@ -1,14 +1,17 @@
 /**
- * sane-console - Overlay (menú rápido)
+ * sane-console - Overlay (drawer derecho 4 pestañas, paridad con overlay/shell.qml)
  */
 import { $, call, invoke, isTauri, toast } from "../ipc.js";
 
+const OV_TABS = ["quick", "controllers", "media", "power"];
+
 export function createOverlayController({
-  state, sfx, nav, getViews,
-  onHideLaunchScreen, onToggleSfx, onCycleProfile, onToggleCursor,
+  state, sfx, nav, getViews, getConnectivity,
+  onOpenTab, onHideLaunchScreen, onToggleSfx, onCycleProfile, onToggleCursor,
   onCloseSession, onChangeMode,
 } = {}) {
   const views = () => (typeof getViews === "function" ? getViews() : getViews) || {};
+  const connectivity = () => (typeof getConnectivity === "function" ? getConnectivity() : getConnectivity);
 
   const focus = (el) => {
     if (!el) return;
@@ -44,6 +47,7 @@ export function createOverlayController({
     if (resumeBtn) {
       resumeBtn.textContent = state.session ? `Volver a ${state.session.title}` : "Volver a consola";
     }
+    $("ov-close-session")?.classList.toggle("hidden", !Boolean(state.session));
     const badge = $("ov-game-badge");
     const titleEl = $("ov-game-title");
     const inGame = Boolean(state.overlayOpen && state.session);
@@ -79,6 +83,95 @@ export function createOverlayController({
     }
   }
 
+  function renderOverlayBrightness() {
+    const ind = connectivity()?.getIndicators?.();
+    const show = Boolean(ind?.brightness_available);
+    const group = $("ov-bright-group");
+    if (group) group.classList.toggle("hidden", !show);
+    const pct = $("ov-bright-pct");
+    if (pct) pct.textContent = ind?.brightness_pct == null ? "—" : `${Math.round(ind.brightness_pct)}%`;
+  }
+
+  function renderOverlayControllers() {
+    const box = $("ov-controllers-list");
+    if (!box) return;
+    const list = Array.isArray(state.controllers) ? state.controllers : [];
+    box.innerHTML = "";
+    if (!list.length) {
+      const empty = document.createElement("div");
+      empty.className = "conn-empty";
+      empty.textContent = "Sin mandos conectados — conecta por USB o Bluetooth";
+      box.appendChild(empty);
+      return;
+    }
+    for (let i = 0; i < Math.min(4, list.length); i++) {
+      const c = list[i];
+      const connRaw = String(c.connection || "").toLowerCase();
+      const conn = connRaw === "usb" ? "USB" : connRaw === "bluetooth" ? "BT" : connRaw === "virtual" ? "Virtual" : "—";
+      const pct = c.battery_pct == null ? null : Math.max(0, Math.min(100, Math.round(c.battery_pct)));
+      const card = document.createElement("div");
+      card.className = `ov-ctrl-card p${i + 1}`;
+      const head = document.createElement("div");
+      head.className = "ctrl-slot-head";
+      const badge = document.createElement("span");
+      badge.className = "ctrl-player-badge";
+      badge.textContent = `P${i + 1}`;
+      const connEl = document.createElement("span");
+      connEl.className = "ctrl-conn-badge";
+      connEl.textContent = conn;
+      head.append(badge, connEl);
+
+      const name = document.createElement("strong");
+      name.className = "ov-ctrl-name";
+      name.textContent = c.name || `Mando P${i + 1}`;
+
+      const foot = document.createElement("div");
+      foot.className = "ov-ctrl-foot";
+      const bat = document.createElement("span");
+      bat.className = "ov-ctrl-bat tabular-nums";
+      bat.textContent = pct == null ? (conn === "USB" ? "USB · Conectado" : "Conectado") : `${pct}%${c.charging ? " · Cargando" : ""}`;
+      const idBtn = document.createElement("button");
+      idBtn.type = "button";
+      idBtn.className = "ov-item ov-ctrl-id-btn";
+      idBtn.dataset.ov = `identify-p${i}`;
+      idBtn.textContent = "Identificar";
+      idBtn.addEventListener("click", () => {
+        connectivity()?.identifyControllerByIndex?.(i);
+      });
+      foot.append(bat, idBtn);
+      card.append(head, name, foot);
+      box.appendChild(card);
+    }
+  }
+
+  function setOverlayTab(tab, focusFirst = true) {
+    const next = OV_TABS.includes(tab) ? tab : "quick";
+    clearOvConfirm();
+    state.overlayTab = next;
+    document.querySelectorAll("[data-ov-tab]").forEach((btn) => {
+      const on = btn.dataset.ovTab === next;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-selected", String(on));
+    });
+    document.querySelectorAll("[data-ov-pane]").forEach((pane) => {
+      pane.classList.toggle("hidden", pane.dataset.ovPane !== next);
+    });
+    if (next === "controllers") renderOverlayControllers();
+    if (next === "quick") renderOverlayBrightness();
+    if (focusFirst) {
+      const activePane = document.querySelector(`[data-ov-pane="${next}"]`);
+      const first = activePane?.querySelector("button:not(:disabled):not(.hidden)");
+      if (first) requestAnimationFrame(() => focus(first));
+    }
+  }
+
+  function cycleTab(delta) {
+    const idx = OV_TABS.indexOf(state.overlayTab || "quick");
+    const next = OV_TABS[(idx + delta + OV_TABS.length) % OV_TABS.length];
+    sfx?.move?.();
+    setOverlayTab(next, true);
+  }
+
   async function refreshSysAudio() {
     if (!isTauri) {
       renderSysAudioOverlay();
@@ -91,7 +184,7 @@ export function createOverlayController({
     }
   }
 
-  function setOverlay(open) {
+  function setOverlay(open, initialTab = "quick") {
     if (open && nav?.anyExtraModalOpen?.()) return;
     const wasOpen = state.overlayOpen;
     if (open && !wasOpen) sfx?.overlayOpen?.();
@@ -104,7 +197,9 @@ export function createOverlayController({
     if (isTauri) invoke("set_overlay_open", { open }).catch(() => {});
     if (open) {
       refreshSysAudio();
-      focus($("overlay")?.querySelector(".ov-item"));
+      renderOverlayBrightness();
+      renderOverlayControllers();
+      setOverlayTab(initialTab, true);
     } else {
       nav?.focusPrimaryForTab?.();
     }
@@ -118,6 +213,9 @@ export function createOverlayController({
   function bindEvents() {
     document.querySelectorAll('[data-action="close-overlay"]').forEach((el) =>
       el.addEventListener("click", () => setOverlay(false))
+    );
+    document.querySelectorAll("[data-ov-tab]").forEach((btn) =>
+      btn.addEventListener("click", () => setOverlayTab(btn.dataset.ovTab, true))
     );
     document.querySelectorAll("[data-ov]").forEach((b) => {
       b.addEventListener("click", async () => {
@@ -134,12 +232,51 @@ export function createOverlayController({
           }
           clearOvConfirm();
         }
+        // Acciones que cierran el overlay
         if (a === "resume") { resumeFromOverlay(); return; }
+        if (a === "rec-save") { call("sanerec_save_clip"); setOverlay(false); return; }
+        if (a === "open-controllers") {
+          setOverlay(false);
+          connectivity()?.openControllersModal?.();
+          return;
+        }
+        if (a === "vk-main") {
+          if (state.vesktop?.in_voice) {
+            vesktopCmd("disconnect");
+          } else {
+            setOverlay(false);
+            onOpenTab?.("voice");
+          }
+          return;
+        }
+        if (a === "close-session") { setOverlay(false); onCloseSession?.(); return; }
+        if (a === "mode-all") { setOverlay(false); onChangeMode?.("all"); return; }
+        if (a === "suspend" || a === "reboot" || a === "poweroff" || a === "quit") {
+          setOverlay(false);
+          call("power_action", { action: a });
+          return;
+        }
+        // Acciones en vivo (NO cierran el overlay)
         if (a === "sfx") { onToggleSfx?.(); return; }
+        if (a === "profile") { onCycleProfile?.(); return; }
+        if (a === "cursor") { onToggleCursor?.(); return; }
+        if (a === "bright-down" || a === "bright-up") {
+          await connectivity()?.adjustBrightness?.(a === "bright-up" ? 10 : -10);
+          renderOverlayBrightness();
+          return;
+        }
+        if (a === "sf-prev") { sfCmd("previous"); return; }
+        if (a === "sf-toggle") { sfCmd("play-pause"); return; }
+        if (a === "sf-next") { sfCmd("next"); return; }
         if (a === "sf-vol-down") { sfCmd("volume-down", "5"); return; }
         if (a === "sf-vol-up") { sfCmd("volume-up", "5"); return; }
-        if (a === "rec-save") { call("sanerec_save_clip"); setOverlay(false); return; }
         if (a === "rec-toggle") { call("sanerec_toggle_record"); return; }
+        if (a === "rec-replay-toggle") {
+          const res = await call("sanerec_toggle_replay");
+          if (res?.status) { state.rec = res.status; views().clips?.renderSanerecStatus?.(); }
+          if (res?.message) toast(res.message);
+          return;
+        }
         if (a === "rec-toggle-desktop") {
           const res = await call("sanerec_set_capture_desktop", { enabled: !(state.rec?.capture_desktop !== false) });
           if (res?.status) { state.rec = res.status; views().clips?.renderSanerecStatus?.(); }
@@ -169,16 +306,6 @@ export function createOverlayController({
         }
         if (a === "vk-mute") { vesktopCmd("toggle_mute"); return; }
         if (a === "vk-deaf") { vesktopCmd("toggle_deafen"); return; }
-        setOverlay(false);
-        if (a === "sf-toggle") sfCmd("play-pause");
-        else if (a === "sf-next") sfCmd("next");
-        else if (a === "profile") onCycleProfile?.();
-        else if (a === "cursor") onToggleCursor?.();
-        else if (a === "close-session") onCloseSession?.();
-        else if (a === "mode-all") onChangeMode?.("all");
-        else if (a === "suspend" || a === "reboot" || a === "poweroff" || a === "quit") {
-          call("power_action", { action: a });
-        }
       });
     });
 
@@ -197,6 +324,7 @@ export function createOverlayController({
 
   return {
     syncOverlaySessionUi, clearOvConfirm, renderSysAudioOverlay, refreshSysAudio,
-    setOverlay, resumeFromOverlay, bindEvents,
+    renderOverlayControllers, renderOverlayBrightness,
+    setOverlayTab, cycleTab, setOverlay, resumeFromOverlay, bindEvents,
   };
 }

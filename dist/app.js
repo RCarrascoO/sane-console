@@ -53,18 +53,20 @@ const nav = createNavController({
   getViews: () => views,
   setTab,
   cycleTab,
-  setOverlay: (open) => views.overlay.setOverlay(open),
+  setOverlay: (open, tab) => views.overlay.setOverlay(open, tab),
   resumeFromOverlay: () => views.overlay.resumeFromOverlay(),
   hideLaunchScreen: () => views.games.hideLaunchScreen(),
   isLaunchScreenOpen: () => views.games.isLaunchScreenOpen(),
   closeUpdateModal: (r) => views.system.closeUpdateModal(r),
   closeDlGameModal: (r) => views.downloads.closeDlGameModal(r),
   closeClipModal: (r) => views.clips.closeClipModal(r),
+  closeClipSettingsModal: (r) => views.clips.closeClipSettingsModal?.(r),
   closeProtonModal: (r) => views.games.closeProtonModal(r),
+  closeGameOptionsModal: (r) => views.games.closeGameOptionsModal?.(r),
   onSelectGame: (id, scroll) => views.games.selectGame(id, scroll),
   onLaunchSelected: () => views.games.launchSelected(),
   onToggleFavorite: () => views.games.toggleFavorite(),
-  onToggleGamescope: () => views.games.toggleGamescopeForSelected(),
+  onOpenGameOptions: () => views.games.openGameOptionsModal?.(),
   onOpenGamesSearch: () => views.games.openGamesSearchOsk(),
   onSaveClip: () => { if (isTauri) call("sanerec_save_clip"); },
 });
@@ -96,7 +98,25 @@ views.media = createMediaController({ state, onLaunchMedia: (id, title) => views
 views.music = createMusicController({ state, osk, nav, onHomeWidgets: () => views.games.renderHomeWidgets() });
 views.downloads = createDownloadsController({ state, sfx, osk, nav, onLaunchGameId: (id) => { state.selectedId = id; views.games.launchSelected(); } });
 views.system = createSystemController({ state, sfx, osk, nav, getWizard: () => wizard, getConnectivity: () => connectivity, onSetTab: setTab });
-views.overlay = createOverlayController({ state, sfx, nav, getViews: () => views, onHideLaunchScreen: () => views.games.hideLaunchScreen(), onToggleSfx: () => views.system.toggleSfxMute(), onCycleProfile: () => views.system.cycleProfile(), onToggleCursor: toggleCursor, onCloseSession: () => views.games.closeSession(), onChangeMode: (m) => views.system.changeMode(m) });
+views.overlay = createOverlayController({
+  state, sfx, nav, getViews: () => views,
+  getConnectivity: () => connectivity,
+  onOpenTab: setTab,
+  onHideLaunchScreen: () => views.games.hideLaunchScreen(),
+  onToggleSfx: () => views.system.toggleSfxMute(),
+  onCycleProfile: () => views.system.cycleProfile(),
+  onToggleCursor: toggleCursor,
+  onCloseSession: () => views.games.closeSession(),
+  onChangeMode: (m) => views.system.changeMode(m),
+});
+
+const UTILITY_VIEW_LABELS = {
+  clips: "Álbum",
+  voice: "Chat de voz",
+  music: "Música",
+  downloads: "Descargas",
+  system: "Ajustes",
+};
 
 function clearSysPowerConfirm() {
   views.system.clearSysPowerConfirm();
@@ -113,6 +133,11 @@ function setTab(tab) {
     b.classList.toggle("active", on);
     b.setAttribute("aria-selected", String(on));
   });
+  const backPill = $("topbar-back-pill");
+  const viewName = $("topbar-view-name");
+  const utilityLabel = UTILITY_VIEW_LABELS[tab] || "";
+  if (backPill) backPill.classList.toggle("hidden", !utilityLabel);
+  if (viewName && utilityLabel) viewName.textContent = utilityLabel;
   document.querySelectorAll(".view").forEach((v) => {
     v.classList.toggle("active", v.dataset.view === tab);
   });
@@ -123,6 +148,7 @@ function setTab(tab) {
   if (tab === "voice") views.voice.refreshVesktop();
   if (tab === "system") {
     views.system.refreshUpdates();
+    views.system.renderLibraryStats?.();
     connectivity.onTabChanged(tab);
     wizard?.onTabChanged?.(tab);
   }
@@ -139,11 +165,8 @@ function setTab(tab) {
   requestAnimationFrame(() => nav.focusPrimaryForTab());
 }
 
-function cycleTab(delta) {
-  const tabs = ["games", "clips", "voice", "media", "music", "downloads", "system"];
-  const idx = tabs.indexOf(state.tab);
-  const next = tabs[(idx + delta + tabs.length) % tabs.length];
-  setTab(next);
+function cycleTab() {
+  setTab(state.tab === "games" ? "media" : "games");
 }
 
 async function toggleCursor() {
@@ -166,10 +189,15 @@ function renderControllers() {
     }
   }
   connectivity.onControllersChanged(state.controllers);
+  views.overlay.renderOverlayControllers?.();
 }
 
 async function handleConfigUpdated(cfg) {
   if (!cfg || typeof cfg !== "object") return;
+  if (cfg.default_profile && ["pc", "tv", "mobile"].includes(cfg.default_profile)) {
+    state.profile = cfg.default_profile;
+    views.system.renderProfile();
+  }
   if (isTauri) {
     const sf = await call("spotifast_status");
     if (sf) { state.sf = sf; views.music.renderSpotifast(); }
@@ -184,18 +212,60 @@ function bindGlobalEvents() {
     btn.addEventListener("click", () => setTab(btn.dataset.tab));
   });
 
-  $("brand-btn")?.addEventListener("click", () => setTab("system"));
+  $("brand-btn")?.addEventListener("click", () => {
+    views.games.closeAllGames?.(false);
+    setTab("games");
+  });
+  $("topbar-back-pill")?.addEventListener("click", () => setTab("games"));
+  $("pill-activity")?.addEventListener("click", (e) => {
+    const target = e.currentTarget?.dataset?.targetTab || "games";
+    setTab(target);
+  });
   $("pill-updates")?.addEventListener("click", () => {
+    state.lastDockOrigin = "system";
     setTab("system");
     connectivity.setSystemPane("updates");
     requestAnimationFrame(() => nav.focusEl($("btn-upd-launch")));
   });
-  $("pill-vesktop")?.addEventListener("click", () => setTab("voice"));
-  $("pill-rec")?.addEventListener("click", () => setTab("clips"));
-  $("btn-profile")?.addEventListener("click", () => views.system.cycleProfile());
-  $("btn-sfx")?.addEventListener("click", () => views.system.toggleSfxMute());
   $("btn-menu")?.addEventListener("click", () => views.overlay.setOverlay(!state.overlayOpen));
-  $("mini-music")?.addEventListener("click", () => setTab("music"));
+
+  document.querySelectorAll("#home-dock [data-dock]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const dock = btn.dataset.dock;
+      if (dock === "controllers") {
+        state.lastDockOrigin = "controllers";
+        connectivity.openControllersModal();
+      } else if (dock === "power") {
+        views.overlay.setOverlay(true, "power");
+      } else if (dock) {
+        state.lastDockOrigin = dock;
+        setTab(dock);
+      }
+    });
+  });
+
+  $("btn-rescan-games")?.addEventListener("click", async () => {
+    if (!isTauri) {
+      views.system.renderLibraryStats?.();
+      toast("Biblioteca actualizada (preview)");
+      return;
+    }
+    toast("Escaneando biblioteca…");
+    const games = await call("list_games");
+    if (Array.isArray(games)) {
+      state.games = games;
+      views.games.initFavorites();
+      views.games.renderShelf();
+      views.games.renderHero();
+      views.games.renderAllGamesGrid();
+      views.system.renderLibraryStats?.();
+      toast(`${games.length} juegos encontrados`);
+    }
+  });
+
+  $("btn-sys-connect-bt-pad")?.addEventListener("click", () => {
+    connectivity.connectBluetoothFromModal?.();
+  });
 
   document.body.addEventListener("click", (e) => {
     const btn = e.target.closest("button");
@@ -279,6 +349,11 @@ function bindTauriEvents() {
     if (payload) { state.vesktop = payload; views.voice.renderVesktop(); }
   });
 
+  listen("sfx-changed", ({ payload }) => {
+    sfx.setMuted(Boolean(payload));
+    views.system.renderSfxUi();
+  });
+
   listen("updates-changed", ({ payload }) => {
     if (payload) { state.updates = payload; views.system.renderUpdates(); }
   });
@@ -334,8 +409,11 @@ function bindTauriEvents() {
 
 function tickClock() {
   const d = new Date();
+  const txt = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   const clock = $("clock");
-  if (clock) clock.textContent = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  if (clock) clock.textContent = txt;
+  const ovClock = $("ov-clock");
+  if (ovClock) ovClock.textContent = txt;
 }
 
 function startClock() {
@@ -401,8 +479,10 @@ async function init() {
   }
 
   views.games.initFavorites();
+  views.system.initOledMode?.();
   views.system.renderProfile();
   views.system.renderModes();
+  views.system.renderLibraryStats?.();
   renderControllers();
   views.games.renderSession();
   views.games.renderHero();
@@ -416,6 +496,7 @@ async function init() {
   views.system.renderSfxUi();
   await wizard.init();
   views.system.renderModes();
+  views.system.renderOledUi?.();
   if (isTauri) call("sfx_set_muted", { muted: sfx.isMuted() });
   requestAnimationFrame(() => nav.focusPrimaryForTab());
 }

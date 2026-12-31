@@ -4,21 +4,22 @@
 
 ## Identity
 
-**Sane Material Console** hereda el ADN cromático y tipográfico de `sane-rec` v0.9.5 (`Fraunces` en display + superficies oscuras cálidas `#151419` con bordes `#2E2A38`, acentos marfil/uva/menta/coral) y lo evoluciona hacia una consola moderna modular, con contraste WCAG AA, escala fija `rem`, Home estilo PS5 / Steam Deck, Grilla 2D `"Todos los juegos"` y ergonomía estricta de joystick en `PC` (`1360×768`), `TV` y `Móvil`.
+**Sane Material Console** hereda el ADN cromático y tipográfico de `sane-rec` v0.9.5 (`Fraunces` en display + superficies oscuras cálidas `#151419` con bordes `#2E2A38`, acentos marfil/uva/menta/coral) y lo evoluciona en **Sane Console 2.0** hacia una consola comercial sin jerga de Linux inspirada en **PS5**, **Steam Deck**, **Xbox Series** y **Nintendo Switch 1/2**: cabecera pasiva de 2 pestañas (`Juegos` | `Media`), Home despejado con dock inferior, **Ajustes** en 2 paneles, **Menú rápido (QAM)** unificado como drawer lateral derecho de 4 pestañas, **Modo OLED** negro puro (piso 5% de brillo), escalado `16:10`, Grilla 2D `"Todos los juegos"` y OOBE de 3 pasos.
 
-## Architecture (`dist/`)
+## Architecture (`dist/` & `overlay/`)
 
 - **CSS modular** (cargado vía `<link rel="stylesheet">` directo en [dist/index.html](file:///home/sane/Proyectos/sane-console/dist/index.html), sin bundler ni hexes fuera de `:root`):
-  - `dist/css/tokens.css` — paleta `:root`, `@font-face` local `Fraunces`, variables por perfil (`html[data-profile="pc|tv|mobile"]`) y `@media (prefers-reduced-motion: reduce)`.
+  - `dist/css/tokens.css` — paleta `:root`, `@font-face` local `Fraunces`, modo OLED `html[data-oled="true"]` (negro puro `#000000` en superficies, scrims y glass), variables por perfil (`html[data-profile="pc|tv|mobile"]`), `@media (min-height: 800px)` para `16:10` y `@media (prefers-reduced-motion: reduce)`.
   - `dist/css/base.css` — reset, controles Tier 1 (`min-height: var(--ctrl-h)`), anillo de foco, `scroll-margin`, chips, inputs y badges.
-  - `dist/css/shell.css` — crossfade `.hero-bg` exclusivamente por `opacity`, `.topbar` compacta sin desborde en PC/TV/Móvil, `.bottombar` con glifos contextuales.
-  - `dist/css/views.css` — Home Juegos (`#games-home-view`), Grilla 2D (`#games-all-view`), Clips, Voz, Media, Música, Descargas y Sistema (4 bloques verticales con Energía aislada al fondo).
-  - `dist/css/modals.css` — Overlay HTML en 2 columnas (`.ov-row-2` / `.ov-row-3`), Wizard, Añadir juego, Mandos, Wi-Fi Pass, Actualizaciones, Clip Player, Proton, Launch Screen, OSK (`hidden` + `.osk-action-space`, teclas ≥ `48px`) y Toast.
+  - `dist/css/shell.css` — crossfade `.hero-bg` exclusivamente por `opacity`, `.topbar` pasiva de 2 pestañas sin desborde en PC/TV/Móvil (oculta `#pill-activity` de voz/música en Home para no duplicar `.home-ambient`), `.topbar-back-pill` y `.bottombar` compacta (5 glifos contextuales).
+  - `dist/css/views.css` — Home Juegos (`#games-home-view` con hero limpio, píldoras `.home-ambient`, shelf `2:3` y dock inferior `#home-dock`), Grilla 2D (`#games-all-view`), Álbum (`#view-clips` con barra mínima + filtros condicionales), Chat de voz, Media, Música, Descargas (2 subtabs `En curso`/`Instalar`), y **Ajustes** en 2 paneles (`.settings-shell`, 7 categorías + `.modes-grid` de 2 columnas en `Sesión y Energía`).
+  - `dist/css/modals.css` — Overlay HTML `#overlay` (drawer lateral derecho de 4 pestañas en paridad con `overlay/shell.qml`, fix `.ov-item.ov-ctrl-id-btn`), `#game-options-modal` (`⋯ Opciones`), `#clip-settings-modal`, Wizard OOBE de 3 pasos (+ Avanzado opcional, `padding: 4px` en `.wizard-body`), Añadir juego, Mandos, Wi-Fi Pass, Actualizaciones, Clip Player, Proton, Launch Screen, OSK y Toast.
 - **JS modular (Native ESM):**
-  - `dist/app.js` — orquestador delgado que conecta módulos, topbar y los 13 eventos Tauri.
-  - `dist/js/state.js`, `dist/js/ipc.js`, `dist/js/nav.js` — estado/previews, puente Tauri/formatos/`setArtSlot`/`captureFocus`/`restoreFocus`, y motor de navegación espacial determinista por zonas (`row`, `grid`, `columns`).
-  - `dist/js/views/{games,clips,voice,media,music,downloads,system,overlay}.js` — vistas aisladas con preservación de foco y cero `<img>` vacíos.
-  - `dist/connectivity.js`, `dist/wizard.js`, `dist/osk.js`, `dist/sfx.js` — módulos dedicados saneados (SVGs de batería en vez de emojis, navegación con flechas en OSK, `"Spotifast"` en Wizard).
+  - `dist/app.js` — orquestador delgado que conecta módulos, dock, topbar pasiva y eventos Tauri (incluyendo `"sfx-changed"`).
+  - `dist/js/state.js`, `dist/js/ipc.js`, `dist/js/nav.js` — estado/previews (`overlayTab`, `gameOptionsModalOpen`, `clipSettingsModalOpen`, `dlPane`, `sysTab`, `oledMode`), puente Tauri/`setArtSlot`, y motor de navegación espacial determinista por zonas (`row`, `grid`, `columns`) con `lb`/`rb`/`Tab` en el drawer QAM, atajo `O`/`X`/`□` para `⋯ Opciones`, y retorno en 2 pasos desde `.settings-panel` → `.settings-nav` → dock.
+  - `dist/js/views/{games,clips,voice,media,music,downloads,system,overlay}.js` — vistas aisladas con revelación progresiva, lenguaje humano (`Álbum`, `Chat de voz`, `Repetición instantánea`, `Compatibilidad`, `Pantalla optimizada`) y cero `<img>` vacíos.
+  - `dist/connectivity.js`, `dist/wizard.js`, `dist/osk.js`, `dist/sfx.js` — resumen `P1`–`P4` en Ajustes, piso de brillo `5%` OLED, OOBE de 3 pasos con detección portátil/laptop (`default_profile` + OLED), `sfx.setMuted(val)` y navegación con flechas en OSK.
+- **QAM in-game (`overlay/shell.qml`):** drawer lateral derecho en Quickshell (`pragma ComponentBehavior: Bound`) de 4 pestañas (`Rápido`, `Mandos`, `Media`, `Energía`) con navegación determinista por IDs (`currentTabRows()`/`selectedActionId`), cabecera en 2 filas (título completo + `Flow` de reloj/mandos/batería/voz/REC), pie de atajos anclado al fondo, tarjetas `P1`–`P4` con `Identificar`, brillo `±10%` (piso `5%`), `Sonidos UI`, polling vivo cada `1000ms` y confirmación en 2 toques (`close-session`, `suspend`, `reboot`, `poweroff`).
 
 ## Palette
 
@@ -66,25 +67,27 @@
 - **Motor espacial determinista (`dist/js/nav.js`):** zonas anotadas con `data-nav-zone` y `data-nav-layout="row|grid|columns"` (+ `data-nav-col` en columnas) sin zig-zag ni saltos diagonales.
 - **Focus Ring:** `outline: 3px solid var(--primary); outline-offset: 2px; box-shadow: 0 0 0 5px var(--focus-ring);` + `scroll-margin-block/inline: 56px`.
 - **Direct Scanout:** `geometry-corner-radius 0`, `clip-to-geometry false` y `opacity 1.0` en `niri` (`active-mode.kdl`) para consola y juegos en Polaris 10.
-- **Overlay QAM:** `overlay/shell.qml` (Quickshell) y `#overlay` HTML fallback en 2 columnas, ambos con confirmación en **2 toques** para `close-session`, `suspend`, `reboot` y `poweroff`, además de `Sonidos: ON/OFF` accesible con mando.
+- **Overlay QAM (paridad dual):** `overlay/shell.qml` (Quickshell) y `#overlay` HTML fallback comparten diseño de drawer lateral derecho de **4 pestañas** (`Rápido`, `Mandos`, `Media`, `Energía`) navegables con `L1`/`R1`/`Tab`, confirmación en **2 toques** para `close-session`, `suspend`, `reboot` y `poweroff`, estado `P1`–`P4` con `Identificar`, brillo `±10%` (piso `5%` OLED), batería, reloj y `Sonidos UI: ON/OFF`.
 - **Motion:** transiciones `140ms cubic-bezier(0.2, 0.8, 0.2, 1)` + respeto a `@media (prefers-reduced-motion: reduce)`.
 
 ## Library & Favorites
 
-- **Home (`#games-home-view`):** Hero protagonista con crossfade por `opacity`, widgets de Voz y Música (con `<button class="hw-top">` y `setArtSlot`), y fila inferior de hasta 14 juegos (**Favoritos primero + Recientes**) cerrada por la tarjeta **`Todos los juegos (N)`**.
+- **Home (`#games-home-view`):** Hero protagonista limpio (título + **`▶ Jugar`** + **`⋯ Opciones`**), crossfade por `opacity`, píldoras ambientales dinámicas de Voz/Música (solo si están activas), fila inferior de hasta 14 juegos (**Favoritos primero + Recientes**) cerrada por la tarjeta **`Todos los juegos (N)`**, y dock estilo Switch 2 (`Álbum`, `Chat de voz`, `Música`, `Descargas`, `Mandos`, `Ajustes`, `Energía`).
 - **Grilla 2D (`#games-all-view`):** filtros por fuente (`Todos`, `Steam`, `Dolphin`, `Epic`, `Custom`), orden (`Favoritos`, `Recientes`, `A–Z`), búsqueda OSK y pin de favoritos persistido de forma atómica en `$XDG_DATA_HOME/sane-console/favorites.json` vía `toggle_favorite_game`.
 
-## Profiles
+## Profiles & OLED
 
 - `pc` (`15px`, `--ctrl-h: 44px`): `1360×768` escritorio.
 - `tv` (`17.5px`, `--ctrl-h: 50px`): lectura 10-foot, topbar compactada.
 - `mobile` (`18px`, `--ctrl-h: 48px`): cuadrículas colapsadas, topbar mínima sin `.brand-text`.
+- **Modo OLED (`html[data-oled="true"]`):** superficies, glass y scrims en negro puro (`#000000`), persistido en `localStorage` (`sane-oled-mode`) y piso de brillo del `5%` en backend y UI.
+- **16:10 (`@media (min-height: 800px)`):** escalado ampliado de posters tras las reglas `data-profile` (`1440×900`, `1280×800`, `1920×1200`).
 
 ## Shortcuts
 
-- `F12` / `PS` / `Share+Options`: Menú rápido (QAM).
+- `F12` / `PS` / `Share+Options`: Menú rápido (QAM de 4 pestañas).
 - `F10` / `Share+L1` (`View+LB`): Guardar clip instantáneo (`sane-rec`).
 - `F9`: Grabación continua en `sane-rec`.
+- `O` / `X` (Xbox) / `□` (PS) / `Y` (Switch): Abrir `⋯ Opciones del juego` en Home (o búsqueda OSK con `X`/`□` en Grilla 2D).
 - `F` / `Y` (Xbox) / `△` (PS) / `X` (Switch): Fijar o quitar favorito en `Juegos` (solo con `!state.cursor`).
-- `X` / `□`: Toggle Gamescope en Home, o búsqueda OSK en Grilla 2D.
-- `Tab` / `L1` / `R1`: Cambiar sección (bloqueado con modales, overlay o pantalla de carga abiertos).
+- `Tab` / `L1` / `R1`: Cambiar pestaña en el Menú rápido (si está abierto), alternar `Juegos / Media`, o subtabs de `Descargas`.

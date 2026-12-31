@@ -5,7 +5,9 @@
  * 100% navegable con mando mediante activeRoot()/moveSpatial() de app.js.
  */
 
-const STEP_LABELS = ["Entorno", "Pantallas", "Música", "Resumen"];
+const STEP_LABELS = ["Pantalla", "Conexión", "Listo", "Avanzado"];
+const OLED_STORAGE_KEY = "sane-oled-mode";
+const PROFILE_NAMES = { pc: "Monitor", tv: "TV", mobile: "Portátil" };
 const PREVIEW_WIZARD_SEEN_KEY = "sane-preview-wizard-seen";
 
 const PREVIEW_CONFIG = {
@@ -237,6 +239,9 @@ export function initWizard(opts = {}) {
   let wizardOpen = false;
   let addGameOpen = false;
   let wizardStep = 0;
+  let advancedUnlocked = false;
+  let userPickedProfile = false;
+  let laptopDetected = false;
   let wizardSaving = false;
   let addGameBusy = false;
   let draft = emptyDraft();
@@ -246,6 +251,7 @@ export function initWizard(opts = {}) {
 
   function emptyDraft() {
     return {
+      defaultProfile: "pc",
       primary: "",
       secondary: "",
       disableSecondary: false,
@@ -254,6 +260,78 @@ export function initWizard(opts = {}) {
       browser: "",
       steamLibraries: [],
     };
+  }
+
+  function readOledMode() {
+    try { return localStorage.getItem(OLED_STORAGE_KEY) === "1"; } catch { return false; }
+  }
+
+  function applyOledMode(enabled) {
+    const on = Boolean(enabled);
+    try { localStorage.setItem(OLED_STORAGE_KEY, on ? "1" : "0"); } catch {}
+    document.documentElement.dataset.oled = on ? "true" : "false";
+    const check = byId("wizard-oled-mode");
+    if (check) check.checked = on;
+    const sysBtn = byId("btn-sys-oled");
+    if (sysBtn) {
+      sysBtn.textContent = on ? "Modo OLED (negro puro): ON" : "Modo OLED (negro puro): OFF";
+      sysBtn.setAttribute("aria-pressed", String(on));
+      sysBtn.classList.toggle("active", on);
+    }
+  }
+
+  function syncProfileCards() {
+    const cur = ["pc", "tv", "mobile"].includes(draft.defaultProfile) ? draft.defaultProfile : "pc";
+    document.querySelectorAll("[data-wizard-profile]").forEach((btn) => {
+      const on = btn.dataset.wizardProfile === cur;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-checked", String(on));
+    });
+  }
+
+  async function refreshWizardIndicators() {
+    let ind = typeof window !== "undefined" && window.saneIndicators ? window.saneIndicators : null;
+    if (!ind && !isPreview) {
+      ind = await callInvoke("system_indicators", {}, true);
+    }
+    laptopDetected = Boolean(ind?.battery_available);
+    const hint = byId("wizard-laptop-hint");
+    if (hint) {
+      hint.textContent = "Detectamos un portátil — recomendamos el modo OLED para ahorrar batería y cuidar la pantalla.";
+      hint.classList.toggle("hidden", !laptopDetected);
+    }
+    if (laptopDetected && !envReport?.config?.wizard_completed && !userPickedProfile && draft.defaultProfile === "pc") {
+      draft.defaultProfile = "mobile";
+      syncProfileCards();
+    }
+  }
+
+  async function refreshWizardConnectionStatus() {
+    const netEl = byId("wizard-net-status");
+    const ctrlEl = byId("wizard-ctrl-status");
+    if (isPreview) {
+      if (netEl) netEl.textContent = "Ethernet · Casa Sane 5G";
+      if (ctrlEl) ctrlEl.textContent = "3 mandos detectados";
+      return;
+    }
+    const [wifi, st] = await Promise.all([
+      callInvoke("wifi_get_state", {}, true),
+      callInvoke("get_state", {}, true),
+    ]);
+    if (netEl) {
+      if (wifi?.ethernet_connected) netEl.textContent = "Conectado por Ethernet";
+      else if (wifi?.active_ssid) netEl.textContent = `Wi-Fi · ${wifi.active_ssid}`;
+      else if (wifi?.wifi_available) netEl.textContent = wifi.wifi_enabled ? "Wi-Fi encendido · sin red" : "Wi-Fi apagado";
+      else netEl.textContent = "Sin conexión de red detectada";
+    }
+    if (ctrlEl) {
+      const list = Array.isArray(st?.controllers) ? st.controllers : [];
+      ctrlEl.textContent = list.length === 0
+        ? "Ninguno conectado aún"
+        : list.length === 1
+          ? `1 mando · ${list[0].name || "Mando"}`
+          : `${list.length} mandos detectados`;
+    }
   }
 
   function buildPreviewReport() {
@@ -555,7 +633,9 @@ export function initWizard(opts = {}) {
     const music = cfg.music || {};
     const paths = cfg.paths || {};
     const browser = String(paths.web_browser_bin || "");
+    const rawProfile = String(cfg.default_profile || "pc");
     return {
+      defaultProfile: ["pc", "tv", "mobile"].includes(rawProfile) ? rawProfile : "pc",
       primary: String(monitors.primary || ""),
       secondary: String(monitors.secondary || ""),
       disableSecondary: Boolean(monitors.disable_secondary_on_tv_mobile),
@@ -695,6 +775,9 @@ export function initWizard(opts = {}) {
     setChoiceValue("wizard-music-options", draft.musicBackend);
     setChoiceValue("wizard-player-options", draft.preferredPlayer);
     setChoiceValue("wizard-browser-options", draft.browser);
+    syncProfileCards();
+    const oled = byId("wizard-oled-mode");
+    if (oled) oled.checked = readOledMode();
   }
 
   function syncDraftFromDom() {
@@ -728,7 +811,7 @@ export function initWizard(opts = {}) {
     if (back) back.disabled = wizardSaving || wizardStep === 0;
     if (next) {
       next.disabled = wizardSaving;
-      next.textContent = wizardSaving ? "Guardando…" : wizardStep === 3 ? "Finalizar" : "Siguiente";
+      next.textContent = wizardSaving ? "Guardando…" : wizardStep >= 2 ? "Finalizar" : "Siguiente";
     }
     if (skip) skip.disabled = wizardSaving;
     if (closeX) closeX.disabled = wizardSaving;
@@ -738,6 +821,7 @@ export function initWizard(opts = {}) {
     const box = byId("wizard-summary");
     if (!box) return;
     const rows = [
+      ["Interfaz", PROFILE_NAMES[draft.defaultProfile] || "Monitor"],
       ["Entorno", envReport?.backend?.label || "Sin datos"],
       ["Monitor principal", draft.primary || "Automático"],
       ["Monitor secundario", draft.secondary || "Ninguno / Automático"],
@@ -773,18 +857,24 @@ export function initWizard(opts = {}) {
   function setWizardStep(next, focusStep = true) {
     if (wizardOpen) syncDraftFromDom();
     wizardStep = Math.max(0, Math.min(3, Number(next) || 0));
+    if (wizardStep === 3) advancedUnlocked = true;
     for (let i = 0; i < 4; i += 1) {
       const stepEl = byId(`wizard-step-${i + 1}`);
       if (stepEl) stepEl.classList.toggle("hidden", i !== wizardStep);
       document.querySelectorAll(`[data-wizard-dot="${i}"]`).forEach((dot) => {
+        if (i === 3) dot.classList.toggle("hidden", !advancedUnlocked && wizardStep !== 3);
         dot.classList.toggle("active", i === wizardStep);
         dot.classList.toggle("done", i < wizardStep);
       });
     }
     const sub = byId("wizard-sub");
-    if (sub) sub.textContent = `Paso ${wizardStep + 1} de 4 · ${STEP_LABELS[wizardStep]}`;
+    if (sub) {
+      const total = advancedUnlocked || wizardStep === 3 ? 4 : 3;
+      sub.textContent = `Paso ${wizardStep + 1} de ${total} · ${STEP_LABELS[wizardStep]}`;
+    }
     updateWizardButtons();
     showWizardError("");
+    if (wizardStep === 1) refreshWizardConnectionStatus();
     if (wizardStep === 3) renderWizardSummary();
     if (focusStep) focusWizardStep();
   }
@@ -792,6 +882,7 @@ export function initWizard(opts = {}) {
   function collectPatch() {
     syncDraftFromDom();
     return {
+      default_profile: ["pc", "tv", "mobile"].includes(draft.defaultProfile) ? draft.defaultProfile : "pc",
       primary_monitor: draft.primary || "",
       secondary_monitor: draft.secondary || "",
       disable_secondary_on_tv_mobile: Boolean(draft.disableSecondary),
@@ -807,6 +898,7 @@ export function initWizard(opts = {}) {
     if (!previewConfig.monitors) previewConfig.monitors = {};
     if (!previewConfig.music) previewConfig.music = {};
     if (!previewConfig.paths) previewConfig.paths = {};
+    previewConfig.default_profile = patch.default_profile || "pc";
     previewConfig.monitors.primary = patch.primary_monitor || "";
     previewConfig.monitors.secondary = patch.secondary_monitor || "";
     previewConfig.monitors.disable_secondary_on_tv_mobile = Boolean(patch.disable_secondary_on_tv_mobile);
@@ -841,7 +933,7 @@ export function initWizard(opts = {}) {
         prev.isConnected &&
         prev.offsetParent !== null &&
         !prev.disabled &&
-        !prev.closest("#widget-voice, #hw-vk-mute, #hw-vk-deaf, #hw-vk-main") &&
+        !prev.closest(".topbar, #widget-voice, #ambient-voice, #hw-vk-mute, #hw-vk-deaf, #hw-vk-main") &&
         !prev.hasAttribute("data-power")
       ) {
         focus(prev);
@@ -862,6 +954,8 @@ export function initWizard(opts = {}) {
     if (isAddGameOpen()) closeAddGameModal(false);
     wizardReturnFocus = document.activeElement;
     wizardOpen = true;
+    advancedUnlocked = false;
+    userPickedProfile = false;
     draft = draftFromConfig();
     buildWizardOptions();
     applyDraftToDom();
@@ -869,6 +963,7 @@ export function initWizard(opts = {}) {
     modal.classList.remove("hidden");
     wizardStep = -1;
     setWizardStep(0, false);
+    refreshWizardIndicators();
     focusWizardStep();
   }
 
@@ -925,7 +1020,8 @@ export function initWizard(opts = {}) {
   function handleWizardBack() {
     if (isWizardOpen()) {
       if (wizardSaving) return true;
-      if (wizardStep > 0) setWizardStep(wizardStep - 1);
+      if (wizardStep === 3) setWizardStep(2);
+      else if (wizardStep > 0) setWizardStep(wizardStep - 1);
       else closeWizardModal(true);
       return true;
     }
@@ -1263,14 +1359,39 @@ export function initWizard(opts = {}) {
     });
     byId("btn-wizard-back")?.addEventListener("click", () => {
       if (wizardSaving) return;
-      if (wizardStep > 0) setWizardStep(wizardStep - 1);
+      if (wizardStep === 3) setWizardStep(2);
+      else if (wizardStep > 0) setWizardStep(wizardStep - 1);
       else closeWizardModal(true);
     });
     byId("btn-wizard-skip")?.addEventListener("click", () => closeWizardModal(true));
     byId("btn-wizard-next")?.addEventListener("click", () => {
       if (wizardSaving) return;
-      if (wizardStep < 3) setWizardStep(wizardStep + 1);
+      if (wizardStep < 2) setWizardStep(wizardStep + 1);
       else saveWizard();
+    });
+    document.querySelectorAll("[data-wizard-profile]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const val = btn.dataset.wizardProfile;
+        if (!["pc", "tv", "mobile"].includes(val)) return;
+        userPickedProfile = true;
+        draft.defaultProfile = val;
+        syncProfileCards();
+      });
+    });
+    byId("wizard-oled-mode")?.addEventListener("change", (e) => {
+      applyOledMode(Boolean(e.target?.checked));
+    });
+    byId("btn-wizard-wifi")?.addEventListener("click", () => {
+      closeWizardModal(false);
+      document.dispatchEvent(new CustomEvent("sane-wizard-open-conn", { detail: "wifi" }));
+    });
+    byId("btn-wizard-bt")?.addEventListener("click", () => {
+      closeWizardModal(false);
+      document.dispatchEvent(new CustomEvent("sane-wizard-open-conn", { detail: "bt" }));
+    });
+    byId("btn-wizard-advanced")?.addEventListener("click", () => {
+      advancedUnlocked = true;
+      setWizardStep(3);
     });
     byId("btn-open-wizard")?.addEventListener("click", () => openAssistant());
     byId("btn-add-game")?.addEventListener("click", () => openAddGameModal());

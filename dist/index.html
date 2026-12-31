@@ -20,72 +20,52 @@
     <div class="shell">
       <header class="topbar">
         <div class="topbar-left">
-          <button id="brand-btn" type="button" class="brand" data-action="go-system" title="Sistema y modos">
+          <button id="brand-btn" type="button" class="brand" tabindex="-1" title="Volver a Juegos">
             <img class="brand-logo" src="./assets/sane-console-logo.svg" alt="" />
             <span class="brand-text">sane</span>
           </button>
 
-          <nav class="tabs" role="tablist" aria-label="Secciones">
-            <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="games">Juegos</button>
-            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="clips">Clips</button>
-            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="voice">Voz</button>
-            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="media">Media</button>
-            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="music">Música</button>
-            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="downloads">Descargas <span class="tab-exp">EXP</span></button>
-            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="system">Sistema</button>
+          <nav class="tabs" role="tablist" aria-label="Secciones principales">
+            <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="games" tabindex="-1">Juegos</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="media" tabindex="-1">Media</button>
           </nav>
+
+          <button id="topbar-back-pill" type="button" class="topbar-back-pill hidden" tabindex="-1" title="Volver a Juegos">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+            <span>Inicio · <strong id="topbar-view-name">Ajustes</strong></span>
+          </button>
         </div>
 
         <div class="topbar-right">
-          <button id="pill-updates" type="button" class="status-pill warn hidden" title="Actualizaciones pendientes">
+          <button id="pill-activity" type="button" class="status-pill hidden" tabindex="-1" data-target-tab="games" title="Actividad actual">
             <span class="pill-dot"></span>
-            <span id="pill-updates-txt">0 act.</span>
+            <span id="pill-activity-txt"></span>
           </button>
 
-          <button id="pill-vesktop" type="button" class="status-pill hidden" title="Ir a Voz (Vesktop)">
+          <button id="pill-updates" type="button" class="status-pill warn hidden" tabindex="-1" title="Actualizaciones pendientes">
             <span class="pill-dot"></span>
-            <span id="pill-vesktop-txt">Voz</span>
+            <span id="pill-updates-txt">0</span>
           </button>
 
-          <button id="pill-rec" type="button" class="status-pill" title="Ir a Clips (sane-rec)">
-            <span class="pill-dot"></span>
-            <span id="pill-rec-txt">Clips</span>
-          </button>
-
-          <button id="btn-profile" type="button" class="pill-btn" title="Cambiar perfil (PC / TV / Móvil)">
-            <span id="ico-profile" class="ico-profile" aria-hidden="true">
-              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-            </span>
-            <span id="txt-profile">PC</span>
-          </button>
-
-          <button id="ctrl-status" type="button" class="ctrl-status" title="Mandos conectados">
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="6"/><path d="M8 12h4M10 10v4M15 11h.01M17 13h.01"/></svg>
+          <button id="ctrl-status" type="button" class="ctrl-status" tabindex="-1" title="Mandos conectados">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="6"/><path d="M8 12h4M10 10v4M15 11h.01M17 13h.01"/></svg>
             <span id="ctrl-dots" class="ctrl-dots"></span>
+            <span id="ctrl-bat" class="ctrl-bat hidden"></span>
           </button>
-          <span id="ctrl-bat" class="ctrl-bat hidden"></span>
 
-          <button id="pill-net" type="button" class="status-pill net-pill hidden" title="Red">
+          <button id="pill-net" type="button" class="status-pill net-pill icon-only hidden" tabindex="-1" title="Red" aria-label="Red">
             <span id="pill-net-icon" class="pill-ico" aria-hidden="true"></span>
-            <span id="pill-net-txt">Red</span>
           </button>
-          <button id="pill-bt" type="button" class="status-pill bt-pill hidden" title="Bluetooth">
-            <span id="pill-bt-icon" class="pill-ico" aria-hidden="true"></span>
-            <span id="pill-bt-txt">BT</span>
-          </button>
-          <button id="pill-bat" type="button" class="status-pill bat-pill hidden" title="Batería">
+
+          <button id="pill-bat" type="button" class="status-pill bat-pill hidden" tabindex="-1" title="Batería">
             <span id="pill-bat-icon" class="pill-ico" aria-hidden="true"></span>
             <span id="pill-bat-txt">—</span>
           </button>
 
           <span id="clock" class="clock tabular-nums">00:00</span>
 
-          <button id="btn-sfx" type="button" class="icon-btn" title="Sonidos: ON" aria-label="Silenciar sonidos">
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
-          </button>
-
-          <button id="btn-menu" type="button" class="icon-btn" title="Menú rápido (F12 / PS / Share+Options)" aria-label="Abrir menú rápido">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+          <button id="btn-menu" type="button" class="icon-btn" tabindex="-1" title="Menú rápido (F12 / PS / Share+Options)" aria-label="Abrir menú rápido">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
           </button>
         </div>
       </header>
@@ -93,7 +73,7 @@
       <main class="stage">
         <!-- JUEGOS -->
         <section id="view-games" class="view active" data-view="games">
-          <!-- Subvista Home (PS5 / Steam Deck) -->
+          <!-- Subvista Home (PS5 + Switch 2 Dock) -->
           <div id="games-home-view" class="games-home-view">
             <div class="games-stage-top">
               <div class="hero-copy">
@@ -101,93 +81,90 @@
                 <div class="hero-meta">
                   <span id="hero-source" class="meta-tag">LIBRERÍA</span>
                   <span id="hero-state" class="meta-state">Listo</span>
-                  <span id="hero-fav-badge" class="meta-fav hidden">★ Favorito</span>
+                  <span id="hero-fav-badge" class="meta-fav hidden">Favorito</span>
                   <span id="hero-session" class="meta-live hidden">En ejecución</span>
-                  <span id="hero-sub" class="hero-sub-inline">Elige un juego con ratón, teclado o mando.</span>
                 </div>
                 <div class="hero-actions" data-nav-zone="hero" data-nav-layout="row">
                   <button id="btn-play" type="button" class="cta-primary" disabled>
-                    <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
                     <span>Jugar</span>
                   </button>
-                  <button id="btn-favorite" type="button" class="cta-ghost" aria-pressed="false" title="Fijar o quitar de favoritos (F / Y / △)">
-                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                    <span id="txt-favorite">Favorito</span>
-                  </button>
-                  <button id="btn-gamescope" type="button" class="cta-ghost">
-                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M3 9h18"/></svg>
-                    <span>Gamescope: <strong id="txt-gs">OFF</strong></span>
-                  </button>
-                  <button id="btn-proton" type="button" class="cta-ghost hidden" title="Cambiar versión de Proton (reinicia Steam en segundo plano)">
-                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"/></svg>
-                    <span>Proton: <strong id="txt-proton">Auto</strong></span>
-                  </button>
-                  <button id="btn-close-session" type="button" class="cta-danger hidden">
-                    <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
-                    <span>Cerrar sesión</span>
+                  <button id="btn-game-options" type="button" class="cta-ghost" title="Opciones del juego (O / □ / X)">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+                    <span>Opciones</span>
                   </button>
                 </div>
               </div>
 
-              <div class="home-widgets" aria-label="Actividad rápida" data-nav-zone="widgets" data-nav-layout="columns">
-                <div id="widget-voice" class="home-widget hidden" data-nav-col="0">
-                  <button type="button" class="hw-top" data-action="open-voice">
-                    <div class="hw-meta">
-                      <strong id="hw-voice-title">Sin llamada</strong>
-                      <span id="hw-voice-sub">Vesktop</span>
-                    </div>
-                    <div id="hw-voice-avatars" class="hw-avatars"></div>
-                  </button>
-                  <div class="hw-actions">
-                    <button id="hw-vk-mute" type="button" class="hw-btn">Mic</button>
-                    <button id="hw-vk-deaf" type="button" class="hw-btn">Audio</button>
-                    <button id="hw-vk-main" type="button" class="hw-btn danger">Colgar</button>
+              <div class="home-ambient" aria-label="Actividad rápida" data-nav-zone="ambient" data-nav-layout="row">
+                <button id="ambient-voice" type="button" class="ambient-pill hidden">
+                  <div id="ambient-voice-avatars" class="hw-avatars"></div>
+                  <div class="hw-meta">
+                    <strong id="ambient-voice-title">Chat de voz</strong>
+                    <span id="ambient-voice-sub">En sala</span>
                   </div>
-                </div>
+                </button>
 
-                <div id="widget-music" class="home-widget hidden" data-nav-col="1">
-                  <button type="button" class="hw-top" data-action="open-music">
-                    <div id="hw-sf-art-slot" class="hw-art-wrap">
-                      <div id="hw-sf-fb" class="hw-art-fb" aria-hidden="true">
-                        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-                      </div>
+                <button id="ambient-music" type="button" class="ambient-pill hidden">
+                  <div id="ambient-music-art" class="hw-art-wrap">
+                    <div class="hw-art-fb" aria-hidden="true">
+                      <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
                     </div>
-                    <div class="hw-meta">
-                      <strong id="hw-sf-title">Sin reproducción</strong>
-                      <span id="hw-sf-artist">Spotifast</span>
-                      <div class="hw-prog"><div id="hw-sf-fill" class="hw-prog-fill"></div></div>
-                    </div>
-                  </button>
-                  <div class="hw-actions">
-                    <button type="button" class="hw-btn" data-hw-sf="previous" aria-label="Anterior">
-                      <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><rect x="5" y="5" width="2.5" height="14" rx="1"/></svg>
-                    </button>
-                    <button id="hw-sf-play" type="button" class="hw-btn primary" data-hw-sf="play-pause" aria-label="Reproducir o pausar">
-                      <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-                    </button>
-                    <button type="button" class="hw-btn" data-hw-sf="next" aria-label="Siguiente">
-                      <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><rect x="16.5" y="5" width="2.5" height="14" rx="1"/></svg>
-                    </button>
                   </div>
-                </div>
+                  <div class="hw-meta">
+                    <strong id="ambient-music-title">Música</strong>
+                    <span id="ambient-music-sub">Reproduciendo</span>
+                  </div>
+                </button>
               </div>
             </div>
 
             <div class="shelf-wrap">
-              <div class="shelf-top" data-nav-zone="shelf-head" data-nav-layout="row">
-                <div class="shelf-heading">
-                  <span class="shelf-label">Recientes y favoritos</span>
-                  <span id="shelf-counter" class="shelf-counter tabular-nums"></span>
-                </div>
-                <button id="btn-open-all-games" type="button" class="cta-ghost">
-                  <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-                  <span id="txt-open-all-games">Todos los juegos</span>
-                </button>
+              <div class="shelf-heading">
+                <span class="shelf-label">Recientes y favoritos</span>
+                <span id="shelf-counter" class="shelf-counter tabular-nums"></span>
               </div>
               <div id="games-shelf-frame" class="games-shelf-frame">
                 <div id="games-shelf" class="games-shelf" role="listbox" aria-label="Juegos recientes y favoritos" data-nav-zone="shelf" data-nav-layout="row"></div>
               </div>
             </div>
+
+            <nav id="home-dock" class="home-dock" data-nav-zone="home-dock" data-nav-layout="row" aria-label="Accesos de consola">
+              <button type="button" class="dock-btn" data-dock="clips" title="Álbum">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10.5" r="1.5"/><path d="M21 15l-5-5L5 19"/></svg>
+                <span class="dock-label">Álbum</span>
+                <span id="dock-dot-clips" class="dock-dot hidden" aria-hidden="true"></span>
+              </button>
+              <button type="button" class="dock-btn" data-dock="voice" title="Chat de voz">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+                <span class="dock-label">Chat de voz</span>
+                <span id="dock-dot-voice" class="dock-dot hidden" aria-hidden="true"></span>
+              </button>
+              <button type="button" class="dock-btn" data-dock="music" title="Música">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                <span class="dock-label">Música</span>
+                <span id="dock-dot-music" class="dock-dot hidden" aria-hidden="true"></span>
+              </button>
+              <button type="button" class="dock-btn" data-dock="downloads" title="Descargas">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+                <span class="dock-label">Descargas</span>
+                <span id="dock-dot-downloads" class="dock-dot hidden" aria-hidden="true"></span>
+              </button>
+              <button type="button" class="dock-btn" data-dock="controllers" title="Mandos">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="6"/><path d="M8 12h4M10 10v4M15 11h.01M17 13h.01"/></svg>
+                <span class="dock-label">Mandos</span>
+                <span id="dock-ctrl-count" class="dock-badge hidden tabular-nums"></span>
+              </button>
+              <button type="button" class="dock-btn" data-dock="system" title="Ajustes">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                <span class="dock-label">Ajustes</span>
+                <span id="dock-dot-updates" class="dock-dot warn hidden" aria-hidden="true"></span>
+              </button>
+              <button type="button" class="dock-btn" data-dock="power" title="Energía">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+                <span class="dock-label">Energía</span>
+              </button>
+            </nav>
           </div>
 
           <!-- Subvista Grilla 2D: Todos los juegos -->
@@ -195,7 +172,7 @@
             <div class="games-all-header">
               <div class="games-all-toolbar" data-nav-zone="all-toolbar" data-nav-layout="row">
                 <button id="btn-games-back" type="button" class="cta-ghost">
-                  <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                  <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
                   <span>Volver</span>
                 </button>
                 <div class="games-all-title-wrap">
@@ -229,59 +206,46 @@
           </div>
         </section>
 
-        <!-- CLIPS (sane-rec) -->
+        <!-- ÁLBUM (ex-Clips) -->
         <section id="view-clips" class="view" data-view="clips">
           <div class="section-head">
             <div class="page-head">
-              <h1>Clips</h1>
-              <p id="rec-summary">Álbum de repeticiones y grabaciones de sane-rec.</p>
+              <h1>Álbum</h1>
+              <p id="rec-summary">Tus repeticiones y grabaciones guardadas.</p>
             </div>
             <div class="head-actions" data-nav-zone="clips-head" data-nav-layout="row">
               <button id="btn-rec-save" type="button" class="cta-primary">
-                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
                 <span id="txt-rec-save">Guardar 30 s</span>
               </button>
               <button id="btn-rec-record" type="button" class="cta-ghost">
                 <span id="txt-rec-record">Grabar</span>
               </button>
-              <button id="btn-rec-replay" type="button" class="cta-ghost">
-                <span id="txt-rec-replay">Búfer: OFF</span>
+              <button id="btn-clip-settings" type="button" class="cta-ghost">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                <span>Ajustes de captura</span>
               </button>
-              <button id="btn-rec-open" type="button" class="cta-ghost">Abrir sane-rec</button>
             </div>
           </div>
 
-          <div class="clips-toolbar" data-nav-zone="clips-toolbar" data-nav-layout="row">
-            <div class="filter-row" role="toolbar" aria-label="Filtrar clips">
-              <button type="button" class="chip active" data-clip-filter="normal">Normales</button>
-              <button type="button" class="chip" id="chip-clip-discord" data-clip-filter="discord">Discord</button>
-              <button type="button" class="chip" data-clip-filter="all">Todos</button>
-            </div>
-            <div class="filter-row" role="toolbar" aria-label="Audio del clip">
-              <button id="btn-rec-desktop" type="button" class="chip active">Audio clip: ON</button>
-              <button id="btn-rec-mic" type="button" class="chip">Mic clip: OFF</button>
-            </div>
-            <div class="dur-row" role="group" aria-label="Duración del búfer">
-              <span class="dur-label">Búfer:</span>
-              <button type="button" class="chip dur-chip" data-rec-dur="15">15 s</button>
-              <button type="button" class="chip dur-chip active" data-rec-dur="30">30 s</button>
-              <button type="button" class="chip dur-chip" data-rec-dur="60">60 s</button>
-              <button type="button" class="chip dur-chip" data-rec-dur="120">2 min</button>
-            </div>
+          <div id="clips-filter-row" class="filter-row clips-filter-row hidden" role="toolbar" aria-label="Filtrar capturas" data-nav-zone="clips-filter" data-nav-layout="row">
+            <button type="button" class="chip active" data-clip-filter="normal">Originales</button>
+            <button type="button" class="chip" id="chip-clip-discord" data-clip-filter="discord">Discord</button>
+            <button type="button" class="chip" data-clip-filter="all">Todos</button>
           </div>
 
           <div id="clips-grid" class="clips-grid" aria-live="polite" data-nav-zone="clips-grid" data-nav-layout="grid"></div>
         </section>
 
-        <!-- VOZ (Vesktop) -->
+        <!-- CHAT DE VOZ -->
         <section id="view-voice" class="view" data-view="voice">
           <div class="section-head">
             <div class="page-head">
-              <h1>Voz</h1>
-              <p id="voice-summary">Controles en vivo de Vesktop para juego con mando.</p>
+              <h1>Chat de voz</h1>
+              <p id="voice-summary">Únete a una sala y controla micrófono y audio desde el mando.</p>
             </div>
             <div class="head-actions" data-nav-zone="voice-head" data-nav-layout="row">
-              <button id="btn-vesktop-focus" type="button" class="cta-ghost">Abrir Vesktop</button>
+              <button id="btn-vesktop-focus" type="button" class="cta-ghost">Abrir Discord</button>
             </div>
           </div>
 
@@ -291,7 +255,7 @@
                 <div class="voice-card-head">
                   <div>
                     <h2 id="voice-channel-title">Sin llamada activa</h2>
-                    <p id="voice-guild-sub" class="voice-sub">Vesktop listo para atajos rápidos o puente en tiempo real.</p>
+                    <p id="voice-guild-sub" class="voice-sub">Elige un servidor y sala a la derecha para entrar.</p>
                   </div>
                   <span id="voice-badge" class="meta-tag">LISTO</span>
                 </div>
@@ -314,14 +278,13 @@
 
               <div id="voice-bridge-box" class="voice-bridge-box hidden">
                 <div class="bridge-head">
-                  <strong>Puente SaneConsoleBridge</strong>
-                  <span id="bridge-status-tag" class="meta-tag">ATAJOS</span>
+                  <strong>Conectar con Discord</strong>
+                  <span id="bridge-status-tag" class="meta-tag">CONFIGURAR</span>
                 </div>
-                <p id="bridge-desc">Activa el puente local para ver amigos, iconos y cambiar de canal desde el mando.</p>
+                <p id="bridge-desc">Activa la integración para ver salas, amigos y cambiar de canal desde el mando.</p>
                 <div class="bridge-actions">
-                  <button id="btn-vesktop-restart" type="button" class="cta-primary hidden">Reiniciar Vesktop ahora</button>
-                  <button id="btn-bridge-activate" type="button" class="cta-primary">Activar puente Vesktop</button>
-                  <button id="btn-bridge-deactivate" type="button" class="cta-ghost hidden">Restaurar stock</button>
+                  <button id="btn-vesktop-restart" type="button" class="cta-primary hidden">Reiniciar Discord ahora</button>
+                  <button id="btn-bridge-activate" type="button" class="cta-primary">Activar integración</button>
                 </div>
               </div>
             </div>
@@ -329,11 +292,11 @@
             <div class="voice-side" data-nav-col="1">
               <div class="voice-section">
                 <h3>Servidores</h3>
-                <div id="voice-guild-strip" class="guild-strip" role="tablist" aria-label="Servidores de Vesktop"></div>
+                <div id="voice-guild-strip" class="guild-strip" role="tablist" aria-label="Servidores de voz"></div>
               </div>
 
               <div class="voice-section">
-                <h3 id="voice-channels-head">Canales de voz</h3>
+                <h3 id="voice-channels-head">Salas de voz</h3>
                 <div id="voice-channels" class="voice-channels"></div>
               </div>
             </div>
@@ -344,12 +307,12 @@
         <section id="view-media" class="view" data-view="media">
           <div class="page-head">
             <h1>Media</h1>
-            <p>Apps optimizadas para pantalla completa. Las apps web activan el cursor por mando automáticamente.</p>
+            <p>Apps optimizadas para pantalla completa.</p>
           </div>
           <div id="media-grid" class="media-grid" data-nav-zone="media-grid" data-nav-layout="grid"></div>
         </section>
 
-        <!-- MUSIC (Música) -->
+        <!-- MÚSICA -->
         <section id="view-music" class="view" data-view="music">
           <div class="music-layout">
             <div class="now-card">
@@ -415,267 +378,295 @@
           </div>
         </section>
 
-        <!-- DOWNLOADS (Steam experimental) -->
+        <!-- DESCARGAS (2 subtabs) -->
         <section id="view-downloads" class="view" data-view="downloads">
           <div class="section-head">
             <div class="page-head">
-              <h1>Descargas <span class="dl-exp">EXP</span></h1>
-              <p>Descargas activas, juegos instalados y espacio libre en tus discos.</p>
+              <h1>Descargas</h1>
+              <p>Espacio libre, descargas activas e instalación de juegos.</p>
             </div>
             <div class="head-actions" data-nav-zone="dl-head" data-nav-layout="row">
               <button id="btn-open-steam-dl" type="button" class="cta-primary">
-                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
                 <span>Abrir en Steam</span>
               </button>
               <button id="btn-refresh-dl" type="button" class="cta-ghost">
-                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
                 <span>Actualizar</span>
               </button>
             </div>
           </div>
+
           <div class="dl-toolbar" data-nav-zone="dl-toolbar" data-nav-layout="row">
-            <div class="filter-row" role="toolbar" aria-label="Fuente de descargas">
+            <div class="filter-row" role="tablist" aria-label="Secciones de descargas">
+              <button type="button" class="chip active" role="tab" aria-selected="true" data-dl-pane="active">En curso y discos</button>
+              <button type="button" class="chip" role="tab" aria-selected="false" data-dl-pane="install">Instalar juegos</button>
+            </div>
+          </div>
+
+          <div id="dl-pane-active" class="dl-pane">
+            <h2 class="dl-section-title">Almacenamiento</h2>
+            <div id="dl-disks" class="dl-disks" aria-label="Discos"></div>
+            <h2 class="dl-section-title">Descargas activas</h2>
+            <div id="dl-active-list" class="dl-list" aria-live="polite"></div>
+            <h2 class="dl-section-title">Juegos instalados</h2>
+            <div id="dl-installed-list" class="dl-installed-grid" aria-live="polite" data-nav-zone="dl-installed" data-nav-layout="grid"></div>
+          </div>
+
+          <div id="dl-pane-install" class="dl-pane hidden">
+            <div class="filter-row" role="toolbar" aria-label="Tienda" data-nav-zone="dl-source-filter" data-nav-layout="row">
               <button type="button" class="chip active" data-dl-source="steam">Steam</button>
               <button type="button" class="chip" data-dl-source="epic">Epic <span id="dl-epic-count"></span></button>
             </div>
-            <span id="dl-live-hint" class="dl-live-hint">Actualización en vivo cada 2 s</span>
-          </div>
-          <div class="dl-section-title">Almacenamiento</div>
-          <div id="dl-disks" class="dl-disks" aria-label="Discos"></div>
-          <div class="search-bar dl-search-bar" data-nav-zone="dl-search" data-nav-layout="row">
-            <input id="dl-query" type="text" placeholder="Buscar juego en tu biblioteca Steam..." aria-label="Buscar juego para instalar" />
-            <button id="dl-search-btn" type="button" class="cta-primary">Buscar</button>
-            <button id="dl-osk-btn" type="button" class="cta-ghost" title="Teclado en pantalla">Teclado</button>
-          </div>
-          <div id="dl-steam-pane">
-            <div class="dl-section-title">Descargas activas</div>
-            <div id="dl-active-list" class="dl-list" aria-live="polite"></div>
-            <div class="dl-section-title">Biblioteca lista para instalar</div>
-            <div id="dl-catalog" class="dl-catalog" aria-live="polite" data-nav-zone="dl-catalog" data-nav-layout="grid"></div>
-            <div class="dl-section-title">Juegos instalados</div>
-            <div id="dl-installed-list" class="dl-installed-grid" aria-live="polite" data-nav-zone="dl-installed" data-nav-layout="grid"></div>
-          </div>
-          <div id="dl-epic-pane" class="hidden">
-            <div class="dl-section-title">Biblioteca Epic Games</div>
-            <div id="dl-epic-grid" class="dl-catalog" aria-live="polite" data-nav-zone="dl-epic" data-nav-layout="grid"></div>
+            <div class="search-bar dl-search-bar" data-nav-zone="dl-search" data-nav-layout="row">
+              <input id="dl-query" type="text" placeholder="Buscar juego en tu biblioteca..." aria-label="Buscar juego para instalar" />
+              <button id="dl-search-btn" type="button" class="cta-primary">Buscar</button>
+              <button id="dl-osk-btn" type="button" class="cta-ghost" title="Teclado en pantalla">Teclado</button>
+            </div>
+            <div id="dl-steam-pane">
+              <h2 class="dl-section-title">Biblioteca lista para instalar</h2>
+              <div id="dl-catalog" class="dl-catalog" aria-live="polite" data-nav-zone="dl-catalog" data-nav-layout="grid"></div>
+            </div>
+            <div id="dl-epic-pane" class="hidden">
+              <h2 class="dl-section-title">Biblioteca Epic Games</h2>
+              <div id="dl-epic-grid" class="dl-catalog" aria-live="polite" data-nav-zone="dl-epic" data-nav-layout="grid"></div>
+            </div>
           </div>
         </section>
 
-        <!-- SISTEMA -->
+        <!-- AJUSTES (2 paneles) -->
         <section id="view-system" class="view" data-view="system">
-          <div class="section-head">
-            <div class="page-head">
-              <h1>Sistema</h1>
-              <p>Configura el entorno, los perfiles, los extras y la energía del equipo.</p>
-            </div>
-            <div class="head-actions" data-nav-zone="sys-head" data-nav-layout="row">
-              <button id="btn-controllers" type="button" class="cta-ghost" title="Gestionar mandos conectados">
-                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="6"/><path d="M8 12h4M10 10v4M15 11h.01M17 13h.01"/></svg>
-                <span>Mandos</span>
-              </button>
-              <button id="btn-pepomote" type="button" class="cta-ghost" title="Abrir PepoMote">
-                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-                <span>PepoMote</span>
-              </button>
-            </div>
+          <div class="page-head">
+            <h1>Ajustes</h1>
           </div>
 
-          <div class="filter-row sys-subtabs" role="tablist" aria-label="Subsecciones de Sistema" data-nav-zone="sys-subtabs" data-nav-layout="row">
-            <button type="button" class="chip active" role="tab" aria-selected="true" data-sys-tab="general">General</button>
-            <button type="button" class="chip" role="tab" aria-selected="false" data-sys-tab="connectivity">Conectividad</button>
-            <button type="button" class="chip" role="tab" aria-selected="false" data-sys-tab="updates">Actualizaciones y Puente</button>
-          </div>
+          <div class="settings-shell" data-nav-zone="sys-shell" data-nav-layout="columns">
+            <aside class="settings-nav" data-nav-col="0" role="tablist" aria-label="Categorías de ajustes">
+              <button type="button" class="settings-nav-item active" role="tab" aria-selected="true" data-sys-tab="display">Pantalla y estilo</button>
+              <button type="button" class="settings-nav-item" role="tab" aria-selected="false" data-sys-tab="controllers">Mandos</button>
+              <button type="button" class="settings-nav-item" role="tab" aria-selected="false" data-sys-tab="connectivity">Red y Bluetooth</button>
+              <button type="button" class="settings-nav-item" role="tab" aria-selected="false" data-sys-tab="library">Biblioteca</button>
+              <button type="button" class="settings-nav-item" role="tab" aria-selected="false" data-sys-tab="updates">Actualizaciones</button>
+              <button type="button" class="settings-nav-item" role="tab" aria-selected="false" data-sys-tab="power">Sesión y Energía</button>
+              <button type="button" class="settings-nav-item" role="tab" aria-selected="false" data-sys-tab="advanced">Avanzado</button>
+            </aside>
 
-          <div id="sys-pane-general" class="sys-pane" data-sys-pane="general">
-            <!-- 1. Modos de sesión -->
-            <div class="sys-block">
-              <h2 class="sys-block-title">Modos de sesión</h2>
-              <div id="sys-modes-grid" class="modes-grid" data-nav-zone="sys-modes" data-nav-layout="row">
-                <button type="button" class="mode-tile active" data-mode="gaming">
-                  <svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="6" width="20" height="12" rx="6"/><path d="M8 12h4M10 10v4M15 11h.01M17 13h.01"/></svg>
-                  <div class="mode-tile-copy">
-                    <h3>Gaming</h3>
-                    <p>Consola completa en pantalla principal sin reposo.</p>
+            <div class="settings-panel" data-nav-col="1">
+              <!-- Pantalla y estilo -->
+              <div id="sys-pane-display" class="sys-pane" data-sys-pane="display">
+                <h2>Pantalla y estilo</h2>
+                <div class="sys-block">
+                  <h3>Tamaño de interfaz</h3>
+                  <div class="sub-grid">
+                    <button type="button" class="sub-tile active" data-profile="pc">
+                      <strong>Escritorio / Portátil</strong>
+                      <span>Escala estándar</span>
+                    </button>
+                    <button type="button" class="sub-tile" data-profile="tv">
+                      <strong>Televisor (Sofá)</strong>
+                      <span>Textos amplios</span>
+                    </button>
+                    <button type="button" class="sub-tile" data-profile="mobile">
+                      <strong>Móvil / Handheld</strong>
+                      <span>Grillas compactas</span>
+                    </button>
                   </div>
-                </button>
-                <button type="button" class="mode-tile" data-mode="all">
-                  <svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-                  <div class="mode-tile-copy">
-                    <h3>Escritorio (ALL)</h3>
-                    <p>Entorno de escritorio principal configurado.</p>
-                  </div>
-                </button>
-                <button type="button" class="mode-tile muted-tile" data-mode="trabajo">
-                  <svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>
-                  <div class="mode-tile-copy">
-                    <h3>Trabajo <span class="dl-exp">Standby</span></h3>
-                    <p>En pausa; Escritorio cubre el flujo actual.</p>
-                  </div>
-                </button>
-              </div>
-              <div id="sys-modes-fallback" class="conn-empty hidden" role="status">
-                <span id="sys-modes-fallback-text">Este entorno no soporta el cambio de modos de sesión. Puedes salir al escritorio o usar los perfiles de la consola.</span>
-              </div>
-            </div>
+                </div>
 
-            <!-- 2. Perfil de pantalla -->
-            <div class="sys-block">
-              <h2 class="sys-block-title">Perfil de pantalla</h2>
-              <div class="sub-grid" data-nav-zone="sys-profiles" data-nav-layout="row">
-                <button type="button" class="sub-tile active" data-profile="pc">
-                  <strong>PC</strong>
-                  <span>Escritorio · Escala estándar</span>
-                </button>
-                <button type="button" class="sub-tile" data-profile="tv">
-                  <strong>TV</strong>
-                  <span>10-foot · Textos amplios</span>
-                </button>
-                <button type="button" class="sub-tile" data-profile="mobile">
-                  <strong>Móvil</strong>
-                  <span>Escala 6" · Grillas compactas</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- 3. Entorno y extras -->
-            <section id="sys-extras" class="sys-block extras-section" aria-label="Entorno y extras">
-              <div class="conn-section-head">
-                <h2 class="sys-block-title">Entorno y extras</h2>
-                <div class="extras-actions" data-nav-zone="sys-extras-actions" data-nav-layout="row">
-                  <button id="btn-sys-sfx" type="button" class="cta-ghost conn-mini-btn" aria-pressed="false">Sonidos: ON</button>
-                  <button id="btn-open-wizard" type="button" class="cta-ghost conn-mini-btn" title="Abrir asistente de configuración">Asistente</button>
-                  <button id="btn-add-game" type="button" class="cta-primary conn-mini-btn" title="Añadir juego a la biblioteca">+ Añadir juego</button>
+                <div class="sys-block">
+                  <h3>Pantalla y audio de consola</h3>
+                  <div class="head-actions">
+                    <div id="sys-brightness" class="brightness-box hidden" aria-label="Brillo de pantalla">
+                      <span class="brightness-label">Brillo</span>
+                      <button id="btn-bright-down" type="button" class="brightness-btn" title="Bajar brillo" aria-label="Bajar brillo">−</button>
+                      <span id="sys-bright-pct" class="brightness-pct tabular-nums">—</span>
+                      <button id="btn-bright-up" type="button" class="brightness-btn" title="Subir brillo" aria-label="Subir brillo">+</button>
+                    </div>
+                    <button id="btn-sys-oled" type="button" class="cta-ghost" aria-pressed="false">Modo OLED (negro puro): OFF</button>
+                    <button id="btn-sys-sfx" type="button" class="cta-ghost" aria-pressed="true">Sonidos de interfaz: ON</button>
+                  </div>
                 </div>
               </div>
-              <div class="extras-grid" data-nav-zone="sys-extras-cards" data-nav-layout="columns">
-                <div id="extras-sunshine-card" class="conn-card extras-card" data-nav-col="0">
-                  <div class="conn-card-head">
+
+              <!-- Mandos -->
+              <div id="sys-pane-controllers" class="sys-pane hidden" data-sys-pane="controllers">
+                <h2>Mandos</h2>
+                <div id="sys-controllers-summary" class="sys-controllers-summary" aria-live="polite"></div>
+                <div class="head-actions">
+                  <button id="btn-controllers" type="button" class="cta-primary">Abrir vista de mandos</button>
+                  <button id="btn-sys-connect-bt-pad" type="button" class="cta-ghost">+ Conectar mando Bluetooth</button>
+                </div>
+              </div>
+
+              <!-- Red y Bluetooth -->
+              <div id="sys-pane-connectivity" class="sys-pane hidden" data-sys-pane="connectivity">
+                <h2>Red y Bluetooth</h2>
+                <div class="conn-grid">
+                  <div id="conn-wifi-card" class="conn-card">
+                    <div class="conn-card-head">
+                      <div>
+                        <h3>Wi-Fi</h3>
+                        <small id="wifi-adapter-status" class="conn-status">Leyendo…</small>
+                      </div>
+                      <div class="conn-card-actions">
+                        <button id="btn-wifi-toggle" type="button" class="cta-ghost conn-mini-btn">…</button>
+                        <button id="btn-wifi-scan" type="button" class="cta-ghost conn-mini-btn">Escanear</button>
+                      </div>
+                    </div>
+                    <div id="wifi-list" class="conn-list" role="list" aria-live="polite"></div>
+                  </div>
+
+                  <div id="conn-bt-card" class="conn-card">
+                    <div class="conn-card-head">
+                      <div>
+                        <h3>Bluetooth</h3>
+                        <small id="bt-adapter-status" class="conn-status">Leyendo…</small>
+                      </div>
+                      <div class="conn-card-actions">
+                        <button id="btn-bt-toggle" type="button" class="cta-ghost conn-mini-btn">…</button>
+                        <button id="btn-bt-scan" type="button" class="cta-ghost conn-mini-btn">Escanear</button>
+                      </div>
+                    </div>
+                    <div id="bt-list" class="conn-list" role="list" aria-live="polite"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Biblioteca -->
+              <div id="sys-pane-library" class="sys-pane hidden" data-sys-pane="library">
+                <h2>Biblioteca</h2>
+                <div class="head-actions">
+                  <button id="btn-add-game" type="button" class="cta-primary">+ Añadir juego o app</button>
+                  <button id="btn-rescan-games" type="button" class="cta-ghost">Volver a escanear biblioteca</button>
+                </div>
+                <div id="sys-library-stats" class="conn-card extras-detail" aria-live="polite"></div>
+              </div>
+
+              <!-- Actualizaciones -->
+              <div id="sys-pane-updates" class="sys-pane hidden" data-sys-pane="updates">
+                <div class="updates-card">
+                  <div class="updates-head">
                     <div>
-                      <h3>Sunshine</h3>
-                      <small id="sunshine-status" class="conn-status">Leyendo…</small>
+                      <h2 id="upd-title">Actualizaciones del sistema</h2>
+                      <p id="upd-sub" class="voice-sub">Leyendo estado de actualizaciones…</p>
                     </div>
-                    <div class="conn-card-actions">
-                      <button id="btn-sunshine-toggle" type="button" class="cta-ghost conn-mini-btn" disabled>…</button>
-                      <button id="btn-sunshine-refresh" type="button" class="cta-ghost conn-mini-btn">Actualizar</button>
+                    <div class="head-actions">
+                      <button id="btn-upd-check" type="button" class="cta-ghost">Comprobar ahora</button>
+                      <button id="btn-upd-launch" type="button" class="cta-primary">Actualizar ahora</button>
                     </div>
                   </div>
-                  <small id="sunshine-detail" class="extras-detail">Comprobando estado de Sunshine…</small>
+                  <div id="upd-list" class="updates-list"></div>
                 </div>
-                <div id="extras-tailscale-card" class="conn-card extras-card" data-nav-col="1">
-                  <div class="conn-card-head">
+              </div>
+
+              <!-- Sesión y Energía -->
+              <div id="sys-pane-power" class="sys-pane hidden" data-sys-pane="power">
+                <h2>Sesión y Energía</h2>
+                <div class="sys-block">
+                  <h3>Modo del equipo</h3>
+                  <div id="sys-modes-grid" class="modes-grid">
+                    <button type="button" class="mode-tile active" data-mode="gaming">
+                      <svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="6"/><path d="M8 12h4M10 10v4M15 11h.01M17 13h.01"/></svg>
+                      <div class="mode-tile-copy">
+                        <h3>Modo Consola</h3>
+                        <p>Pantalla completa sin suspensión automática.</p>
+                      </div>
+                    </button>
+                    <button type="button" class="mode-tile" data-mode="all">
+                      <svg class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+                      <div class="mode-tile-copy">
+                        <h3>Cambiar a Escritorio</h3>
+                        <p>Vuelve al escritorio habitual del equipo.</p>
+                      </div>
+                    </button>
+                  </div>
+                  <div id="sys-modes-fallback" class="conn-empty hidden" role="status">
+                    <span id="sys-modes-fallback-text">Este entorno no soporta el cambio automático de modos.</span>
+                  </div>
+                </div>
+
+                <section id="sys-power-section" class="sys-block sys-power-section" aria-label="Energía">
+                  <div class="sys-power-head">
+                    <h3>Energía</h3>
+                    <span class="sys-power-hint">Suspender, Reiniciar y Apagar piden confirmación en 2 toques.</span>
+                  </div>
+                  <div class="sub-grid sub-grid-4">
+                    <button type="button" class="sub-tile" data-power="suspend">
+                      <strong>Suspender</strong>
+                      <span>Modo reposo</span>
+                    </button>
+                    <button type="button" class="sub-tile" data-power="reboot">
+                      <strong>Reiniciar</strong>
+                      <span>Reinicio del equipo</span>
+                    </button>
+                    <button type="button" class="sub-tile" data-power="poweroff">
+                      <strong>Apagar</strong>
+                      <span>Apagado completo</span>
+                    </button>
+                    <button type="button" class="sub-tile danger" data-power="quit">
+                      <strong>Salir de consola</strong>
+                      <span>Cerrar sane-console</span>
+                    </button>
+                  </div>
+                </section>
+              </div>
+
+              <!-- Avanzado -->
+              <div id="sys-pane-advanced" class="sys-pane hidden" data-sys-pane="advanced">
+                <h2>Avanzado</h2>
+                <div class="extras-grid">
+                  <div id="extras-sunshine-card" class="conn-card extras-card">
+                    <div class="conn-card-head">
+                      <div>
+                        <h3>Juego remoto (Sunshine)</h3>
+                        <small id="sunshine-status" class="conn-status">Leyendo…</small>
+                      </div>
+                      <div class="conn-card-actions">
+                        <button id="btn-sunshine-toggle" type="button" class="cta-ghost conn-mini-btn" disabled>…</button>
+                        <button id="btn-sunshine-refresh" type="button" class="cta-ghost conn-mini-btn">Actualizar</button>
+                      </div>
+                    </div>
+                    <small id="sunshine-detail" class="extras-detail">Comprobando estado…</small>
+                  </div>
+
+                  <div id="extras-tailscale-card" class="conn-card extras-card">
+                    <div class="conn-card-head">
+                      <div>
+                        <h3>Red privada (Tailscale)</h3>
+                        <small id="tailscale-status" class="conn-status">Leyendo…</small>
+                      </div>
+                      <div class="conn-card-actions">
+                        <button id="btn-tailscale-copy" type="button" class="cta-ghost conn-mini-btn" disabled>Copiar IP</button>
+                        <button id="btn-tailscale-refresh" type="button" class="cta-ghost conn-mini-btn">Actualizar</button>
+                      </div>
+                    </div>
+                    <small id="tailscale-detail" class="extras-detail">Comprobando estado…</small>
+                  </div>
+                </div>
+
+                <div class="head-actions">
+                  <button id="btn-open-wizard" type="button" class="cta-ghost">Asistente de configuración</button>
+                  <button id="btn-pepomote" type="button" class="cta-ghost">PepoMote</button>
+                  <button type="button" class="cta-ghost muted-tile" data-mode="trabajo">Modo Trabajo (Standby)</button>
+                </div>
+
+                <div class="voice-bridge-box sys-bridge-row">
+                  <div class="bridge-head">
                     <div>
-                      <h3>Tailscale</h3>
-                      <small id="tailscale-status" class="conn-status">Leyendo…</small>
+                      <strong>Puente de Chat de voz (Vesktop)</strong>
+                      <p id="sys-bridge-sub" class="voice-sub">Estado del puente local.</p>
                     </div>
-                    <div class="conn-card-actions">
-                      <button id="btn-tailscale-copy" type="button" class="cta-ghost conn-mini-btn" disabled>Copiar IP</button>
-                      <button id="btn-tailscale-refresh" type="button" class="cta-ghost conn-mini-btn">Actualizar</button>
-                    </div>
-                  </div>
-                  <small id="tailscale-detail" class="extras-detail">Comprobando estado de Tailscale…</small>
-                </div>
-              </div>
-              <div id="extras-integrations" class="extras-integrations" aria-live="polite"></div>
-            </section>
-
-            <!-- 4. Energía aislada al fondo (2 toques en Suspender / Reiniciar / Apagar) -->
-            <section id="sys-power-section" class="sys-block sys-power-section" aria-label="Energía">
-              <div class="sys-power-head">
-                <h2 class="sys-block-title">Energía</h2>
-                <span class="sys-power-hint">Suspender, Reiniciar y Apagar piden confirmación en 2 toques.</span>
-              </div>
-              <div class="sub-grid sub-grid-4" data-nav-zone="sys-power" data-nav-layout="row">
-                <button type="button" class="sub-tile" data-power="suspend">
-                  <strong>Suspender</strong>
-                  <span>Modo reposo</span>
-                </button>
-                <button type="button" class="sub-tile" data-power="reboot">
-                  <strong>Reiniciar</strong>
-                  <span>Reinicio del equipo</span>
-                </button>
-                <button type="button" class="sub-tile" data-power="poweroff">
-                  <strong>Apagar</strong>
-                  <span>Apagado completo</span>
-                </button>
-                <button type="button" class="sub-tile danger" data-power="quit">
-                  <strong>Salir de consola</strong>
-                  <span>Cerrar sane-console</span>
-                </button>
-              </div>
-            </section>
-          </div>
-
-          <div id="sys-pane-connectivity" class="sys-pane hidden" data-sys-pane="connectivity">
-            <section id="sys-connectivity" class="connectivity-section" aria-label="Conectividad">
-              <div class="conn-section-head">
-                <h2>Conectividad</h2>
-                <div id="sys-brightness" class="brightness-box hidden" aria-label="Brillo de pantalla" data-nav-zone="sys-brightness" data-nav-layout="row">
-                  <span class="brightness-label">Brillo</span>
-                  <button id="btn-bright-down" type="button" class="brightness-btn" title="Bajar brillo" aria-label="Bajar brillo">−</button>
-                  <span id="sys-bright-pct" class="brightness-pct tabular-nums">—</span>
-                  <button id="btn-bright-up" type="button" class="brightness-btn" title="Subir brillo" aria-label="Subir brillo">+</button>
-                </div>
-              </div>
-
-              <div class="conn-grid" data-nav-zone="sys-conn-cols" data-nav-layout="columns">
-                <div id="conn-bt-card" class="conn-card" data-nav-col="0">
-                  <div class="conn-card-head">
-                    <div>
-                      <h3>Bluetooth</h3>
-                      <small id="bt-adapter-status" class="conn-status">Leyendo…</small>
-                    </div>
-                    <div class="conn-card-actions">
-                      <button id="btn-bt-toggle" type="button" class="cta-ghost conn-mini-btn">…</button>
-                      <button id="btn-bt-scan" type="button" class="cta-ghost conn-mini-btn">Escanear</button>
+                    <div class="bridge-actions">
+                      <button id="btn-sys-vesktop-restart" type="button" class="cta-ghost">Reiniciar Vesktop</button>
+                      <button id="btn-sys-bridge-update" type="button" class="cta-ghost">Actualizar puente</button>
+                      <button id="btn-sys-bridge-reset" type="button" class="cta-danger">Restaurar stock</button>
                     </div>
                   </div>
-                  <div id="bt-list" class="conn-list" role="list" aria-live="polite"></div>
                 </div>
 
-                <div id="conn-wifi-card" class="conn-card" data-nav-col="1">
-                  <div class="conn-card-head">
-                    <div>
-                      <h3>Wi-Fi</h3>
-                      <small id="wifi-adapter-status" class="conn-status">Leyendo…</small>
-                    </div>
-                    <div class="conn-card-actions">
-                      <button id="btn-wifi-toggle" type="button" class="cta-ghost conn-mini-btn">…</button>
-                      <button id="btn-wifi-scan" type="button" class="cta-ghost conn-mini-btn">Escanear</button>
-                    </div>
-                  </div>
-                  <div id="wifi-list" class="conn-list" role="list" aria-live="polite"></div>
-                </div>
-              </div>
-            </section>
-          </div>
-
-          <div id="sys-pane-updates" class="sys-pane hidden" data-sys-pane="updates">
-            <div class="system-bottom">
-              <div class="updates-card">
-                <div class="updates-head">
-                  <div>
-                    <h2 id="upd-title">Actualizaciones del sistema</h2>
-                    <p id="upd-sub" class="voice-sub">Leyendo estado de actualizaciones…</p>
-                  </div>
-                  <div class="head-actions" data-nav-zone="sys-upd-actions" data-nav-layout="row">
-                    <button id="btn-upd-check" type="button" class="cta-ghost">Comprobar ahora</button>
-                    <button id="btn-upd-launch" type="button" class="cta-primary">Actualizar ahora</button>
-                  </div>
-                </div>
-                <div id="upd-list" class="updates-list"></div>
-              </div>
-
-              <div class="voice-bridge-box sys-bridge-row">
-                <div class="bridge-head">
-                  <div>
-                    <strong>Puente Vesktop (SaneConsoleBridge)</strong>
-                    <p id="sys-bridge-sub" class="voice-sub">Sincronizado con Vesktop.</p>
-                  </div>
-                  <div class="bridge-actions" data-nav-zone="sys-bridge-actions" data-nav-layout="row">
-                    <button id="btn-sys-vesktop-restart" type="button" class="cta-ghost">Reiniciar Vesktop</button>
-                    <button id="btn-sys-bridge-update" type="button" class="cta-ghost">Actualizar puente</button>
-                    <button id="btn-sys-bridge-reset" type="button" class="cta-danger">Restaurar stock</button>
-                  </div>
+                <div class="sys-block">
+                  <h3>Diagnóstico del sistema</h3>
+                  <div id="extras-integrations" class="extras-integrations" aria-live="polite"></div>
                 </div>
               </div>
             </div>
@@ -684,97 +675,178 @@
       </main>
 
       <footer class="bottombar">
-        <button id="mini-music" type="button" class="mini-music hidden" data-action="open-music" title="Abrir Música">
-          <span class="mini-dot"></span>
-          <span id="mini-text">Música</span>
-        </button>
-
         <div class="glyphs" aria-label="Controles">
           <span class="glyph-item"><span class="glyph-slot" data-g="ok"><kbd class="g-key">Enter</kbd></span> Abrir</span>
           <span class="glyph-item"><span class="glyph-slot" data-g="back"><kbd class="g-key">Esc</kbd></span> Atrás</span>
-          <span class="glyph-item"><span class="glyph-slot" data-g="tab"><kbd class="g-key">Tab</kbd></span> Sección</span>
-          <span class="glyph-item glyph-games-only"><span class="glyph-slot" data-g="fav"><kbd class="g-key">F</kbd></span> Favorito</span>
-          <span class="glyph-item glyph-games-only"><span class="glyph-slot" data-g="gs"><kbd class="g-key">X</kbd></span> Gamescope</span>
-          <span class="glyph-item"><span class="glyph-slot" data-g="clip"><kbd class="g-key">F10</kbd></span> Clip</span>
-          <span class="glyph-item"><span class="glyph-slot" data-g="menu"><kbd class="g-key">F12</kbd></span> Menú</span>
+          <span class="glyph-item glyph-games-only"><span class="glyph-slot" data-g="opt"><kbd class="g-key">O</kbd></span> Opciones</span>
+          <span class="glyph-item"><span class="glyph-slot" data-g="tab"><kbd class="g-key">Tab</kbd></span> Juegos / Media</span>
+          <span class="glyph-item"><span class="glyph-slot" data-g="menu"><kbd class="g-key">F12</kbd></span> Menú rápido</span>
         </div>
       </footer>
     </div>
 
-    <!-- Quick Overlay (Centro de Control adaptable 2 columnas cuando Quickshell no está disponible) -->
+    <!-- Quick Overlay (Drawer derecho 4 pestañas, 100% paridad con overlay/shell.qml) -->
     <aside id="overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Menú rápido">
       <div class="overlay-scrim" data-action="close-overlay"></div>
       <div class="overlay-panel">
         <div class="overlay-head">
-          <div>
+          <div class="ov-head-copy">
             <h2 id="ov-game-title">Menú rápido</h2>
             <small id="ov-game-badge" class="clip-modal-meta hidden">Pulsa Atrás o F12 para volver</small>
+            <div class="ov-meta-pills">
+              <span id="ov-clock" class="ov-meta-pill tabular-nums">00:00</span>
+              <span id="ov-ctrl-pill" class="ov-meta-pill hidden"></span>
+              <span id="ov-bat-pill" class="ov-meta-pill hidden tabular-nums"></span>
+            </div>
           </div>
           <button type="button" class="icon-btn" data-action="close-overlay" aria-label="Cerrar">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
         </div>
 
-        <div data-nav-zone="ov-resume" data-nav-layout="row">
-          <button type="button" class="ov-item ov-resume" data-ov="resume">Volver a consola</button>
+        <div class="ov-tabs" role="tablist" aria-label="Secciones del menú rápido" data-nav-zone="ov-tabs" data-nav-layout="row">
+          <button type="button" class="ov-tab active" role="tab" aria-selected="true" data-ov-tab="quick">Rápido</button>
+          <button type="button" class="ov-tab" role="tab" aria-selected="false" data-ov-tab="controllers">Mandos</button>
+          <button type="button" class="ov-tab" role="tab" aria-selected="false" data-ov-tab="media">Media</button>
+          <button type="button" class="ov-tab" role="tab" aria-selected="false" data-ov-tab="power">Energía</button>
         </div>
 
-        <div class="ov-columns" data-nav-zone="ov-cols" data-nav-layout="columns">
-          <div class="ov-col" data-nav-col="0">
-            <span class="ov-section">Capturas · sane-rec</span>
-            <div class="ov-row-2">
-              <button type="button" class="ov-item" data-ov="rec-save">Guardar clip</button>
-              <button type="button" class="ov-item" data-ov="rec-toggle"><span id="ov-rec">Grabar</span></button>
-            </div>
-            <div class="ov-row-2">
-              <button type="button" class="ov-item" data-ov="rec-toggle-desktop"><span id="ov-rec-desktop">Audio clip: ON</span></button>
-              <button type="button" class="ov-item" data-ov="rec-toggle-mic"><span id="ov-rec-mic">Mic clip: OFF</span></button>
-            </div>
-            <span class="ov-section">Voz · Vesktop</span>
-            <div class="ov-row-2">
-              <button type="button" class="ov-item" data-ov="vk-mute"><span id="ov-vk-mute">Vesktop Mic</span></button>
-              <button type="button" class="ov-item" data-ov="vk-deaf"><span id="ov-vk-deaf">Vesktop Audio</span></button>
-            </div>
-            <span id="ov-music-label" class="ov-section">Música</span>
-            <div class="ov-row-2">
-              <button type="button" class="ov-item" data-ov="sf-toggle"><span id="ov-sf">Reproducir</span></button>
-              <button type="button" class="ov-item" data-ov="sf-next">Siguiente</button>
-            </div>
-            <div class="ov-row-2">
-              <button type="button" class="ov-item" data-ov="sf-vol-down">Vol −5%</button>
-              <button type="button" class="ov-item" data-ov="sf-vol-up">Vol +5%</button>
+        <!-- Pestaña Rápido -->
+        <div class="ov-pane" data-ov-pane="quick" data-nav-zone="ov-pane-quick" data-nav-layout="row">
+          <button type="button" class="ov-item ov-resume" data-ov="resume">Volver a consola</button>
+          <button id="ov-close-session" type="button" class="ov-item danger hidden" data-ov="close-session">Cerrar juego actual</button>
+
+          <span class="ov-section">Audio del sistema</span>
+          <div class="ov-row-3">
+            <button type="button" class="ov-item" data-ov="sys-vol-down">Vol −5%</button>
+            <button type="button" class="ov-item" data-ov="sys-mute"><span id="ov-sys-mute">Vol --%</span></button>
+            <button type="button" class="ov-item" data-ov="sys-vol-up">Vol +5%</button>
+          </div>
+          <button type="button" class="ov-item" data-ov="sys-sink-next"><span id="ov-sys-sink">Cambiar salida</span></button>
+
+          <div id="ov-bright-group" class="ov-bright-group hidden">
+            <span class="ov-section">Brillo de pantalla</span>
+            <div class="ov-bright-row">
+              <button type="button" class="ov-item" data-ov="bright-down">−10%</button>
+              <span id="ov-bright-pct" class="ov-bright-pct tabular-nums">—</span>
+              <button type="button" class="ov-item" data-ov="bright-up">+10%</button>
             </div>
           </div>
 
-          <div class="ov-col" data-nav-col="1">
-            <span class="ov-section">Sesión y pantalla</span>
-            <button type="button" class="ov-item" data-ov="profile">Submodo: <span id="ov-profile">PC</span></button>
-            <div class="ov-row-2">
-              <button type="button" class="ov-item" data-ov="cursor">Cursor: <span id="ov-cursor">OFF</span></button>
-              <button type="button" class="ov-item" data-ov="sfx"><span id="ov-sfx">Sonidos: ON</span></button>
-            </div>
-            <button id="ov-close-session" type="button" class="ov-item danger hidden" data-ov="close-session">Cerrar juego / app actual</button>
-            <span class="ov-section">Audio del sistema</span>
-            <div class="ov-row-3">
-              <button type="button" class="ov-item" data-ov="sys-vol-down">Vol −5%</button>
-              <button type="button" class="ov-item" data-ov="sys-mute"><span id="ov-sys-mute">Vol --%</span></button>
-              <button type="button" class="ov-item" data-ov="sys-vol-up">Vol +5%</button>
-            </div>
-            <button type="button" class="ov-item" data-ov="sys-sink-next"><span id="ov-sys-sink">Cambiar salida</span></button>
-            <span class="ov-section">Sistema y energía</span>
-            <button id="overlay-mode-all" type="button" class="ov-item" data-ov="mode-all">Salir al escritorio</button>
-            <div class="ov-row-2">
-              <button type="button" class="ov-item" data-ov="suspend">Suspender</button>
-              <button type="button" class="ov-item" data-ov="reboot">Reiniciar</button>
-            </div>
-            <div class="ov-row-2">
-              <button type="button" class="ov-item danger" data-ov="poweroff">Apagar</button>
-              <button type="button" class="ov-item" data-ov="quit">Salir</button>
-            </div>
+          <span class="ov-section">Consola</span>
+          <div class="ov-row-2">
+            <button type="button" class="ov-item" data-ov="profile">Interfaz: <span id="ov-profile">Monitor</span></button>
+            <button type="button" class="ov-item" data-ov="cursor">Cursor: <span id="ov-cursor">OFF</span></button>
+          </div>
+          <button type="button" class="ov-item" data-ov="sfx"><span id="ov-sfx">Sonidos UI: ON</span></button>
+        </div>
+
+        <!-- Pestaña Mandos -->
+        <div class="ov-pane hidden" data-ov-pane="controllers" data-nav-zone="ov-pane-controllers" data-nav-layout="row">
+          <div id="ov-controllers-list" class="ov-controllers-list"></div>
+          <button type="button" class="ov-item" data-ov="open-controllers">Gestionar mandos / Bluetooth</button>
+        </div>
+
+        <!-- Pestaña Media -->
+        <div class="ov-pane hidden" data-ov-pane="media" data-nav-zone="ov-pane-media" data-nav-layout="row">
+          <span class="ov-section">Capturas</span>
+          <div class="ov-row-2">
+            <button type="button" class="ov-item" data-ov="rec-save">Guardar clip</button>
+            <button type="button" class="ov-item" data-ov="rec-toggle"><span id="ov-rec">Grabar</span></button>
+          </div>
+          <button type="button" class="ov-item" data-ov="rec-replay-toggle"><span id="ov-rec-replay">Repetición: OFF</span></button>
+          <div class="ov-row-2">
+            <button type="button" class="ov-item" data-ov="rec-toggle-desktop"><span id="ov-rec-desktop">Audio juego: ON</span></button>
+            <button type="button" class="ov-item" data-ov="rec-toggle-mic"><span id="ov-rec-mic">Micrófono clip: OFF</span></button>
+          </div>
+
+          <span class="ov-section">Chat de voz</span>
+          <div class="ov-row-3">
+            <button type="button" class="ov-item" data-ov="vk-mute"><span id="ov-vk-mute">Micrófono</span></button>
+            <button type="button" class="ov-item" data-ov="vk-deaf"><span id="ov-vk-deaf">Audio</span></button>
+            <button id="ov-vk-main" type="button" class="ov-item" data-ov="vk-main">Abrir chat</button>
+          </div>
+
+          <span id="ov-music-label" class="ov-section">Música</span>
+          <div class="ov-row-3">
+            <button type="button" class="ov-item" data-ov="sf-prev">Anterior</button>
+            <button type="button" class="ov-item" data-ov="sf-toggle"><span id="ov-sf">Reproducir</span></button>
+            <button type="button" class="ov-item" data-ov="sf-next">Siguiente</button>
+          </div>
+          <div class="ov-row-2">
+            <button type="button" class="ov-item" data-ov="sf-vol-down">Vol −5%</button>
+            <button type="button" class="ov-item" data-ov="sf-vol-up">Vol +5%</button>
+          </div>
+        </div>
+
+        <!-- Pestaña Energía -->
+        <div class="ov-pane hidden" data-ov-pane="power" data-nav-zone="ov-pane-power" data-nav-layout="row">
+          <button id="overlay-mode-all" type="button" class="ov-item" data-ov="mode-all">Cambiar a Escritorio</button>
+          <div class="ov-row-2">
+            <button type="button" class="ov-item" data-ov="suspend">Suspender</button>
+            <button type="button" class="ov-item" data-ov="reboot">Reiniciar</button>
+          </div>
+          <div class="ov-row-2">
+            <button type="button" class="ov-item danger" data-ov="poweroff">Apagar</button>
+            <button type="button" class="ov-item" data-ov="quit">Salir de consola</button>
           </div>
         </div>
       </div>
     </aside>
+
+    <!-- Modal Opciones del juego -->
+    <div id="game-options-modal" class="proton-modal hidden" role="dialog" aria-modal="true" aria-label="Opciones del juego">
+      <div class="modal-scrim" data-action="close-game-options"></div>
+      <div class="proton-card">
+        <div class="proton-head">
+          <div>
+            <h2 id="gopt-title">Opciones</h2>
+            <small id="gopt-meta" class="clip-modal-meta"></small>
+          </div>
+          <button type="button" class="icon-btn" data-action="close-game-options" aria-label="Cerrar">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div class="game-opts-list" data-nav-zone="game-opts" data-nav-layout="row">
+          <button id="gopt-favorite" type="button" class="gopt-btn"><span>Fijar en favoritos</span></button>
+          <button id="gopt-close-session" type="button" class="gopt-btn danger hidden"><span>Cerrar juego actual</span></button>
+          <button id="gopt-gamescope" type="button" class="gopt-btn"><span>Pantalla optimizada (Gamescope)</span><small id="gopt-gs-val">OFF</small></button>
+          <button id="gopt-proton" type="button" class="gopt-btn hidden"><span>Compatibilidad (Proton)</span><small id="gopt-proton-val">Auto</small></button>
+          <button id="gopt-validate" type="button" class="gopt-btn hidden"><span>Verificar archivos</span></button>
+          <button id="gopt-uninstall" type="button" class="gopt-btn danger hidden"><span>Desinstalar juego</span></button>
+          <button id="gopt-remove-custom" type="button" class="gopt-btn danger hidden"><span>Quitar de la biblioteca</span></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal Ajustes de captura -->
+    <div id="clip-settings-modal" class="proton-modal hidden" role="dialog" aria-modal="true" aria-label="Ajustes de captura">
+      <div class="modal-scrim" data-action="close-clip-settings"></div>
+      <div class="proton-card">
+        <div class="proton-head">
+          <div>
+            <h2>Ajustes de captura</h2>
+            <small class="clip-modal-meta">Repetición instantánea y pistas de audio</small>
+          </div>
+          <button type="button" class="icon-btn" data-action="close-clip-settings" aria-label="Cerrar">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div class="clip-settings-list" data-nav-zone="clip-settings" data-nav-layout="row">
+          <button id="btn-rec-replay" type="button" class="gopt-btn"><span id="txt-rec-replay">Repetición instantánea: OFF</span></button>
+          <div class="dur-row" role="group" aria-label="Duración del clip">
+            <span class="dur-label">Duración:</span>
+            <button type="button" class="chip dur-chip" data-rec-dur="15">15 s</button>
+            <button type="button" class="chip dur-chip active" data-rec-dur="30">30 s</button>
+            <button type="button" class="chip dur-chip" data-rec-dur="60">60 s</button>
+            <button type="button" class="chip dur-chip" data-rec-dur="120">2 min</button>
+          </div>
+          <button id="btn-rec-desktop" type="button" class="gopt-btn"><span>Audio del juego: ON</span></button>
+          <button id="btn-rec-mic" type="button" class="gopt-btn"><span>Micrófono en clips: OFF</span></button>
+          <button id="btn-rec-open" type="button" class="gopt-btn"><span>Abrir sane-rec</span></button>
+        </div>
+      </div>
+    </div>
 
     <!-- Modal nativo de actualización -->
     <div id="update-modal" class="update-modal hidden" role="dialog" aria-modal="true" aria-label="Actualización del sistema">
@@ -853,7 +925,7 @@
         </div>
         <div class="clip-modal-actions" data-nav-zone="clip-modal-actions" data-nav-layout="row">
           <button id="clip-btn-variant" type="button" class="cta-ghost hidden">Ver versión Discord</button>
-          <button id="clip-btn-share" type="button" class="cta-grape">Enviar a Vesktop</button>
+          <button id="clip-btn-share" type="button" class="cta-grape">Enviar a Discord</button>
           <button id="clip-btn-external" type="button" class="cta-ghost">Abrir externo</button>
           <button id="clip-btn-copy" type="button" class="cta-ghost">Copiar archivo</button>
           <button id="clip-btn-delete" type="button" class="cta-danger">Eliminar</button>
@@ -929,28 +1001,89 @@
       </div>
     </div>
 
-    <!-- Asistente de primer arranque (4 pasos) -->
+    <!-- Asistente de primer arranque OOBE (3 pasos + Avanzado opcional) -->
     <div id="wizard-modal" class="proton-modal hidden" role="dialog" aria-modal="true" aria-label="Asistente de configuración">
       <div class="modal-scrim" data-action="close-wizard"></div>
       <div class="proton-card wizard-card">
         <div class="proton-head">
           <div>
-            <h2 id="wizard-title">Asistente de configuración</h2>
-            <small id="wizard-sub" class="clip-modal-meta">Paso 1 de 4 · Entorno</small>
+            <h2 id="wizard-title">Te damos la bienvenida</h2>
+            <small id="wizard-sub" class="clip-modal-meta">Paso 1 de 3 · Pantalla</small>
           </div>
           <button id="wizard-close-x" type="button" class="icon-btn" data-action="close-wizard" aria-label="Cerrar asistente">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
         </div>
         <div id="wizard-steps" class="wizard-steps" aria-hidden="true">
-          <span class="wizard-step-dot active" data-wizard-dot="0">1 · Entorno</span>
-          <span class="wizard-step-dot" data-wizard-dot="1">2 · Pantallas</span>
-          <span class="wizard-step-dot" data-wizard-dot="2">3 · Música</span>
-          <span class="wizard-step-dot" data-wizard-dot="3">4 · Resumen</span>
+          <span class="wizard-step-dot active" data-wizard-dot="0">1 · Pantalla</span>
+          <span class="wizard-step-dot" data-wizard-dot="1">2 · Conexión</span>
+          <span class="wizard-step-dot" data-wizard-dot="2">3 · Listo</span>
+          <span class="wizard-step-dot hidden" data-wizard-dot="3">4 · Avanzado</span>
         </div>
         <div id="wizard-body" class="wizard-body">
-          <section id="wizard-step-1" class="wizard-step" data-wizard-step="0">
-            <p class="wizard-lead">Revisa el entorno detectado y ajusta lo básico. Podrás cambiarlo después en Sistema.</p>
+          <!-- Paso 1: Pantalla -->
+          <section id="wizard-step-1" class="wizard-step" data-wizard-step="0" data-nav-zone="wizard-step-1" data-nav-layout="row">
+            <p class="wizard-lead">¿Dónde vas a jugar?</p>
+            <div class="wizard-profile-grid" role="radiogroup" aria-label="Tipo de pantalla">
+              <button type="button" class="wizard-profile-card active" data-wizard-profile="pc" role="radio" aria-checked="true">
+                <strong>Monitor de escritorio</strong>
+                <span>Escala estándar para monitor cercano.</span>
+              </button>
+              <button type="button" class="wizard-profile-card" data-wizard-profile="tv" role="radio" aria-checked="false">
+                <strong>Televisor (Sofá)</strong>
+                <span>Textos amplios y lectura cómoda a distancia.</span>
+              </button>
+              <button type="button" class="wizard-profile-card" data-wizard-profile="mobile" role="radio" aria-checked="false">
+                <strong>Pantalla portátil</strong>
+                <span>Pensado para laptops y pantallas compactas.</span>
+              </button>
+            </div>
+            <div id="wizard-laptop-hint" class="wizard-laptop-hint hidden" role="status"></div>
+            <label class="wizard-check">
+              <input id="wizard-oled-mode" type="checkbox" />
+              <span>Modo OLED (negro puro para ahorrar batería y cuidar la pantalla)</span>
+            </label>
+          </section>
+
+          <!-- Paso 2: Conexión -->
+          <section id="wizard-step-2" class="wizard-step hidden" data-wizard-step="1" data-nav-zone="wizard-step-2" data-nav-layout="row">
+            <p class="wizard-lead">Comprueba tu conexión y mandos antes de empezar.</p>
+            <div class="wizard-conn-grid">
+              <div class="wizard-info">
+                <span>Red</span>
+                <strong id="wizard-net-status">Comprobando…</strong>
+                <button id="btn-wizard-wifi" type="button" class="cta-ghost conn-mini-btn">Configurar Wi-Fi</button>
+              </div>
+              <div class="wizard-info">
+                <span>Mandos</span>
+                <strong id="wizard-ctrl-status">Comprobando…</strong>
+                <button id="btn-wizard-bt" type="button" class="cta-ghost conn-mini-btn">Conectar Bluetooth</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Paso 3: Listo -->
+          <section id="wizard-step-3" class="wizard-step hidden" data-wizard-step="2" data-nav-zone="wizard-step-3" data-nav-layout="row">
+            <p class="wizard-lead">Todo listo. Estos son los tres atajos esenciales:</p>
+            <div class="wizard-shortcuts-grid">
+              <div class="wizard-info">
+                <span class="glyph-slot" data-g="ok"><kbd class="g-key">Enter</kbd></span>
+                <strong>Abrir / Jugar</strong>
+              </div>
+              <div class="wizard-info">
+                <span class="glyph-slot" data-g="opt"><kbd class="g-key">O</kbd></span>
+                <strong>Opciones del juego</strong>
+              </div>
+              <div class="wizard-info">
+                <span class="glyph-slot" data-g="menu"><kbd class="g-key">F12</kbd></span>
+                <strong>Menú rápido</strong>
+              </div>
+            </div>
+            <button id="btn-wizard-advanced" type="button" class="cta-ghost">Configuración avanzada</button>
+          </section>
+
+          <!-- Paso 4: Avanzado (opcional) -->
+          <section id="wizard-step-4" class="wizard-step hidden" data-wizard-step="3" data-nav-zone="wizard-step-4" data-nav-layout="row">
             <div class="wizard-info-grid">
               <div class="wizard-info">
                 <span>Entorno detectado</span>
@@ -973,13 +1106,9 @@
               <span>Integraciones</span>
               <div id="wizard-env-integrations" class="extras-integrations"></div>
             </div>
-          </section>
-
-          <section id="wizard-step-2" class="wizard-step hidden" data-wizard-step="1" data-nav-zone="wizard-step-2" data-nav-layout="row">
             <div class="wizard-field">
               <label>Monitor principal</label>
               <div id="wizard-primary-options" class="wizard-choice-group" role="radiogroup" aria-label="Monitor principal"></div>
-              <small class="wizard-hint">Automático usa la detección del sistema.</small>
             </div>
             <div class="wizard-field">
               <label>Monitor secundario</label>
@@ -989,13 +1118,9 @@
               <input id="wizard-disable-secondary" type="checkbox" />
               <span>Desactivar el monitor secundario en perfiles TV y Móvil</span>
             </label>
-          </section>
-
-          <section id="wizard-step-3" class="wizard-step hidden" data-wizard-step="2" data-nav-zone="wizard-step-3" data-nav-layout="row">
             <div class="wizard-field">
               <label>Música</label>
-              <div id="wizard-music-options" class="wizard-choice-group" role="radiogroup" aria-label="Backend de música"></div>
-              <small class="wizard-hint">El backend define cómo se controla la reproducción local.</small>
+              <div id="wizard-music-options" class="wizard-choice-group" role="radiogroup" aria-label="Motor de música"></div>
             </div>
             <div class="wizard-field">
               <label for="wizard-preferred-player">Reproductor preferido (opcional)</label>
@@ -1013,16 +1138,12 @@
                 <button type="button" class="cta-ghost wizard-osk-btn" data-osk-for="wizard-browser">Teclado</button>
               </div>
             </div>
-          </section>
-
-          <section id="wizard-step-4" class="wizard-step hidden" data-wizard-step="3" data-nav-zone="wizard-step-4" data-nav-layout="row">
             <div class="wizard-field">
               <label for="wizard-steam-libraries">Bibliotecas de Steam</label>
               <div class="wizard-input-row">
                 <input id="wizard-steam-libraries" type="text" placeholder="~/.local/share/Steam" autocomplete="off" />
                 <button type="button" class="cta-ghost wizard-osk-btn" data-osk-for="wizard-steam-libraries">Teclado</button>
               </div>
-              <small class="wizard-hint">Separa varias rutas con coma.</small>
             </div>
             <div id="wizard-summary" class="wizard-summary"></div>
           </section>

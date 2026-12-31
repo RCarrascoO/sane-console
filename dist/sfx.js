@@ -157,5 +157,9 @@ export const sfx = {
 
   isMuted() {
     return getMuted();
+  },
+
+  setMuted(val) {
+    setMuted(Boolean(val));
   }
 };

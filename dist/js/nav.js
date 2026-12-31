@@ -17,6 +17,7 @@ const GLYPH_SVGS = {
     back: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#1E1C24" stroke="#4D475C" stroke-width="1.4"/><circle cx="12" cy="12" r="4.6" fill="none" stroke="#F27D84" stroke-width="2.2"/></svg>`,
     tab: `${svgBumper("L1")}<span class="g-sep">/</span>${svgBumper("R1")}`,
     fav: svgCircle("△", "#1E1C24", "#4D475C", "#7EE0A6"),
+    opt: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#1E1C24" stroke="#4D475C" stroke-width="1.4"/><rect x="7.8" y="7.8" width="8.4" height="8.4" rx="1.2" fill="none" stroke="#E599DC" stroke-width="2.1"/></svg>`,
     gs: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#1E1C24" stroke="#4D475C" stroke-width="1.4"/><rect x="7.8" y="7.8" width="8.4" height="8.4" rx="1.2" fill="none" stroke="#E599DC" stroke-width="2.1"/></svg>`,
     clip: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="12" height="16" rx="5.5" fill="#1E1C24" stroke="#534C63" stroke-width="1.4"/><path d="M9.5 10l2.5-2.5L14.5 10M12 7.5v6" stroke="#C9A9F0" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="g-plus">+</span>${svgBumper("L1")}`,
     menu: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#1E1C24" stroke="#6E3EA1" stroke-width="1.5"/><text x="12" y="15.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="8.8" font-weight="800" fill="#F2EDE4">PS</text></svg>`,
@@ -26,6 +27,7 @@ const GLYPH_SVGS = {
     back: svgCircle("B", "#472227", "#EB6B73", "#FDE0E3"),
     tab: `${svgBumper("LB")}<span class="g-sep">/</span>${svgBumper("RB")}`,
     fav: svgCircle("Y", "#4A3410", "#F0B42A", "#FFE7A1"),
+    opt: svgCircle("X", "#1D314B", "#68AEFF", "#DCEBFF"),
     gs: svgCircle("X", "#1D314B", "#68AEFF", "#DCEBFF"),
     clip: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#1E1C24" stroke="#534C63" stroke-width="1.4"/><rect x="7" y="7.5" width="7" height="6" rx="1" fill="none" stroke="#F2EDE4" stroke-width="1.4"/><path d="M10 15.5h7v-6" fill="none" stroke="#F2EDE4" stroke-width="1.4" stroke-linecap="round"/></svg><span class="g-plus">+</span>${svgBumper("LB")}`,
     menu: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#1E1C24" stroke="#6BD47E" stroke-width="1.5"/><path d="M8 7.5c2 1.8 4 4.2 4 9M16 7.5c-2 1.8-4 4.2-4 9" stroke="#F2EDE4" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>`,
@@ -35,6 +37,7 @@ const GLYPH_SVGS = {
     back: svgCircle("B", "#2A2535", "#B3ACBE", "#F2EDE4"),
     tab: `${svgBumper("L")}<span class="g-sep">/</span>${svgBumper("R")}`,
     fav: svgCircle("X", "#2A2535", "#B3ACBE", "#F2EDE4"),
+    opt: svgCircle("Y", "#2A2535", "#B3ACBE", "#F2EDE4"),
     gs: svgCircle("Y", "#2A2535", "#B3ACBE", "#F2EDE4"),
     clip: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4" fill="#1E1C24" stroke="#534C63" stroke-width="1.5"/><circle cx="12" cy="12" r="4.5" fill="#B3ACBE"/></svg><span class="g-plus">+</span>${svgBumper("L")}`,
     menu: `<svg class="g-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#1E1C24" stroke="#534C63" stroke-width="1.5"/><path d="M7.5 12.2L12 8.2l4.5 4V16h-9v-3.8z" fill="#F2EDE4"/></svg>`,
@@ -44,6 +47,7 @@ const GLYPH_SVGS = {
     back: `<kbd class="g-key">Esc</kbd>`,
     tab: `<kbd class="g-key">Tab</kbd>`,
     fav: `<kbd class="g-key">F</kbd>`,
+    opt: `<kbd class="g-key">O</kbd>`,
     gs: `<kbd class="g-key">X</kbd>`,
     clip: `<kbd class="g-key">F10</kbd>`,
     menu: `<kbd class="g-key">F12</kbd>`,
@@ -84,7 +88,9 @@ export function createNavController(deps = {}) {
       Boolean(state.updateModalOpen) ||
       Boolean(state.dlGameModalOpen) ||
       Boolean(state.clipModalOpen) ||
+      Boolean(state.clipSettingsModalOpen) ||
       Boolean(state.protonModalOpen) ||
+      Boolean(state.gameOptionsModalOpen) ||
       Boolean(state.controllersModalOpen) ||
       Boolean(state.wifiPassModalOpen)
     );
@@ -102,7 +108,9 @@ export function createNavController(deps = {}) {
     if (state.updateModalOpen) return $("update-modal");
     if (state.dlGameModalOpen) return $("dl-game-modal");
     if (state.clipModalOpen) return $("clip-modal");
+    if (state.clipSettingsModalOpen) return $("clip-settings-modal");
     if (state.protonModalOpen) return $("proton-modal");
+    if (state.gameOptionsModalOpen) return $("game-options-modal");
     if (state.controllersModalOpen) return $("controllers-modal");
     if (state.wifiPassModalOpen) return $("wifi-pass-modal");
     const launch = $("launch-screen");
@@ -189,17 +197,11 @@ export function createNavController(deps = {}) {
     if (tab === "voice") return $("btn-vk-mute");
     if (tab === "media") return document.querySelector("#view-media .media-tile");
     if (tab === "music") return $("sf-play-btn");
-    if (tab === "downloads") return $("btn-open-steam-dl");
+    if (tab === "downloads") {
+      return document.querySelector("#view-downloads [data-dl-pane].active") || $("btn-open-steam-dl");
+    }
     if (tab === "system") {
-      const mode =
-        document.querySelector("#sys-modes-grid:not(.hidden) .mode-tile.active") ||
-        document.querySelector("#sys-modes-grid:not(.hidden) .mode-tile");
-      if (mode) return mode;
-      return (
-        document.querySelector(".sys-pane:not(.hidden) button:not(:disabled):not(.hidden)") ||
-        $("btn-open-wizard") ||
-        $("btn-add-game")
-      );
+      return document.querySelector(".settings-nav-item.active") || document.querySelector(".settings-nav-item");
     }
     return null;
   }
@@ -225,7 +227,9 @@ export function createNavController(deps = {}) {
     }
     if (id === "dl-game-modal") return $("dl-game-play");
     if (id === "clip-modal") return $("clip-btn-play");
+    if (id === "clip-settings-modal") return $("btn-rec-replay");
     if (id === "proton-modal") return root.querySelector(".proton-opt");
+    if (id === "game-options-modal") return $("gopt-favorite");
     if (id === "controllers-modal") {
       const first = spatialCandidates($("controllers-grid"))[0];
       return first || $("btn-connect-bt-pad");
@@ -664,7 +668,7 @@ export function createNavController(deps = {}) {
     state.protonModalOpen = false;
     $("proton-modal")?.classList.add("hidden");
     sfx?.overlayClose?.();
-    if (restore) scheduleFocus($("btn-proton"));
+    if (restore) scheduleFocus(state.gameOptionsModalOpen ? $("gopt-proton") : $("btn-game-options"));
   }
 
   function closeControllersModal(restore = true) {
@@ -705,8 +709,18 @@ export function createNavController(deps = {}) {
       closeClipModal(true);
       return;
     }
+    if (state.clipSettingsModalOpen) {
+      if (typeof deps.closeClipSettingsModal === "function") deps.closeClipSettingsModal(true);
+      else { state.clipSettingsModalOpen = false; $("clip-settings-modal")?.classList.add("hidden"); }
+      return;
+    }
     if (state.protonModalOpen) {
       closeProtonModal(true);
+      return;
+    }
+    if (state.gameOptionsModalOpen) {
+      if (typeof deps.closeGameOptionsModal === "function") deps.closeGameOptionsModal(true);
+      else { state.gameOptionsModalOpen = false; $("game-options-modal")?.classList.add("hidden"); }
       return;
     }
     if (state.controllersModalOpen) {
@@ -744,8 +758,20 @@ export function createNavController(deps = {}) {
       }
       return;
     }
+    if (state.tab === "system") {
+      const active = document.activeElement;
+      if (active?.closest?.(".settings-panel")) {
+        const navBtn = document.querySelector(".settings-nav-item.active") || document.querySelector(".settings-nav-item");
+        if (navBtn) { focusEl(navBtn); return; }
+      }
+    }
     if (state.tab !== "games") {
+      const origin = state.lastDockOrigin;
       deps.setTab?.("games");
+      if (origin) {
+        state.lastDockOrigin = null;
+        scheduleFocus(document.querySelector(`#home-dock [data-dock="${origin}"]`));
+      }
       return;
     }
     deps.setOverlay?.(true);
@@ -806,9 +832,18 @@ export function createNavController(deps = {}) {
         }
         return;
       }
+      if (state.overlayOpen && !anyExtraModalOpen()) {
+        state.lastInputAt = Date.now();
+        deps.getViews?.()?.overlay?.cycleTab?.(delta);
+        return;
+      }
       if (!state.overlayOpen && !isLaunchScreenOpen() && !anyModalOpen()) {
         state.lastInputAt = Date.now();
-        deps.cycleTab?.(delta);
+        if (state.tab === "games" || state.tab === "media") {
+          deps.setTab?.(state.tab === "games" ? "media" : "games");
+        } else if (state.tab === "downloads") {
+          deps.getViews?.()?.downloads?.setDlPane?.(state.dlPane === "active" ? "install" : "active");
+        }
       }
       return;
     }
@@ -825,7 +860,7 @@ export function createNavController(deps = {}) {
       if (state.tab === "games" && !state.overlayOpen && !isLaunchScreenOpen() && !anyModalOpen()) {
         state.lastInputAt = Date.now();
         if (state.gamesView === "all") deps.onOpenGamesSearch?.();
-        else deps.onToggleGamescope?.();
+        else deps.onOpenGameOptions?.();
       }
       return;
     }
@@ -913,18 +948,34 @@ export function createNavController(deps = {}) {
       return;
     }
     if (key === "Tab") {
+      if (state.overlayOpen && !anyExtraModalOpen()) {
+        e.preventDefault();
+        state.lastInputAt = Date.now();
+        deps.getViews?.()?.overlay?.cycleTab?.(e.shiftKey ? -1 : 1);
+        return;
+      }
       if (!state.overlayOpen && !isLaunchScreenOpen() && !anyModalOpen()) {
         e.preventDefault();
         state.lastInputAt = Date.now();
-        deps.cycleTab?.(e.shiftKey ? -1 : 1);
+        if (state.tab === "games" || state.tab === "media") {
+          deps.setTab?.(state.tab === "games" ? "media" : "games");
+        } else if (state.tab === "downloads") {
+          deps.getViews?.()?.downloads?.setDlPane?.(state.dlPane === "active" ? "install" : "active");
+        }
       }
+      return;
+    }
+    if ((key === "o" || key === "O") && state.tab === "games" && !state.overlayOpen && !isLaunchScreenOpen() && !anyModalOpen()) {
+      e.preventDefault();
+      state.lastInputAt = Date.now();
+      deps.onOpenGameOptions?.();
       return;
     }
     if ((key === "x" || key === "X") && state.tab === "games" && !state.overlayOpen && !isLaunchScreenOpen() && !anyModalOpen()) {
       e.preventDefault();
       state.lastInputAt = Date.now();
       if (state.gamesView === "all") deps.onOpenGamesSearch?.();
-      else deps.onToggleGamescope?.();
+      else deps.onOpenGameOptions?.();
       return;
     }
     if ((key === "f" || key === "F") && state.tab === "games" && !state.overlayOpen && !isLaunchScreenOpen() && !anyModalOpen()) {

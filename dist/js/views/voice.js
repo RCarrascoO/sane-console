@@ -6,6 +6,42 @@
 import { $, call, captureFocus, isTauri, restoreFocus, toast } from "../ipc.js";
 import { PREVIEW_VESKTOP } from "../state.js";
 
+function syncActivityPill(state) {
+  const pill = $("pill-activity");
+  const txt = $("pill-activity-txt");
+  if (!pill || !txt) return;
+  const r = state.rec || {};
+  const v = state.vesktop || {};
+  const sf = state.sf || {};
+  const activeDl = (state.downloads?.items || []).find(
+    (it) => String(it.status ?? it.state ?? "").toLowerCase() === "downloading" || it.active === true
+  );
+  pill.classList.remove("rec", "live");
+  if (r.is_recording) {
+    const s = Math.max(0, Math.floor(r.recording_elapsed_secs || 0));
+    txt.textContent = `REC ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    pill.dataset.targetTab = "clips";
+    pill.classList.add("rec");
+    pill.classList.remove("hidden");
+  } else if (v.in_voice) {
+    txt.textContent = `En voz · ${v.channel_name || "Sala"}`;
+    pill.dataset.targetTab = "voice";
+    pill.classList.add("live");
+    pill.classList.remove("hidden");
+  } else if (activeDl) {
+    const pct = Math.round(Math.max(0, Math.min(100, Number(activeDl.progress_pct ?? activeDl.progress ?? 0))));
+    txt.textContent = `Descargando · ${pct}%`;
+    pill.dataset.targetTab = "downloads";
+    pill.classList.remove("hidden");
+  } else if (sf.available && sf.playing && sf.title) {
+    txt.textContent = sf.title;
+    pill.dataset.targetTab = "music";
+    pill.classList.remove("hidden");
+  } else {
+    pill.classList.add("hidden");
+  }
+}
+
 export function createVoiceController({ state, nav, onHomeWidgets }) {
   nav = nav || {};
 
@@ -52,12 +88,17 @@ export function createVoiceController({ state, nav, onHomeWidgets }) {
     if ($("ov-vk-mute")) {
       $("ov-vk-mute").textContent = connected
         ? v.self_mute ? "Mic: MUTE" : "Mic: ON"
-        : "Vesktop Mic";
+        : "Micrófono";
     }
     if ($("ov-vk-deaf")) {
       $("ov-vk-deaf").textContent = connected
         ? v.self_deaf ? "Audio: DEAF" : "Audio: ON"
-        : "Vesktop Audio";
+        : "Audio";
+    }
+    const ovVkMain = $("ov-vk-main");
+    if (ovVkMain) {
+      ovVkMain.textContent = v.in_voice ? "Colgar" : "Abrir chat";
+      ovVkMain.classList.toggle("danger", Boolean(v.in_voice));
     }
 
     $("btn-vk-mute").textContent = connected
@@ -72,15 +113,14 @@ export function createVoiceController({ state, nav, onHomeWidgets }) {
       ? v.channel_name || "En llamada"
       : v.running
         ? "Sin llamada activa"
-        : "Vesktop cerrado";
+        : "Discord cerrado";
     $("voice-guild-sub").textContent = v.in_voice
       ? v.guild_name || "Llamada directa"
       : connected
-        ? "Elige un servidor y canal de voz a la derecha para entrar."
-        : "Funcionando con atajos nativos de Vesktop (--run-shortcut).";
+        ? "Elige un servidor y sala a la derecha para entrar."
+        : "Controles rápidos listos. Activa la integración para ver salas y amigos.";
     $("voice-badge").textContent = v.in_voice ? "EN VOZ" : v.running ? "ACTIVO" : "OFF";
 
-    // Caja técnica visible si no está conectado o si Vesktop corre un puente antiguo.
     const bridgeBox = $("voice-bridge-box");
     const needsRestart = Boolean(v.bridge_outdated || (v.bridge_active_in_config && !connected));
     if (bridgeBox) {
@@ -93,25 +133,27 @@ export function createVoiceController({ state, nav, onHomeWidgets }) {
     const deactBtn = $("btn-bridge-deactivate");
     if (needsRestart) {
       if (bridgeTag) bridgeTag.textContent = "REINICIO PENDIENTE";
-      if (bridgeDesc) bridgeDesc.textContent = "Vesktop está ejecutando una versión anterior del puente — reinícialo con un clic para ver tus servidores e iconos en orden.";
+      if (bridgeDesc) bridgeDesc.textContent = "Hay una actualización lista para Discord — reinícialo para ver tus salas y amigos.";
       restartBtn?.classList.remove("hidden");
       actBtn?.classList.add("hidden");
       deactBtn?.classList.remove("hidden");
     } else if (!connected) {
-      if (bridgeTag) bridgeTag.textContent = "SOLO ATAJOS";
-      if (bridgeDesc) bridgeDesc.textContent = "Activa el puente local (backup automático de state.json) para ver amigos, iconos y canales en orden.";
+      if (bridgeTag) bridgeTag.textContent = "CONFIGURAR";
+      if (bridgeDesc) bridgeDesc.textContent = "Conecta con Discord para ver salas activas, amigos y cambiar de canal desde el mando.";
       restartBtn?.classList.add("hidden");
       actBtn?.classList.remove("hidden");
-      if (actBtn) actBtn.textContent = "Activar puente Vesktop";
+      if (actBtn) actBtn.textContent = "Activar integración";
       deactBtn?.classList.add("hidden");
     }
     if ($("sys-bridge-sub")) {
       $("sys-bridge-sub").textContent = connected && !v.bridge_outdated
-        ? `Conectado en tiempo real con Vesktop (v${v.bridge_version || "2.2.0"}).`
+        ? `Conectado en tiempo real (v${v.bridge_version || "2.2.0"}).`
         : needsRestart
-          ? "Puente actualizado — reinicia Vesktop para aplicar orden e iconos."
-          : "No activado (usando --run-shortcut).";
+          ? "Integración actualizada — reinicia Discord para aplicar."
+          : "No activado.";
     }
+    $("dock-dot-voice")?.classList.toggle("hidden", !Boolean(v.in_voice || activeRemoteVoiceChannel()));
+    syncActivityPill(state);
 
     // Participantes de llamada actual con avatares circulares
     const membersEl = $("voice-members");

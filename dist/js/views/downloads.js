@@ -7,6 +7,42 @@ import {
 } from "../ipc.js";
 import { PREVIEW_CATALOG, PREVIEW_DOWNLOADS, PREVIEW_EPIC } from "../state.js";
 
+function syncActivityPill(state) {
+  const pill = $("pill-activity");
+  const txt = $("pill-activity-txt");
+  if (!pill || !txt) return;
+  const r = state.rec || {};
+  const v = state.vesktop || {};
+  const sf = state.sf || {};
+  const activeDl = (state.downloads?.items || []).find(
+    (it) => String(it.status ?? it.state ?? "").toLowerCase() === "downloading" || it.active === true
+  );
+  pill.classList.remove("rec", "live");
+  if (r.is_recording) {
+    const s = Math.max(0, Math.floor(r.recording_elapsed_secs || 0));
+    txt.textContent = `REC ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    pill.dataset.targetTab = "clips";
+    pill.classList.add("rec");
+    pill.classList.remove("hidden");
+  } else if (v.in_voice) {
+    txt.textContent = `En voz · ${v.channel_name || "Sala"}`;
+    pill.dataset.targetTab = "voice";
+    pill.classList.add("live");
+    pill.classList.remove("hidden");
+  } else if (activeDl) {
+    const pct = Math.round(Math.max(0, Math.min(100, Number(activeDl.progress_pct ?? activeDl.progress ?? 0))));
+    txt.textContent = `Descargando · ${pct}%`;
+    pill.dataset.targetTab = "downloads";
+    pill.classList.remove("hidden");
+  } else if (sf.available && sf.playing && sf.title) {
+    txt.textContent = sf.title;
+    pill.dataset.targetTab = "music";
+    pill.classList.remove("hidden");
+  } else {
+    pill.classList.add("hidden");
+  }
+}
+
 export function createDownloadsController({ state, sfx, osk, nav, onLaunchGameId } = {}) {
   let dlPollTimer = null;
 
@@ -203,6 +239,8 @@ export function createDownloadsController({ state, sfx, osk, nav, onLaunchGameId
       }
     }
     restore(instEl, captured);
+    $("dock-dot-downloads")?.classList.toggle("hidden", activeItems.length === 0);
+    syncActivityPill(state);
   }
 
   async function loadDownloads(silent = false) {
@@ -411,6 +449,23 @@ export function createDownloadsController({ state, sfx, osk, nav, onLaunchGameId
     if (restoreFocus) requestAnimationFrame(() => focusPrimary());
   }
 
+  function setDlPane(pane = "active") {
+    const next = pane === "install" ? "install" : "active";
+    state.dlPane = next;
+    document.querySelectorAll("[data-dl-pane]").forEach((b) => {
+      const on = b.dataset.dlPane === next;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", String(on));
+    });
+    $("dl-pane-active")?.classList.toggle("hidden", next !== "active");
+    $("dl-pane-install")?.classList.toggle("hidden", next !== "install");
+    if (next === "install") {
+      const q = $("dl-query")?.value.trim() || "";
+      if (state.dlSource === "epic") loadEpicCatalog(q);
+      else if (!state.steamCatalogLoaded) searchSteamCatalog(q, false);
+    }
+  }
+
   function setDlSource(src) {
     state.dlSource = src === "epic" ? "epic" : "steam";
     document.querySelectorAll("[data-dl-source]").forEach((b) => {
@@ -424,9 +479,6 @@ export function createDownloadsController({ state, sfx, osk, nav, onLaunchGameId
         state.dlSource === "epic"
           ? "Buscar en tu biblioteca Epic Games..."
           : "Buscar juego en tu biblioteca Steam...";
-    }
-    if ($("dl-live-hint")) {
-      $("dl-live-hint").classList.toggle("hidden", state.dlSource !== "steam");
     }
     if (state.dlSource === "epic") {
       loadEpicCatalog(q?.value.trim() || "");
@@ -452,6 +504,9 @@ export function createDownloadsController({ state, sfx, osk, nav, onLaunchGameId
   }
 
   function bindEvents() {
+    document.querySelectorAll("[data-dl-pane]").forEach((b) =>
+      b.addEventListener("click", () => setDlPane(b.dataset.dlPane))
+    );
     document.querySelectorAll("[data-dl-source]").forEach((b) =>
       b.addEventListener("click", () => setDlSource(b.dataset.dlSource))
     );
@@ -508,7 +563,7 @@ export function createDownloadsController({ state, sfx, osk, nav, onLaunchGameId
 
   return {
     renderDownloads, loadDownloads, renderSteamCatalog, searchSteamCatalog,
-    renderEpicCatalog, loadEpicCatalog, setDlSource,
+    renderEpicCatalog, loadEpicCatalog, setDlPane, setDlSource,
     openDlGameModal, closeDlGameModal,
     startDownloadsPolling, stopDownloadsPolling, bindEvents,
   };

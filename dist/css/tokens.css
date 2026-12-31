@@ -123,9 +123,34 @@
 
   /* Joystick / profile defaults */
   --ctrl-h: 44px;
-  --poster-w: 130px;
-  --poster-h: 195px;
+  --poster-w: 118px;
+  --poster-h: 177px;
   --grid-poster-min: 148px;
+}
+
+/* Modo OLED */
+html[data-oled="true"] {
+  --surface: #000000;
+  --surface-low: #08080A;
+  --surface-card: #0F0E13;
+  --surface-high: #17151D;
+  --surface-highest: #221F2B;
+  --border: #25222E;
+  --border-strong: #3B3649;
+  --log-bg: #000000;
+  --video-bg: #000000;
+  --surface-glass: rgba(0, 0, 0, 0.90);
+  --surface-glass-strong: rgba(0, 0, 0, 0.96);
+  --panel-glass: rgba(0, 0, 0, 0.96);
+  --pill-track-bg: rgba(0, 0, 0, 0.88);
+  --pill-counter-bg: rgba(0, 0, 0, 0.82);
+  --hero-scrim-bg:
+    radial-gradient(115% 110% at 0% 100%, rgba(0, 0, 0, 0.99) 0%, rgba(0, 0, 0, 0.88) 30%, rgba(0, 0, 0, 0.40) 58%, rgba(0, 0, 0, 0.08) 80%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.82) 0%, rgba(0, 0, 0, 0.18) 24%, rgba(0, 0, 0, 0.10) 48%, rgba(0, 0, 0, 0.80) 100%);
+  --hero-fade-left: linear-gradient(90deg, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0) 100%);
+  --hero-fade-right: linear-gradient(270deg, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0) 100%);
+  --tile-cap-bg: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.94) 100%);
+  --hero-scrim-flat: linear-gradient(180deg, rgba(0, 0, 0, 0.94) 0%, rgba(0, 0, 0, 0.98) 100%);
 }
 
 /* Profile ergonomics (root font-size drives every rem token) */
@@ -133,8 +158,8 @@ html[data-profile="pc"] {
   font-size: 15px;
   --scale: 1;
   --ctrl-h: 44px;
-  --poster-w: 130px;
-  --poster-h: 195px;
+  --poster-w: 118px;
+  --poster-h: 177px;
   --grid-poster-min: 148px;
 }
 
@@ -142,8 +167,8 @@ html[data-profile="tv"] {
   font-size: 17.5px;
   --scale: 1.16;
   --ctrl-h: 50px;
-  --poster-w: 150px;
-  --poster-h: 225px;
+  --poster-w: 132px;
+  --poster-h: 198px;
   --grid-poster-min: 168px;
 }
 
@@ -151,9 +176,29 @@ html[data-profile="mobile"] {
   font-size: 18px;
   --scale: 1.24;
   --ctrl-h: 48px;
-  --poster-w: 116px;
-  --poster-h: 174px;
+  --poster-w: 106px;
+  --poster-h: 159px;
   --grid-poster-min: 128px;
+}
+
+/* Media query 16:10 / min-height: 800px (después de data-profile para que la cascada lo aplique) */
+@media (min-height: 800px) {
+  :root {
+    --poster-w: 126px;
+    --poster-h: 189px;
+  }
+  html[data-profile="pc"] {
+    --poster-w: 138px;
+    --poster-h: 207px;
+  }
+  html[data-profile="tv"] {
+    --poster-w: 158px;
+    --poster-h: 237px;
+  }
+  html[data-profile="mobile"] {
+    --poster-w: 122px;
+    --poster-h: 183px;
+  }
 }
 
 /* Reduced motion keeps focus & selection states intact */

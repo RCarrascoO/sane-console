@@ -9,6 +9,41 @@ import { PREVIEW_CLIPS } from "../state.js";
 const SFX_ICON_ON = '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
 const SFX_ICON_OFF = '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
 
+function syncActivityPill(state) {
+  const pill = $("pill-activity");
+  const txt = $("pill-activity-txt");
+  if (!pill || !txt) return;
+  const r = state.rec || {};
+  const v = state.vesktop || {};
+  const sf = state.sf || {};
+  const activeDl = (state.downloads?.items || []).find(
+    (it) => String(it.status ?? it.state ?? "").toLowerCase() === "downloading" || it.active === true
+  );
+  pill.classList.remove("rec", "live");
+  if (r.is_recording) {
+    txt.textContent = `REC ${fmtTime(r.recording_elapsed_secs)}`;
+    pill.dataset.targetTab = "clips";
+    pill.classList.add("rec");
+    pill.classList.remove("hidden");
+  } else if (v.in_voice) {
+    txt.textContent = `En voz · ${v.channel_name || "Sala"}`;
+    pill.dataset.targetTab = "voice";
+    pill.classList.add("live");
+    pill.classList.remove("hidden");
+  } else if (activeDl) {
+    const pct = Math.round(Math.max(0, Math.min(100, Number(activeDl.progress_pct ?? activeDl.progress ?? 0))));
+    txt.textContent = `Descargando · ${pct}%`;
+    pill.dataset.targetTab = "downloads";
+    pill.classList.remove("hidden");
+  } else if (sf.available && sf.playing && sf.title) {
+    txt.textContent = sf.title;
+    pill.dataset.targetTab = "music";
+    pill.classList.remove("hidden");
+  } else {
+    pill.classList.add("hidden");
+  }
+}
+
 export function createClipsController({ state, sfx, nav }) {
   nav = nav || {};
 
@@ -45,19 +80,21 @@ export function createClipsController({ state, sfx, nav }) {
     const capDesktop = r.capture_desktop !== false;
     const capMic = Boolean(r.capture_mic);
     if ($("btn-rec-desktop")) {
-      $("btn-rec-desktop").textContent = `Audio clip: ${capDesktop ? "ON" : "OFF"}`;
+      const span = $("btn-rec-desktop").querySelector("span") || $("btn-rec-desktop");
+      span.textContent = `Audio del juego: ${capDesktop ? "ON" : "OFF"}`;
       $("btn-rec-desktop").classList.toggle("active", capDesktop);
     }
     if ($("btn-rec-mic")) {
-      $("btn-rec-mic").textContent = `Mic clip: ${capMic ? "ON" : "OFF"}`;
+      const span = $("btn-rec-mic").querySelector("span") || $("btn-rec-mic");
+      span.textContent = `Micrófono en clips: ${capMic ? "ON" : "OFF"}`;
       $("btn-rec-mic").classList.toggle("active", capMic);
     }
     const ovDesktopBtn = document.querySelector('[data-ov="rec-toggle-desktop"]');
     const ovMicBtn = document.querySelector('[data-ov="rec-toggle-mic"]');
     if (ovDesktopBtn) ovDesktopBtn.disabled = notInstalled;
     if (ovMicBtn) ovMicBtn.disabled = notInstalled;
-    if ($("ov-rec-desktop")) $("ov-rec-desktop").textContent = `Audio clip: ${capDesktop ? "ON" : "OFF"}`;
-    if ($("ov-rec-mic")) $("ov-rec-mic").textContent = `Mic clip: ${capMic ? "ON" : "OFF"}`;
+    if ($("ov-rec-desktop")) $("ov-rec-desktop").textContent = `Audio juego: ${capDesktop ? "ON" : "OFF"}`;
+    if ($("ov-rec-mic")) $("ov-rec-mic").textContent = `Micrófono clip: ${capMic ? "ON" : "OFF"}`;
 
     const dur = r.duration_secs || 30;
     const buf = r.current_buffer_secs || 0;
@@ -72,23 +109,32 @@ export function createClipsController({ state, sfx, nav }) {
     }
     if ($("ov-rec")) $("ov-rec").textContent = r.is_recording ? "Parar REC" : "Grabar";
     if ($("txt-rec-replay")) {
-      $("txt-rec-replay").textContent = r.is_running ? `Búfer: ON (${buf}/${dur} s)` : "Búfer: OFF";
+      $("txt-rec-replay").textContent = r.is_running
+        ? `Repetición instantánea: ON (${buf}/${dur} s)`
+        : "Repetición instantánea: OFF";
     }
+    if ($("ov-rec-replay")) {
+      $("ov-rec-replay").textContent = r.is_running
+        ? `Repetición: ON (${buf}/${dur} s)`
+        : "Repetición: OFF";
+    }
+    $("dock-dot-clips")?.classList.toggle("hidden", !Boolean(r.is_recording || r.is_running));
+    syncActivityPill(state);
     if ($("rec-summary")) {
       const micTxt = `Mic clips: ${r.capture_mic ? "ON" : "OFF"}`;
       const ramCapped = r.is_running && (r.ram_usage_mb || 0) >= maxRam * 0.88 && buf + 3 < dur;
       if (notInstalled) {
         $("rec-summary").textContent = "sane-rec no está instalado en este equipo.";
       } else if (!r.available) {
-        $("rec-summary").textContent = "sane-rec está cerrado. Pulsa «Búfer: ON», «Grabar» o «Abrir sane-rec».";
+        $("rec-summary").textContent = "sane-rec está cerrado. Pulsa «Ajustes de captura» para activar la repetición instantánea o «Grabar».";
       } else if (r.is_recording) {
         $("rec-summary").textContent = `Grabando · ${fmtTime(r.recording_elapsed_secs)} · ${micTxt} · ${r.active_profile || "auto"}`;
       } else if (ramCapped) {
-        $("rec-summary").textContent = `Tope RAM (${maxRam} MB) limita el búfer a ~${buf} s · ${ram}/${maxRam} MB · ${micTxt}`;
+        $("rec-summary").textContent = `Tope RAM (${maxRam} MB) limita la repetición a ~${buf} s · ${ram}/${maxRam} MB · ${micTxt}`;
       } else if (r.is_running) {
-        $("rec-summary").textContent = `Búfer: ${buf}/${dur} s · ${ram}/${maxRam} MB RAM · ${micTxt} · ${r.active_profile || "auto"}`;
+        $("rec-summary").textContent = `Repetición: ${buf}/${dur} s · ${ram}/${maxRam} MB RAM · ${micTxt} · ${r.active_profile || "auto"}`;
       } else {
-        $("rec-summary").textContent = `Búfer detenido · ${micTxt} · ${r.output_dir || "Replays"}`;
+        $("rec-summary").textContent = `Repetición apagada · ${micTxt} · ${r.output_dir || "Replays"}`;
       }
     }
     document.querySelectorAll(".dur-chip").forEach((b) => {
@@ -111,6 +157,15 @@ export function createClipsController({ state, sfx, nav }) {
   function renderClips() {
     const grid = $("clips-grid");
     if (!grid) return;
+    const hasDiscord = state.clips.some((c) => Boolean(c.is_discord));
+    const filterRow = $("clips-filter-row");
+    if (filterRow) filterRow.classList.toggle("hidden", !hasDiscord);
+    if (!hasDiscord && state.clipFilter === "discord") {
+      state.clipFilter = "normal";
+      document.querySelectorAll("[data-clip-filter]").forEach((x) => {
+        x.classList.toggle("active", x.dataset.clipFilter === "normal");
+      });
+    }
     const cap = captureFocus(grid, (el) => el.dataset.clipPath);
     grid.innerHTML = "";
     const list = state.clips.filter((c) => {
@@ -322,7 +377,29 @@ export function createClipsController({ state, sfx, nav }) {
     if (restoreFocus) requestAnimationFrame(() => nav.focusPrimaryForTab?.());
   }
 
+  function openClipSettingsModal() {
+    const modal = $("clip-settings-modal");
+    if (!modal) return;
+    renderSanerecStatus();
+    state.clipSettingsModalOpen = true;
+    modal.classList.remove("hidden");
+    sfx?.overlayOpen?.();
+    requestAnimationFrame(() => nav.focusEl?.($("btn-rec-replay")));
+  }
+
+  function closeClipSettingsModal(restore = true) {
+    if (!state.clipSettingsModalOpen) return;
+    state.clipSettingsModalOpen = false;
+    $("clip-settings-modal")?.classList.add("hidden");
+    sfx?.overlayClose?.();
+    if (restore) requestAnimationFrame(() => nav.focusEl?.($("btn-clip-settings")));
+  }
+
   function bindEvents() {
+    $("btn-clip-settings")?.addEventListener("click", () => openClipSettingsModal());
+    document.querySelectorAll('[data-action="close-clip-settings"]').forEach((el) =>
+      el.addEventListener("click", () => closeClipSettingsModal(true))
+    );
     $("btn-rec-save")?.addEventListener("click", async () => {
       await call("sanerec_save_clip");
       setTimeout(loadClips, 900);
@@ -356,7 +433,7 @@ export function createClipsController({ state, sfx, nav }) {
       b.addEventListener("click", async () => {
         const secs = Number(b.dataset.recDur);
         const res = await call("sanerec_set_duration", { secs });
-        if (res?.status) { state.rec = res.status; renderSanerecStatus(); toast(`Búfer: ${secs} s`); }
+        if (res?.status) { state.rec = res.status; renderSanerecStatus(); toast(`Repetición: ${secs} s`); }
       });
     });
 
@@ -420,5 +497,5 @@ export function createClipsController({ state, sfx, nav }) {
     });
   }
 
-  return { renderSanerecStatus, refreshSanerec, renderClips, loadClips, renderClipVolume, setClipVolume, toggleClipMute, openClipModal, closeClipModal, switchClipVariant, bindEvents };
+  return { renderSanerecStatus, refreshSanerec, renderClips, loadClips, renderClipVolume, setClipVolume, toggleClipMute, openClipModal, closeClipModal, openClipSettingsModal, closeClipSettingsModal, switchClipVariant, bindEvents };
 }

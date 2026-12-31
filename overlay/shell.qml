@@ -536,14 +536,15 @@ ShellRoot {
                 anchors.margins: 16
                 spacing: 12
 
-                // Cabecera compacta
-                RowLayout {
+                // Cabecera compacta en 2 filas (título completo + pills debajo)
+                ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 10
+                    spacing: 8
 
-                    ColumnLayout {
+                    RowLayout {
                         Layout.fillWidth: true
-                        spacing: 3
+                        spacing: 10
+
                         Text {
                             Layout.fillWidth: true
                             text: root.gameTitle
@@ -552,56 +553,38 @@ ShellRoot {
                             font.bold: true
                             elide: Text.ElideRight
                         }
-                        RowLayout {
-                            spacing: 6
-                            // Pill de voz Vesktop
-                            Rectangle {
-                                visible: root.vesktopInVoice && root.vesktopChannel.length > 0
-                                color: "#1B3025"
-                                border.color: "#84D9A666"
-                                border.width: 1
-                                radius: 999
-                                implicitHeight: 20
-                                implicitWidth: Math.min(200, voxTxt.implicitWidth + 14)
-                                Text {
-                                    id: voxTxt
-                                    anchors.centerIn: parent
-                                    text: "En voz · " + root.vesktopChannel
-                                    color: "#D5F3E0"
-                                    font.pixelSize: 10
-                                    font.bold: true
-                                    elide: Text.ElideRight
-                                    width: Math.min(180, implicitWidth)
-                                }
+
+                        // Botón circular ×
+                        Rectangle {
+                            width: 36; height: 36; radius: 18
+                            color: closeArea.containsMouse ? "#312D3C" : "#1E1C24"
+                            border.color: "#2E2A38"
+                            border.width: 1
+                            Text {
+                                anchors.centerIn: parent
+                                text: "×"
+                                color: "#F2EDE4"
+                                font.pixelSize: 18
                             }
-                            // Pill REC
-                            Rectangle {
-                                visible: root.recRecording
-                                color: "#3C1E24"
-                                border.color: "#E56B7366"
-                                border.width: 1
-                                radius: 999
-                                implicitHeight: 20
-                                implicitWidth: recPillTxt.implicitWidth + 14
-                                Text {
-                                    id: recPillTxt
-                                    anchors.centerIn: parent
-                                    text: "● REC " + root.formatElapsed(root.recElapsedSecs)
-                                    color: "#FDE0E3"
-                                    font.pixelSize: 10
-                                    font.bold: true
-                                }
+                            MouseArea {
+                                id: closeArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: root.emitAction("resume")
                             }
                         }
                     }
 
-                    // Derecha: Reloj, pastillas de mandos / batería y botón cerrar
-                    RowLayout {
+                    Flow {
+                        Layout.fillWidth: true
                         spacing: 6
+
                         Text {
+                            height: 22
+                            verticalAlignment: Text.AlignVCenter
                             text: root.clockText
                             color: "#F2EDE4"
-                            font.pixelSize: 13
+                            font.pixelSize: 12
                             font.bold: true
                         }
 
@@ -646,23 +629,43 @@ ShellRoot {
                             }
                         }
 
-                        // Botón circular ×
+                        // Pill de voz Vesktop
                         Rectangle {
-                            width: 36; height: 36; radius: 18
-                            color: closeArea.containsMouse ? "#312D3C" : "#1E1C24"
-                            border.color: "#2E2A38"
+                            visible: root.vesktopInVoice && root.vesktopChannel.length > 0
+                            color: "#1B3025"
+                            border.color: "#84D9A666"
                             border.width: 1
+                            radius: 999
+                            implicitHeight: 22
+                            implicitWidth: Math.min(200, voxTxt.implicitWidth + 14)
                             Text {
+                                id: voxTxt
                                 anchors.centerIn: parent
-                                text: "×"
-                                color: "#F2EDE4"
-                                font.pixelSize: 18
+                                text: "En voz · " + root.vesktopChannel
+                                color: "#D5F3E0"
+                                font.pixelSize: 10
+                                font.bold: true
+                                elide: Text.ElideRight
+                                width: Math.min(180, implicitWidth)
                             }
-                            MouseArea {
-                                id: closeArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                onClicked: root.emitAction("resume")
+                        }
+
+                        // Pill REC
+                        Rectangle {
+                            visible: root.recRecording
+                            color: "#3C1E24"
+                            border.color: "#E56B7366"
+                            border.width: 1
+                            radius: 999
+                            implicitHeight: 22
+                            implicitWidth: recPillTxt.implicitWidth + 14
+                            Text {
+                                id: recPillTxt
+                                anchors.centerIn: parent
+                                text: "● REC " + root.formatElapsed(root.recElapsedSecs)
+                                color: "#FDE0E3"
+                                font.pixelSize: 10
+                                font.bold: true
                             }
                         }
                     }
@@ -1057,17 +1060,17 @@ ShellRoot {
                                 QamBtn { actionId: "quit"; compact: true }
                             }
                         }
-
-                        // Pie de tarjeta fijo con instrucciones de navegación
-                        Text {
-                            Layout.fillWidth: true
-                            Layout.topMargin: 12
-                            text: "Cruceta Navegar · L1/R1 Pestaña · Confirmar · Atrás / F12 Cerrar"
-                            color: "#9A93A7"
-                            font.pixelSize: 11
-                            horizontalAlignment: Text.AlignHCenter
-                        }
                     }
+                }
+
+                // Pie de tarjeta anclado al fondo con instrucciones de navegación
+                Text {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 4
+                    text: "Cruceta Navegar · L1/R1 Pestaña · Confirmar · Atrás / F12 Cerrar"
+                    color: "#9A93A7"
+                    font.pixelSize: 11
+                    horizontalAlignment: Text.AlignHCenter
                 }
             }
         }

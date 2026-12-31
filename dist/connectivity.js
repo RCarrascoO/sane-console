@@ -396,47 +396,57 @@ export function createConnectivityController(opts = {}) {
       ctrlBat.title = has ? `Batería P1: ${pct}%${p1.charging ? " · Cargando" : ""}` : "";
     }
     const ctrlStatus = byId("ctrl-status");
+    const p1Pct = p1 && p1.battery_pct != null ? clampPct(p1.battery_pct) : null;
+    const n = controllers.length;
     if (ctrlStatus) {
-      const n = controllers.length;
-      const p1Pct = p1 && p1.battery_pct != null ? clampPct(p1.battery_pct) : null;
       const base = n > 0 ? `${n} mando${n === 1 ? "" : "s"} conectado${n === 1 ? "" : "s"}` : "Sin mandos conectados";
       ctrlStatus.title = p1Pct != null ? `${base} · P1 ${p1Pct}%` : base;
     }
 
+    const dockCtrlCount = byId("dock-ctrl-count");
+    if (dockCtrlCount) {
+      dockCtrlCount.classList.toggle("hidden", n === 0);
+      dockCtrlCount.textContent = n > 0 ? String(n) : "";
+    }
+
+    const ovCtrlPill = byId("ov-ctrl-pill");
+    if (ovCtrlPill) {
+      ovCtrlPill.classList.toggle("hidden", n === 0);
+      if (n > 0) {
+        ovCtrlPill.textContent = `${n === 1 ? "1 mando" : `${n} mandos`}${p1Pct != null ? ` · P1 ${p1Pct}%` : ""}`;
+      }
+    }
+
     const netPill = byId("pill-net");
-    const netTxt = byId("pill-net-txt");
     const netIco = byId("pill-net-icon");
-    if (netPill && netTxt) {
+    if (netPill) {
       let show = false;
-      let label = "Red";
       let icon = ICON_WIFI;
       let title = "Red";
       let tone = "";
       if (wifiLoaded) {
         if (wifi.ethernet_connected) {
           show = true;
-          label = "Ethernet";
           icon = ICON_ETHERNET;
           title = wifi.active_ssid ? `Ethernet conectado · Wi-Fi: ${wifi.active_ssid}` : "Ethernet conectado";
           tone = "ethernet";
         } else if (wifi.active_ssid) {
           show = true;
-          label = `Wi-Fi · ${shortSsid(wifi.active_ssid)}`;
           icon = ICON_WIFI;
           title = `Wi-Fi: ${wifi.active_ssid}${wifi.active_signal != null ? ` (${wifi.active_signal}%)` : ""}`;
           tone = "online";
         } else if (wifi.wifi_available) {
           show = true;
-          label = wifi.wifi_enabled ? "Wi-Fi" : "Wi-Fi OFF";
           icon = ICON_WIFI;
           title = wifi.wifi_enabled ? "Wi-Fi encendido sin red" : "Wi-Fi apagado";
         }
       }
       netPill.classList.toggle("hidden", !show);
+      netPill.classList.add("icon-only");
       netPill.classList.toggle("ethernet", tone === "ethernet");
       netPill.classList.toggle("online", tone === "online");
-      netTxt.textContent = label;
       netPill.title = title;
+      netPill.setAttribute("aria-label", title);
       if (netIco) netIco.innerHTML = icon;
     }
 
@@ -454,20 +464,33 @@ export function createConnectivityController(opts = {}) {
       }
     }
 
+    const batShow = indLoaded && indicators.battery_available;
+    const batPct = indicators.battery_pct;
+    const batCharging = indicators.battery_charging;
+    const batLow = !batCharging && batPct != null && batPct <= 20;
+    const batLabel = batPct == null ? "—" : `${batPct}%`;
+
     const batPill = byId("pill-bat");
     const batTxt = byId("pill-bat-txt");
     const batIco = byId("pill-bat-icon");
     if (batPill && batTxt) {
-      const show = indLoaded && indicators.battery_available;
-      batPill.classList.toggle("hidden", !show);
-      if (show) {
-        const pct = indicators.battery_pct;
-        const charging = indicators.battery_charging;
-        batPill.classList.toggle("charging", charging);
-        batPill.classList.toggle("low", !charging && pct != null && pct <= 20);
-        batTxt.textContent = pct == null ? "—" : `${pct}%`;
-        batPill.title = `Batería: ${pct == null ? "—" : `${pct}%`}${charging ? " · Cargando" : ""}`;
-        if (batIco) batIco.innerHTML = charging ? ICON_BATTERY_CHARGING : ICON_BATTERY;
+      batPill.classList.toggle("hidden", !batShow);
+      if (batShow) {
+        batPill.classList.toggle("charging", batCharging);
+        batPill.classList.toggle("low", batLow);
+        batTxt.textContent = batLabel;
+        batPill.title = `Batería: ${batLabel}${batCharging ? " · Cargando" : ""}`;
+        if (batIco) batIco.innerHTML = batCharging ? ICON_BATTERY_CHARGING : ICON_BATTERY;
+      }
+    }
+
+    const ovBatPill = byId("ov-bat-pill");
+    if (ovBatPill) {
+      ovBatPill.classList.toggle("hidden", !batShow);
+      if (batShow) {
+        ovBatPill.classList.toggle("charging", batCharging);
+        ovBatPill.classList.toggle("low", batLow);
+        ovBatPill.textContent = batLabel;
       }
     }
   }
@@ -732,16 +755,20 @@ export function createConnectivityController(opts = {}) {
     const sig = JSON.stringify([indLoaded, indicators.brightness_available, indicators.brightness_pct, brightBusy]);
     if (sig === lastBrightSig) return;
     lastBrightSig = sig;
-    const box = byId("sys-brightness");
-    if (!box) return;
     const show = indLoaded && indicators.brightness_available;
-    box.classList.toggle("hidden", !show);
+    const pctText = indicators.brightness_pct == null ? "—" : `${indicators.brightness_pct}%`;
+    const box = byId("sys-brightness");
+    if (box) box.classList.toggle("hidden", !show);
     const pctEl = byId("sys-bright-pct");
-    if (pctEl) pctEl.textContent = indicators.brightness_pct == null ? "—" : `${indicators.brightness_pct}%`;
+    if (pctEl) pctEl.textContent = pctText;
     const down = byId("btn-bright-down");
     const up = byId("btn-bright-up");
     if (down) down.disabled = !show || brightBusy;
     if (up) up.disabled = !show || brightBusy;
+    const ovGroup = byId("ov-bright-group");
+    if (ovGroup) ovGroup.classList.toggle("hidden", !show);
+    const ovPct = byId("ov-bright-pct");
+    if (ovPct) ovPct.textContent = pctText;
   }
 
   function renderConnectivity(force = false) {
@@ -883,9 +910,41 @@ export function createConnectivityController(opts = {}) {
     restoreFocus(grid, cap, [byId("btn-connect-bt-pad")]);
   }
 
+  function renderControllersSummary() {
+    const box = byId("sys-controllers-summary");
+    if (!box) return;
+    box.innerHTML = "";
+    for (let i = 0; i < 4; i++) {
+      const c = controllers[i];
+      const slot = document.createElement("div");
+      slot.className = `ctrl-sum-slot p${i + 1}${c ? "" : " empty"}`;
+      const head = document.createElement("div");
+      head.className = "ctrl-slot-head";
+      const badge = document.createElement("span");
+      badge.className = "ctrl-player-badge";
+      badge.textContent = `P${i + 1}`;
+      const conn = document.createElement("span");
+      conn.className = "ctrl-conn-badge";
+      conn.textContent = c ? connectionLabel(c.connection) : "Libre";
+      head.append(badge, conn);
+      const name = document.createElement("strong");
+      name.textContent = c ? (c.name || "Mando") : "Ranura libre";
+      const sub = document.createElement("span");
+      if (!c) {
+        sub.textContent = "Conecta por USB o Bluetooth";
+      } else {
+        const pct = c.battery_pct != null ? clampPct(c.battery_pct) : null;
+        sub.textContent = pct == null ? "Conectado" : `${pct}%${c.charging ? " · Cargando" : ""}`;
+      }
+      slot.append(head, name, sub);
+      box.appendChild(slot);
+    }
+  }
+
   function renderAll(force = false) {
     renderTopbar();
     renderConnectivity(force);
+    renderControllersSummary();
     renderControllersModal(force);
   }
 
@@ -921,8 +980,11 @@ export function createConnectivityController(opts = {}) {
     if (target && isVisible(target)) focus(target);
   }
 
-  function setSystemPane(pane = "general") {
-    const valid = ["general", "connectivity", "updates"].includes(pane) ? pane : "general";
+  function setSystemPane(pane = "display") {
+    const valid = ["display", "controllers", "connectivity", "library", "updates", "power", "advanced"].includes(pane)
+      ? pane
+      : "display";
+    if (state) state.sysTab = valid;
     document.querySelectorAll("#view-system [data-sys-tab]").forEach((btn) => {
       const on = btn.dataset.sysTab === valid;
       btn.classList.toggle("active", on);
@@ -932,7 +994,7 @@ export function createConnectivityController(opts = {}) {
       el.classList.toggle("hidden", el.dataset.sysPane !== valid);
     });
     document.dispatchEvent(new CustomEvent("sane-sys-pane-changed", { detail: valid }));
-    if (valid === "connectivity" && !suspended()) refreshAll();
+    if ((valid === "connectivity" || valid === "display" || valid === "controllers") && !suspended()) refreshAll();
   }
 
   async function openConnectivity(kind = "wifi") {
@@ -988,6 +1050,7 @@ export function createConnectivityController(opts = {}) {
     controllers = Array.isArray(list) ? list.slice() : [];
     if (state) state.controllers = controllers;
     renderTopbar();
+    renderControllersSummary();
     renderControllersModal();
   }
 
@@ -1446,7 +1509,8 @@ export function createConnectivityController(opts = {}) {
   async function adjustBrightness(delta) {
     if (brightBusy || !indicators.brightness_available) return;
     const cur = indicators.brightness_pct == null ? 50 : indicators.brightness_pct;
-    const pct = Math.max(0, Math.min(100, Math.round(cur + delta)));
+    // Piso 5% para evitar dejar pantallas OLED completamente negras.
+    const pct = Math.max(5, Math.min(100, Math.round(cur + delta)));
     if (!isTauri) {
       indicators.brightness_pct = pct;
       renderBrightness();
@@ -1500,6 +1564,10 @@ export function createConnectivityController(opts = {}) {
     byId("btn-bright-down")?.addEventListener("click", () => adjustBrightness(-10));
     byId("btn-bright-up")?.addEventListener("click", () => adjustBrightness(10));
 
+    document.addEventListener("sane-wizard-open-conn", (e) => {
+      openConnectivity(e?.detail || "wifi");
+    });
+
     byId("btn-wifi-pass-osk")?.addEventListener("click", () => {
       const input = byId("wifi-pass-input");
       if (!input || typeof osk?.show !== "function") return;
@@ -1538,5 +1606,9 @@ export function createConnectivityController(opts = {}) {
     openWifiPassModal,
     closeWifiPassModal,
     onWifiPassOskSubmit,
+    getIndicators: () => ({ ...indicators }),
+    adjustBrightness,
+    identifyControllerByIndex: (index) => identifyController(index, controllers[index], null),
+    connectBluetoothFromModal,
   };
 }
