@@ -396,7 +396,6 @@ async function init() {
     state.updates = PREVIEW_UPDATES;
   }
 
-  if (state.games.length > 0) state.selectedId = state.games[0].id;
   if (state.controllers.length > 0 && state.controllers[0]?.layout) {
     nav.updateGlyphs(state.controllers[0].layout);
   }

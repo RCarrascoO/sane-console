@@ -154,6 +154,12 @@ export function createGamesController(deps = {}) {
     for (const g of games) {
       if (g) g.favorite = set.has(g.id);
     }
+    const ordered = featuredGames();
+    if (ordered.length > 0) {
+      state.selectedId = ordered[0].id;
+    } else if (games.length > 0) {
+      state.selectedId = games[0].id;
+    }
   }
 
   function makeFallbackTile(g) {

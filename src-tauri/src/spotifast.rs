@@ -87,6 +87,19 @@ pub fn choose_mpris_service(
     candidates: &[MprisCandidate],
     music: &MusicConfig,
 ) -> Option<String> {
+    let filtered: Vec<MprisCandidate> = candidates
+        .iter()
+        .filter(|c| {
+            let bus = c.bus_name.to_lowercase();
+            let id = c.identity.to_lowercase();
+            !bus.contains("sane-console")
+                && !bus.contains("sane_console")
+                && !id.contains("sane-console")
+                && !id.contains("sane_console")
+        })
+        .cloned()
+        .collect();
+    let candidates = filtered.as_slice();
     if candidates.is_empty() {
         return None;
     }
@@ -1445,6 +1458,16 @@ mod tests {
         );
         // Sin candidatos no hay servicio.
         assert_eq!(choose_mpris_service(&[], &music("auto", "")), None);
+        // Nunca elegir el propio reproductor WebKitGTK de sane-console (clips).
+        let self_player = cand("org.mpris.MediaPlayer2.sane-console", "sane-console", true);
+        assert_eq!(
+            choose_mpris_service(&[self_player.clone()], &music("auto", "")),
+            None
+        );
+        assert_eq!(
+            choose_mpris_service(&[self_player, spotifast_paused], &music("auto", "")),
+            Some("org.mpris.MediaPlayer2.spotifast".to_string())
+        );
     }
 
     #[test]

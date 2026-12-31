@@ -327,7 +327,7 @@ export function createNavController(deps = {}) {
     return best;
   }
 
-  function findGeometricTarget(candidates, cur, cr, dir) {
+  function findGeometricTarget(candidates, cur, cr, dir, strictOnly = false) {
     if (!candidates.length) return null;
     const cx = rectCenterX(cr);
     const cy = rectCenterY(cr);
@@ -359,6 +359,7 @@ export function createNavController(deps = {}) {
       }
     }
 
+    if (strictOnly) return best;
     if (!best) {
       bestScore = Infinity;
       for (const el of candidates) {
@@ -455,10 +456,10 @@ export function createNavController(deps = {}) {
     const exitHorizontal = () => {
       const outside = outsideItems();
       if (outside.length) {
-        const target = findGeometricTarget(outside, cur, curRect, dir);
+        const target = findGeometricTarget(outside, cur, curRect, dir, true);
         if (moveTo(target)) return;
       }
-      moveTo(findGeometricTarget(zoneItems, cur, curRect, dir));
+      moveTo(findGeometricTarget(zoneItems, cur, curRect, dir, true));
     };
 
     if (!["row", "grid", "columns"].includes(layout)) {
