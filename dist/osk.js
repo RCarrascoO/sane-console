@@ -115,10 +115,40 @@ export class OnScreenKeyboard {
     }
 
     window.addEventListener("keydown", (e) => {
-      if (this.isOpen && e.key === "Escape" && !e.repeat) {
+      if (!this.isOpen) return;
+
+      if (e.key === "Escape") {
+        if (e.repeat) return;
         e.preventDefault();
         e.stopPropagation();
         this.hide();
+        return;
+      }
+
+      if (e.key === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.handleGamepadNav("confirm");
+        return;
+      }
+
+      if (
+        e.key === "ArrowUp" ||
+        e.key === "ArrowDown" ||
+        e.key === "ArrowLeft" ||
+        e.key === "ArrowRight"
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.handleGamepadNav(e.key.slice(5).toLowerCase());
+        return;
+      }
+
+      if (e.key === "Backspace") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.currentText = this.currentText.slice(0, -1);
+        this.syncTarget();
       }
     });
   }
@@ -190,7 +220,7 @@ export class OnScreenKeyboard {
     this.renderKeys();
 
     if (this.rootEl) {
-      this.rootEl.style.display = "flex";
+      this.rootEl.classList.remove("hidden");
     }
     this.updatePreview();
     this.focusArea = "keys";
@@ -202,7 +232,7 @@ export class OnScreenKeyboard {
   hide() {
     this.isOpen = false;
     if (this.rootEl) {
-      this.rootEl.style.display = "none";
+      this.rootEl.classList.add("hidden");
     }
     this.onClose(this.currentText);
     if (this.targetInput) {
