@@ -133,6 +133,7 @@ textarea:focus-visible,
 
 /* Keep focused tiles clear from scroller / viewport edges */
 button,
+input,
 .tab,
 .game-tile,
 .grid-game-tile,

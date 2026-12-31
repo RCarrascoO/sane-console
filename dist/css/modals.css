@@ -1058,6 +1058,17 @@
   flex-shrink: 0;
   accent-color: var(--lavender);
 }
+.wizard-check:has(input.is-focused),
+.wizard-check:has(input:focus-visible) {
+  border-color: var(--primary);
+  background: var(--surface-high);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+.wizard-check input.is-focused,
+.wizard-check input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
 .wizard-input-row {
   display: flex;
   align-items: center;

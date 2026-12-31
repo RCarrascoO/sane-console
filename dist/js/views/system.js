@@ -464,6 +464,12 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
         }, 150);
       });
     });
+    const settingsNav = document.querySelector(".settings-nav");
+    settingsNav?.addEventListener("focusout", (e) => {
+      if (!settingsNav.contains(e.relatedTarget)) {
+        clearTimeout(navFocusTimer);
+      }
+    });
     $("btn-pepomote")?.addEventListener("click", () => {
       toast("Abriendo PepoMote...");
       call("launch_pepomote");

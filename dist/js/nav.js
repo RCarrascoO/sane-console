@@ -266,11 +266,34 @@ export function createNavController(deps = {}) {
     return rows;
   }
 
+  function visibleZoneRect(zone, root) {
+    const zr = zone.getBoundingClientRect();
+    let top = zr.top;
+    let bottom = zr.bottom;
+    let left = zr.left;
+    let right = zr.right;
+    let anc = zone.parentElement;
+    while (anc && anc !== root && anc !== document.body) {
+      const ov = getComputedStyle(anc).overflowY;
+      if (ov === "auto" || ov === "scroll") {
+        const ar = anc.getBoundingClientRect();
+        top = Math.max(top, ar.top);
+        bottom = Math.min(bottom, ar.bottom);
+        left = Math.max(left, ar.left);
+        right = Math.min(right, ar.right);
+      }
+      anc = anc.parentElement;
+    }
+    if (bottom < top) bottom = top;
+    if (right < left) right = left;
+    return { top, bottom, left, right, width: right - left, height: bottom - top };
+  }
+
   function findAdjacentZoneTarget(root, curZone, curRect, dir) {
     if (!root || !curZone) return null;
     if (dir !== "up" && dir !== "down") return null;
 
-    const curZoneRect = curZone.getBoundingClientRect();
+    const curZoneRect = visibleZoneRect(curZone, root);
     const zones = Array.from(root.querySelectorAll("[data-nav-zone]"))
       .filter((z) => {
         if (z === curZone) return false;
@@ -278,7 +301,7 @@ export function createNavController(deps = {}) {
         if (z.classList.contains("hidden") || z.closest(".hidden") || z.offsetParent === null) return false;
         return spatialCandidates(z).length > 0;
       })
-      .map((z) => ({ zone: z, rect: z.getBoundingClientRect() }));
+      .map((z) => ({ zone: z, rect: visibleZoneRect(z, root) }));
 
     const curCenterY = rectCenterY(curZoneRect);
     const inDirection = (z) => {
@@ -449,7 +472,27 @@ export function createNavController(deps = {}) {
     const outsideItems = () => items.filter((el) => !curZone.contains(el));
 
     const exitZone = () => {
+      let scroller = curZone.parentElement;
+      while (scroller && scroller !== root && scroller !== document.body) {
+        const ov = getComputedStyle(scroller).overflowY;
+        if (ov === "auto" || ov === "scroll") break;
+        scroller = scroller.parentElement;
+      }
+      if (scroller === root || scroller === document.body) scroller = null;
+
       const adjacent = findAdjacentZoneTarget(root, curZone, curRect, dir);
+      if (dir === "up" && !adjacent && scroller && scroller.scrollTop > 2) {
+        scroller.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+      if (
+        dir === "down" &&
+        adjacent &&
+        scroller &&
+        (curZone.id === "wizard-step-4" || adjacent.closest("[data-nav-zone='wizard-actions']"))
+      ) {
+        scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+      }
       if (moveTo(adjacent)) return;
       const outside = outsideItems();
       if (!outside.length) return;
@@ -520,9 +563,22 @@ export function createNavController(deps = {}) {
         exitHorizontal();
         return;
       }
-      const nextRows = groupVisualRows(spatialCandidates(nextCol), 16);
+      const nextCandidates = spatialCandidates(nextCol);
+      const nextRows = groupVisualRows(nextCandidates, 16);
       if (!nextRows.length) {
         exitHorizontal();
+        return;
+      }
+
+      if (nextCol.matches('[role="tablist"]')) {
+        const activeTab = nextCol.querySelector('[role="tab"][aria-selected="true"], .settings-nav-item.active');
+        if (activeTab && nextCandidates.includes(activeTab)) {
+          moveTo(activeTab);
+          return;
+        }
+      }
+      if (curCol.matches('[role="tablist"]') && dir === "right") {
+        moveTo(nextRows[0][0]?.el);
         return;
       }
 
@@ -835,6 +891,12 @@ export function createNavController(deps = {}) {
       if (state.overlayOpen && !anyExtraModalOpen()) {
         state.lastInputAt = Date.now();
         deps.getViews?.()?.overlay?.cycleTab?.(delta);
+        return;
+      }
+      if (isModalOpenById("wizard-modal") && !isModalOpenById("add-game-modal")) {
+        state.lastInputAt = Date.now();
+        sfx?.move?.();
+        deps.getWizard?.()?.stepBy?.(delta);
         return;
       }
       if (!state.overlayOpen && !isLaunchScreenOpen() && !anyModalOpen()) {

@@ -734,6 +734,7 @@ export function initWizard(opts = {}) {
       btn.addEventListener("click", () => {
         onSelect(option.value);
         setChoiceValue(containerId, option.value);
+        if (wizardStep === 3) renderWizardSummary();
       });
       container.appendChild(btn);
     });
@@ -876,7 +877,16 @@ export function initWizard(opts = {}) {
     showWizardError("");
     if (wizardStep === 1) refreshWizardConnectionStatus();
     if (wizardStep === 3) renderWizardSummary();
+    const body = byId("wizard-body");
+    if (body) body.scrollTop = 0;
     if (focusStep) focusWizardStep();
+  }
+
+  function stepBy(delta) {
+    if (wizardSaving || !wizardOpen) return;
+    const maxStep = advancedUnlocked ? 3 : 2;
+    const next = Math.max(0, Math.min(maxStep, wizardStep + (delta > 0 ? 1 : -1)));
+    if (next !== wizardStep) setWizardStep(next, true);
   }
 
   function collectPatch() {
@@ -1409,16 +1419,23 @@ export function initWizard(opts = {}) {
       });
     });
 
+    byId("wizard-disable-secondary")?.addEventListener("change", (e) => {
+      draft.disableSecondary = Boolean(e.target?.checked);
+      if (wizardStep === 3) renderWizardSummary();
+    });
     byId("wizard-preferred-player")?.addEventListener("input", (e) => {
       draft.preferredPlayer = String(e.target.value || "").trim();
       setChoiceValue("wizard-player-options", draft.preferredPlayer);
+      if (wizardStep === 3) renderWizardSummary();
     });
     byId("wizard-browser")?.addEventListener("input", (e) => {
       draft.browser = String(e.target.value || "").trim();
       setChoiceValue("wizard-browser-options", draft.browser);
+      if (wizardStep === 3) renderWizardSummary();
     });
     byId("wizard-steam-libraries")?.addEventListener("input", (e) => {
       draft.steamLibraries = parseLibraries(e.target.value || "");
+      if (wizardStep === 3) renderWizardSummary();
     });
   }
 
@@ -1446,6 +1463,7 @@ export function initWizard(opts = {}) {
     openWizardModal,
     closeWizardModal,
     handleWizardBack,
+    stepBy,
     openAddGameModal,
     closeAddGameModal,
     openOskFor,
