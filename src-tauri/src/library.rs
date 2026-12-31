@@ -904,6 +904,7 @@ pub fn scan_all_with_meta(
 }
 
 /// Une todas las fuentes, aplica `app_overrides` y `recent`, y ordena reciente primero + A–Z.
+#[cfg(test)]
 pub fn scan_all_with_recent(cfg: &AppConfig, recent: &HashMap<String, u64>) -> Vec<GameEntry> {
     scan_all_with_meta(cfg, recent, &[])
 }

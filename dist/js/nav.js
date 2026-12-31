@@ -797,7 +797,12 @@ export function createNavController(deps = {}) {
       const delta = action === "lb" ? -1 : 1;
       if (state.clipModalOpen) {
         sfx?.move?.();
-        adjustClipVolume(delta * 0.1);
+        const clips = deps.getViews?.()?.clips;
+        if (typeof clips?.setClipVolume === "function") {
+          clips.setClipVolume((Number(state.clipVolume) || 0) + delta * 0.1, true);
+        } else {
+          adjustClipVolume(delta * 0.1);
+        }
         return;
       }
       if (!state.overlayOpen && !isLaunchScreenOpen() && !anyModalOpen()) {

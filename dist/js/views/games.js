@@ -1,0 +1,1139 @@
+/**
+ * sane-console - views/games.js
+ * Vista Juegos: Home (estantería + hero), grilla 2D, favoritos, lanzamiento,
+ * Proton, Gamescope, widgets de Home y pantalla de carga.
+ */
+
+import { sortGamesList } from "../state.js";
+import {
+  $,
+  call,
+  toast,
+  isTauri,
+  imgUrl,
+  setArtSlot,
+  captureFocus,
+  restoreFocus,
+} from "../ipc.js";
+
+const ALL_GAMES_ICON =
+  '<svg class="all-games-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>';
+
+function fallbackMakeAvatarChip(member, small = false) {
+  const chip = document.createElement("span");
+  chip.className = `avatar-chip${small ? " sm" : ""}${member?.speaking ? " speaking" : ""}`;
+  chip.title = member?.name || "";
+  const url = String(member?.avatar_url || "");
+  if (/^https?:\/\//.test(url)) {
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = member?.name || "";
+    img.loading = "lazy";
+    img.addEventListener("error", () => {
+      chip.textContent = (member?.name || "?").slice(0, 1).toUpperCase();
+    });
+    chip.appendChild(img);
+  } else {
+    chip.textContent = (member?.name || "?").slice(0, 1).toUpperCase();
+  }
+  return chip;
+}
+
+export function createGamesController(deps = {}) {
+  const { state, sfx, osk, nav, getWizard, getViews } = deps;
+
+  let launching = false;
+  let launchTimer = null;
+  let launchHideTimer = null;
+  let launchStartedAt = 0;
+
+  let heroSide = "a";
+  if (typeof document !== "undefined") {
+    const aEl = $("hero-bg-a");
+    const bEl = $("hero-bg-b");
+    if (aEl && bEl && !aEl.classList.contains("active") && bEl.classList.contains("active")) {
+      heroSide = "b";
+    }
+  }
+  let activeHeroUrl = "";
+
+  function focusWithNav(el) {
+    if (!el) return;
+    if (nav && typeof nav.focusEl === "function") {
+      nav.focusEl(el);
+      return;
+    }
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      try {
+        el.focus();
+      } catch {}
+    }
+  }
+
+  function restoreFocusSafe(container, captured, fallbacks = []) {
+    if (!container || !captured) return;
+    const focusFn = nav && typeof nav.focusEl === "function" ? nav.focusEl : undefined;
+    restoreFocus(container, captured, null, fallbacks, focusFn);
+  }
+
+  function featuredGames() {
+    const games = Array.isArray(state.games) ? state.games : [];
+    const favorites = [];
+    const rest = [];
+    for (const g of games) {
+      if (isFavorite(g)) favorites.push(g);
+      else rest.push(g);
+    }
+    const cmp = (a, b) => {
+      const diff = (Number(b.last_played) || 0) - (Number(a.last_played) || 0);
+      if (diff !== 0) return diff;
+      const titleCmp = String(a.title || "").toLowerCase().localeCompare(String(b.title || "").toLowerCase());
+      if (titleCmp !== 0) return titleCmp;
+      return String(a.id || "").localeCompare(String(b.id || ""));
+    };
+    favorites.sort(cmp);
+    rest.sort(cmp);
+    return [...favorites, ...rest].slice(0, 14);
+  }
+
+  function selectedGame() {
+    return state.games.find((g) => g.id === state.selectedId) || null;
+  }
+
+  function isFavorite(g) {
+    if (!g) return false;
+    const favs = state.favoriteIds;
+    if (favs instanceof Set) return favs.has(g.id) || g.favorite === true;
+    return g.favorite === true;
+  }
+
+  function ensureFavoriteSet() {
+    if (!(state.favoriteIds instanceof Set)) {
+      state.favoriteIds = new Set(Array.isArray(state.favoriteIds) ? state.favoriteIds : []);
+    }
+    return state.favoriteIds;
+  }
+
+  function syncFavoriteUi() {
+    const g = selectedGame();
+    const fav = g ? isFavorite(g) : false;
+    const btn = $("btn-favorite");
+    if (btn) btn.setAttribute("aria-pressed", String(fav));
+    const txt = $("txt-favorite");
+    if (txt) txt.textContent = fav ? "Quitar favorito" : "Favorito";
+    const badge = $("hero-fav-badge");
+    if (badge) {
+      badge.classList.toggle("hidden", !fav);
+      if (fav) badge.textContent = "★ Favorito";
+    }
+  }
+
+  function initFavorites() {
+    const set = new Set();
+    const games = Array.isArray(state.games) ? state.games : [];
+    for (const g of games) {
+      if (g && g.favorite === true) set.add(g.id);
+    }
+    if (!isTauri) {
+      try {
+        const raw = localStorage.getItem("sane-favorites");
+        if (raw !== null) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            set.clear();
+            for (const id of parsed) {
+              if (typeof id === "string") set.add(id);
+            }
+          }
+        }
+      } catch {}
+    }
+    state.favoriteIds = set;
+    for (const g of games) {
+      if (g) g.favorite = set.has(g.id);
+    }
+  }
+
+  function makeFallbackTile(g) {
+    const fb = document.createElement("div");
+    fb.className = "game-tile-fallback";
+    const src = document.createElement("span");
+    src.textContent = g.source || "";
+    const strong = document.createElement("strong");
+    strong.textContent = g.title || "";
+    fb.appendChild(src);
+    fb.appendChild(strong);
+    return fb;
+  }
+
+  function appendTileChrome(btn, g, showCap = true) {
+    if (isFavorite(g)) {
+      const badge = document.createElement("span");
+      badge.className = "tile-fav-badge";
+      badge.textContent = "★";
+      btn.appendChild(badge);
+    }
+    if (!g.installed) {
+      const badge = document.createElement("span");
+      badge.className = "tile-badge";
+      badge.textContent = "FALTA";
+      btn.appendChild(badge);
+    }
+    if (!showCap) return;
+    const cap = document.createElement("div");
+    cap.className = "game-tile-cap";
+    const capTitle = document.createElement("div");
+    capTitle.textContent = g.title || "";
+    const capSource = document.createElement("small");
+    capSource.textContent = g.source || "";
+    cap.appendChild(capTitle);
+    cap.appendChild(capSource);
+    btn.appendChild(cap);
+  }
+
+  function renderHero() {
+    const g = selectedGame();
+    const a = $("hero-bg-a");
+    const b = $("hero-bg-b");
+
+    if (!g) {
+      const title = $("hero-title");
+      if (title) title.textContent = "Sin juegos";
+      const sub = $("hero-sub");
+      if (sub) sub.textContent = "Añade juegos en Steam, Dolphin, Epic o config.toml.";
+      const source = $("hero-source");
+      if (source) source.textContent = "LIBRERÍA";
+      const heroState = $("hero-state");
+      if (heroState) {
+        heroState.textContent = "Vacía";
+        heroState.classList.remove("missing");
+      }
+      const play = $("btn-play");
+      if (play) play.disabled = true;
+      if (a) {
+        a.style.backgroundImage = "";
+        a.classList.remove("active");
+      }
+      if (b) {
+        b.style.backgroundImage = "";
+        b.classList.remove("active");
+      }
+      activeHeroUrl = "";
+      syncFavoriteUi();
+      return;
+    }
+
+    const isSteam = g.source === "steam" && Boolean(g.app_id);
+    const source = $("hero-source");
+    if (source) source.textContent = String(g.source || "").toUpperCase();
+    const heroState = $("hero-state");
+    if (heroState) {
+      heroState.textContent = g.installed ? "Instalado" : "No instalado";
+      heroState.classList.toggle("missing", !g.installed);
+    }
+    const title = $("hero-title");
+    if (title) title.textContent = g.title || "";
+    const sub = $("hero-sub");
+    if (sub) {
+      sub.textContent =
+        g.source === "steam"
+          ? `Steam App ${g.app_id || ""}`
+          : g.source === "dolphin"
+            ? `ROM · ${g.rom_path || ""}`
+            : g.exec || "";
+    }
+    const play = $("btn-play");
+    if (play) play.disabled = !g.installed;
+
+    const txtGs = $("txt-gs");
+    if (isSteam && isTauri) {
+      const gsCached = state.gamescopeByApp[g.app_id];
+      if (gsCached === undefined) {
+        if (txtGs) txtGs.textContent = "...";
+        refreshAppGamescope(g.app_id);
+      } else {
+        state.gamescope = Boolean(gsCached);
+        if (txtGs) txtGs.textContent = gsCached ? "ON" : "OFF";
+      }
+    } else if (txtGs) {
+      txtGs.textContent = state.gamescope ? "ON" : "OFF";
+    }
+
+    const pBtn = $("btn-proton");
+    const pTxt = $("txt-proton");
+    if (pBtn && pTxt) {
+      pBtn.classList.toggle("hidden", !isSteam);
+      if (isSteam) {
+        if (!isTauri) {
+          pTxt.textContent = "Auto";
+        } else {
+          const curId = state.protonByApp[g.app_id];
+          if (curId === undefined) {
+            pTxt.textContent = "...";
+            refreshAppProton(g.app_id);
+          } else {
+            pTxt.textContent = protonLabelFor(curId);
+          }
+        }
+      }
+    }
+
+    syncFavoriteUi();
+
+    const art = imgUrl(g.hero || g.cover);
+    if (!art) {
+      if (a) {
+        a.style.backgroundImage = "";
+        a.classList.remove("active");
+      }
+      if (b) {
+        b.style.backgroundImage = "";
+        b.classList.remove("active");
+      }
+      activeHeroUrl = "";
+      return;
+    }
+    if (art === activeHeroUrl) return;
+
+    const incoming = heroSide === "a" ? b : a;
+    const outgoing = heroSide === "a" ? a : b;
+    if (incoming) {
+      incoming.style.backgroundImage = `url("${art}")`;
+      incoming.classList.add("active");
+    }
+    if (outgoing) outgoing.classList.remove("active");
+    heroSide = heroSide === "a" ? "b" : "a";
+    activeHeroUrl = art;
+  }
+
+  function updateShelfChrome() {
+    const shelf = $("games-shelf");
+    const frame = $("games-shelf-frame");
+    const counter = $("shelf-counter");
+    const openAllTxt = $("txt-open-all-games");
+    const total = Array.isArray(state.games) ? state.games.length : 0;
+    if (openAllTxt) openAllTxt.textContent = `Todos los juegos (${total})`;
+
+    const list = featuredGames();
+    if (counter) {
+      if (list.length === 0) {
+        counter.textContent = "0 / 0";
+      } else {
+        const idx = list.findIndex((g) => g.id === state.selectedId);
+        counter.textContent = `${idx >= 0 ? idx + 1 : 1} / ${list.length}`;
+      }
+    }
+    if (shelf && frame) {
+      const maxScroll = Math.max(0, shelf.scrollWidth - shelf.clientWidth);
+      frame.classList.toggle("has-left", shelf.scrollLeft > 8);
+      frame.classList.toggle("has-right", maxScroll - shelf.scrollLeft > 8);
+    }
+  }
+
+  function renderShelf() {
+    const shelf = $("games-shelf");
+    if (!shelf) {
+      updateShelfChrome();
+      return;
+    }
+    const captured = captureFocus(shelf);
+    shelf.innerHTML = "";
+
+    const list = featuredGames();
+    if (list.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "games-empty";
+      empty.style.cssText = "display:flex;align-items:center;gap:0.9rem;flex-wrap:wrap;padding:1rem 0.4rem;color:var(--text-muted);";
+      const msg = document.createElement("span");
+      msg.textContent = "Aún no hay juegos en la biblioteca.";
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "cta-primary";
+      addBtn.textContent = "+ Añadir juego";
+      addBtn.addEventListener("click", () => getWizard?.()?.openAddGameModal?.());
+      empty.appendChild(msg);
+      empty.appendChild(addBtn);
+      shelf.appendChild(empty);
+      updateShelfChrome();
+      restoreFocusSafe(shelf, captured, [addBtn]);
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(updateShelfChrome);
+      return;
+    }
+
+    for (const g of list) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const cover = imgUrl(g.cover);
+      btn.className = `game-tile${g.id === state.selectedId ? " selected" : ""}${cover ? "" : " no-cover"}`;
+      btn.dataset.id = g.id;
+      btn.dataset.navKey = g.id;
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", String(g.id === state.selectedId));
+
+      if (cover) {
+        const img = document.createElement("img");
+        img.src = cover;
+        img.alt = g.title || "";
+        img.loading = "lazy";
+        btn.appendChild(img);
+      } else {
+        btn.appendChild(makeFallbackTile(g));
+      }
+      appendTileChrome(btn, g, Boolean(cover));
+
+      btn.addEventListener("mouseenter", () => {
+        if (Date.now() - (Number(state.lastInputAt) || 0) < 1500) return;
+        if (state.selectedId !== g.id) selectGame(g.id, false);
+      });
+      btn.addEventListener("focus", () => selectGame(g.id, false));
+      btn.addEventListener("click", () => {
+        if (state.selectedId === g.id) launchSelected();
+        else selectGame(g.id, true);
+      });
+      shelf.appendChild(btn);
+    }
+
+    const allTile = document.createElement("button");
+    allTile.type = "button";
+    allTile.className = "game-tile all-games-tile";
+    allTile.dataset.navKey = "all-games";
+    allTile.setAttribute("role", "option");
+    allTile.setAttribute("aria-selected", "false");
+    allTile.innerHTML = ALL_GAMES_ICON;
+    const allLabel = document.createElement("strong");
+    allLabel.className = "all-games-label";
+    allLabel.textContent = "Todos los juegos";
+    const allCount = document.createElement("span");
+    allCount.className = "all-games-count";
+    allCount.textContent = String(Array.isArray(state.games) ? state.games.length : 0);
+    allTile.appendChild(allLabel);
+    allTile.appendChild(allCount);
+    allTile.addEventListener("click", () => openAllGames());
+    shelf.appendChild(allTile);
+
+    updateShelfChrome();
+    const selectedTile = list
+      .map((g) => shelf.querySelector(`.game-tile[data-id="${cssAttr(g.id)}"]`))
+      .find(Boolean);
+    restoreFocusSafe(shelf, captured, [selectedTile, shelf.querySelector(".game-tile")].filter(Boolean));
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(updateShelfChrome);
+  }
+
+  function cssAttr(value) {
+    return String(value ?? "").replace(/["\\]/g, "\\$&");
+  }
+
+  function selectGame(id, scroll = false) {
+    const g = state.games.find((x) => x.id === id);
+    if (!g) return;
+    const changed = state.selectedId !== id;
+    state.selectedId = id;
+    if (changed) sfx?.move?.();
+    if (g.source === "steam" && g.app_id && state.gamescopeByApp[g.app_id] !== undefined) {
+      state.gamescope = Boolean(state.gamescopeByApp[g.app_id]);
+    } else {
+      state.gamescope = Boolean(g.use_gamescope);
+    }
+    renderHero();
+    document.querySelectorAll(".game-tile[data-id], .grid-game-tile[data-id]").forEach((el) => {
+      const sel = el.dataset.id === id;
+      el.classList.toggle("selected", sel);
+      el.setAttribute("aria-selected", String(sel));
+      if (sel && scroll && typeof el.scrollIntoView === "function") {
+        try {
+          el.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+        } catch {}
+      }
+    });
+    updateShelfChrome();
+  }
+
+  function openAllGames() {
+    state.gamesView = "all";
+    document.body.dataset.gamesView = "all";
+    $("games-home-view")?.classList.add("hidden");
+    $("games-all-view")?.classList.remove("hidden");
+    document.querySelectorAll("#view-games [data-filter]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.filter === (state.filter || "all"));
+    });
+    const sort = state.gamesSort || "favorites";
+    document.querySelectorAll("#view-games [data-games-sort]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.gamesSort === sort);
+    });
+    const input = $("games-search-input");
+    if (input) input.value = String(state.gamesSearch || "");
+    renderAllGamesGrid();
+    const focusTarget = () => {
+      const grid = $("games-all-grid");
+      const tiles = grid ? Array.from(grid.querySelectorAll(".grid-game-tile")) : [];
+      const selectedEl = tiles.find((el) => el.dataset.id === String(state.selectedId)) || null;
+      focusWithNav(selectedEl || tiles[0] || $("btn-games-back"));
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusTarget);
+    else focusTarget();
+  }
+
+  function closeAllGames(restoreFocus = true) {
+    state.gamesView = "home";
+    document.body.dataset.gamesView = "home";
+    $("games-all-view")?.classList.add("hidden");
+    $("games-home-view")?.classList.remove("hidden");
+    renderShelf();
+    renderHero();
+    if (!restoreFocus) return;
+    const shelf = $("games-shelf");
+    const tiles = shelf ? Array.from(shelf.querySelectorAll(".game-tile[data-id]")) : [];
+    const selectedEl = tiles.find((el) => el.dataset.id === String(state.selectedId)) || null;
+    if (selectedEl) focusWithNav(selectedEl);
+    else if (nav && typeof nav.focusPrimaryForTab === "function") nav.focusPrimaryForTab();
+  }
+
+  function sortGridGames(list) {
+    const sort = state.gamesSort || "favorites";
+    const cmpTitle = (a, b) =>
+      String(a.title || "").toLowerCase().localeCompare(String(b.title || "").toLowerCase()) ||
+      String(a.id || "").localeCompare(String(b.id || ""));
+    list.sort((a, b) => {
+      if (sort === "favorites") {
+        const favA = isFavorite(a) ? 0 : 1;
+        const favB = isFavorite(b) ? 0 : 1;
+        if (favA !== favB) return favA - favB;
+        const diff = (Number(b.last_played) || 0) - (Number(a.last_played) || 0);
+        if (diff !== 0) return diff;
+        return cmpTitle(a, b);
+      }
+      if (sort === "alpha") return cmpTitle(a, b);
+      const diff = (Number(b.last_played) || 0) - (Number(a.last_played) || 0);
+      if (diff !== 0) return diff;
+      return cmpTitle(a, b);
+    });
+    return list;
+  }
+
+  function renderAllGamesGrid() {
+    const grid = $("games-all-grid");
+    if (!grid) return;
+    const captured = captureFocus(grid);
+    const sourceFilter = state.filter || "all";
+    const query = String(state.gamesSearch || "").trim().toLowerCase();
+    const games = Array.isArray(state.games) ? state.games : [];
+
+    const filtered = games.filter((g) => {
+      if (sourceFilter !== "all" && g.source !== sourceFilter) return false;
+      if (!query) return true;
+      return (
+        String(g.title || "").toLowerCase().includes(query) ||
+        String(g.source || "").toLowerCase().includes(query)
+      );
+    });
+    const list = sortGridGames(filtered);
+
+    grid.innerHTML = "";
+    for (const g of list) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const cover = imgUrl(g.cover);
+      const selected = g.id === state.selectedId;
+      btn.className = `grid-game-tile${selected ? " selected" : ""}${cover ? "" : " no-cover"}`;
+      btn.dataset.id = g.id;
+      btn.dataset.navKey = g.id;
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", String(selected));
+      if (cover) {
+        const img = document.createElement("img");
+        img.src = cover;
+        img.alt = g.title || "";
+        img.loading = "lazy";
+        btn.appendChild(img);
+      } else {
+        btn.appendChild(makeFallbackTile(g));
+      }
+      appendTileChrome(btn, g, Boolean(cover));
+
+      btn.addEventListener("focus", () => selectGame(g.id, false));
+      btn.addEventListener("click", () => {
+        selectGame(g.id, false);
+        launchSelected();
+      });
+      grid.appendChild(btn);
+    }
+
+    if (list.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "games-empty";
+      empty.style.cssText = "grid-column:1/-1;padding:1.5rem 0.4rem;color:var(--text-muted);";
+      empty.textContent = games.length === 0
+        ? "No hay juegos en la biblioteca."
+        : "No hay juegos que coincidan con el filtro.";
+      grid.appendChild(empty);
+    }
+
+    const counter = $("games-all-counter");
+    if (counter) counter.textContent = `${list.length} / ${games.length}`;
+    const clearBtn = $("btn-games-search-clear");
+    if (clearBtn) clearBtn.classList.toggle("hidden", !Boolean(state.gamesSearch));
+
+    if (captured) {
+      const tiles = Array.from(grid.querySelectorAll(".grid-game-tile"));
+      const selectedEl = tiles.find((el) => el.dataset.id === String(state.selectedId)) || null;
+      restoreFocusSafe(grid, captured, [selectedEl, tiles[0]].filter(Boolean));
+    }
+  }
+
+  function openGamesSearchOsk() {
+    const input = $("games-search-input");
+    if (!input) return;
+    try {
+      input.focus({ preventScroll: true });
+    } catch {
+      try {
+        input.focus();
+      } catch {}
+    }
+    osk?.show?.(input, input.value, { submitLabel: "Filtrar" });
+  }
+
+  async function toggleFavorite(id = state.selectedId) {
+    if (!id) return;
+    const favs = ensureFavoriteSet();
+    if (isTauri) {
+      const res = await call("toggle_favorite_game", { id });
+      if (!Array.isArray(res)) return;
+      state.favoriteIds = new Set(res);
+    } else {
+      if (favs.has(id)) favs.delete(id);
+      else favs.add(id);
+      try {
+        localStorage.setItem("sane-favorites", JSON.stringify([...favs]));
+      } catch {}
+    }
+    const set = state.favoriteIds;
+    for (const g of Array.isArray(state.games) ? state.games : []) {
+      if (g) g.favorite = set.has(g.id);
+    }
+    syncFavoriteUi();
+    renderShelf();
+    renderAllGamesGrid();
+    toast(set.has(id) ? "Fijado en favoritos" : "Quitado de favoritos");
+  }
+
+  function activeRemoteFallback() {
+    const v = state.vesktop || {};
+    const list = Array.isArray(v.voice_channels) ? v.voice_channels : [];
+    return list.find((c) => Number(c.member_count || 0) > 0 && c.id !== v.channel_id) || null;
+  }
+
+  function renderHomeWidgets() {
+    const sf = state.sf || {};
+    const musicWidget = $("widget-music");
+    const showMusicWidget = state.tab === "games" && Boolean(sf.available && sf.title);
+    if (musicWidget) {
+      musicWidget.classList.toggle("hidden", !showMusicWidget);
+      if (showMusicWidget) {
+        const titleEl = $("hw-sf-title");
+        if (titleEl) titleEl.textContent = sf.title || "Sin reproducción";
+        const artistEl = $("hw-sf-artist");
+        if (artistEl) artistEl.textContent = sf.artist || sf.player_name || "Música";
+        const dur = sf.duration_sec || 0;
+        const pos = sf.position_sec || 0;
+        const fill = $("hw-sf-fill");
+        if (fill) fill.style.width = dur > 0 ? `${Math.min(100, (pos / dur) * 100)}%` : "0%";
+        const art = imgUrl(sf.art_url);
+        setArtSlot($("hw-sf-art-slot"), art, sf.title || "Portada", "hw-art");
+        const playBtn = $("hw-sf-play");
+        if (playBtn) {
+          playBtn.innerHTML = sf.playing
+            ? '<svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'
+            : '<svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+        }
+      }
+    }
+
+    const mini = $("mini-music");
+    if (mini) {
+      const showMini = Boolean(sf.available && sf.title) && !showMusicWidget;
+      mini.classList.toggle("hidden", !showMini);
+      if (showMini) {
+        const miniText = $("mini-text");
+        if (miniText) miniText.textContent = `${sf.title}${sf.artist ? " · " + sf.artist : ""}`;
+      }
+    }
+
+    const voiceView = getViews?.()?.voice;
+    const makeChip = (member, small) =>
+      typeof voiceView?.makeAvatarChip === "function"
+        ? voiceView.makeAvatarChip(member, small)
+        : fallbackMakeAvatarChip(member, small);
+    const activeRemote =
+      typeof voiceView?.activeRemoteVoiceChannel === "function"
+        ? () => voiceView.activeRemoteVoiceChannel()
+        : activeRemoteFallback;
+
+    const v = state.vesktop || {};
+    const voiceWidget = $("widget-voice");
+    const liveCh = !v.in_voice ? activeRemote() : null;
+    const showVoiceWidget = state.tab === "games" && Boolean(v.in_voice || liveCh);
+    if (voiceWidget) {
+      voiceWidget.classList.toggle("hidden", !showVoiceWidget);
+      if (showVoiceWidget) {
+        const avBox = $("hw-voice-avatars");
+        if (avBox) {
+          avBox.innerHTML = "";
+          const voiceTitle = $("hw-voice-title");
+          const voiceSub = $("hw-voice-sub");
+          const muteBtn = $("hw-vk-mute");
+          const deafBtn = $("hw-vk-deaf");
+          const mainBtn = $("hw-vk-main");
+          if (v.in_voice) {
+            if (voiceTitle) voiceTitle.textContent = v.channel_name || "En voz";
+            if (voiceSub) voiceSub.textContent = v.guild_name || "Vesktop";
+            (v.members || []).slice(0, 4).forEach((m) => avBox.appendChild(makeChip(m, true)));
+            muteBtn?.classList.remove("hidden");
+            deafBtn?.classList.remove("hidden");
+            if (muteBtn) muteBtn.textContent = v.self_mute ? "Mute" : "Mic";
+            if (deafBtn) deafBtn.textContent = v.self_deaf ? "Deaf" : "Audio";
+            if (mainBtn) {
+              mainBtn.textContent = "Colgar";
+              mainBtn.className = "hw-btn danger";
+              mainBtn.dataset.ch = "";
+            }
+          } else if (liveCh) {
+            if (voiceTitle) voiceTitle.textContent = liveCh.name;
+            if (voiceSub) voiceSub.textContent = `${liveCh.guild_name} · ${liveCh.member_count} en voz`;
+            (liveCh.members || []).slice(0, 4).forEach((m) => avBox.appendChild(makeChip(m, true)));
+            muteBtn?.classList.add("hidden");
+            deafBtn?.classList.add("hidden");
+            if (mainBtn) {
+              mainBtn.textContent = "Unirse";
+              mainBtn.className = "hw-btn primary";
+              mainBtn.dataset.ch = liveCh.id;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  async function refreshAppGamescope(appId) {
+    if (!isTauri || !appId) return;
+    const on = await call("get_app_gamescope", { appId });
+    state.gamescopeByApp[appId] = Boolean(on);
+    const g = selectedGame();
+    if (g && g.app_id === appId) {
+      state.gamescope = Boolean(on);
+      const txt = $("txt-gs");
+      if (txt) txt.textContent = on ? "ON" : "OFF";
+    }
+  }
+
+  async function toggleGamescopeForSelected() {
+    const g = selectedGame();
+    if (!g) return;
+    const next = !state.gamescope;
+    if (g.source === "steam" && g.app_id) {
+      const txt = $("txt-gs");
+      if (txt) txt.textContent = "...";
+      toast(`${next ? "Activando" : "Desactivando"} Gamescope en ${g.title}...`, 3200);
+      const applied = await call("set_app_gamescope", { appId: g.app_id, enable: next });
+      if (applied !== null) {
+        state.gamescopeByApp[g.app_id] = Boolean(applied);
+        state.gamescope = Boolean(applied);
+        if (txt) txt.textContent = applied ? "ON" : "OFF";
+        toast(`Gamescope en ${g.title}: ${applied ? "ON" : "OFF"} (Steam recargado)`);
+      } else if (txt) {
+        txt.textContent = state.gamescope ? "ON" : "OFF";
+      }
+      return;
+    }
+    state.gamescope = next;
+    g.use_gamescope = next;
+    const txt = $("txt-gs");
+    if (txt) txt.textContent = next ? "ON" : "OFF";
+  }
+
+  function protonLabelFor(toolId) {
+    if (!toolId) return "Auto";
+    const found = state.protonTools.find((t) => t.id === toolId);
+    return found ? found.label : toolId.replace(/-x86_64$/, "");
+  }
+
+  async function refreshAppProton(appId) {
+    if (!isTauri || !appId) return;
+    const cur = await call("get_app_proton", { appId });
+    state.protonByApp[appId] = typeof cur === "string" ? cur : "";
+    const g = selectedGame();
+    if (g && g.app_id === appId && $("txt-proton")) {
+      $("txt-proton").textContent = protonLabelFor(state.protonByApp[appId]);
+    }
+  }
+
+  function openProtonModal() {
+    const g = selectedGame();
+    if (!g || g.source !== "steam" || !g.app_id || state.protonBusy) return;
+    const modal = $("proton-modal");
+    const listEl = $("proton-list");
+    if (!modal || !listEl) return;
+
+    const modalTitle = $("proton-modal-title");
+    if (modalTitle) modalTitle.textContent = `Proton · ${g.title}`;
+    const curId = state.protonByApp[g.app_id] ?? "";
+    const tools = state.protonTools.length ? state.protonTools : [{ id: "", label: "Auto" }];
+
+    listEl.innerHTML = "";
+    let activeBtn = null;
+    for (const tool of tools) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `proton-opt${tool.id === curId ? " active" : ""}`;
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", String(tool.id === curId));
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = tool.label;
+      btn.appendChild(nameSpan);
+      if (tool.id === curId) {
+        const tag = document.createElement("small");
+        tag.textContent = "ACTIVO";
+        btn.appendChild(tag);
+        activeBtn = btn;
+      }
+      btn.addEventListener("click", () => selectProton(tool));
+      listEl.appendChild(btn);
+    }
+
+    state.protonModalOpen = true;
+    modal.classList.remove("hidden");
+    sfx?.overlayOpen?.();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => focusWithNav(activeBtn || listEl.querySelector(".proton-opt")));
+    } else {
+      focusWithNav(activeBtn || listEl.querySelector(".proton-opt"));
+    }
+  }
+
+  function closeProtonModal(restoreFocusFlag = true) {
+    if (!state.protonModalOpen) return;
+    state.protonModalOpen = false;
+    $("proton-modal")?.classList.add("hidden");
+    sfx?.overlayClose?.();
+    if (restoreFocusFlag) {
+      const focusBtn = () => focusWithNav($("btn-proton"));
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusBtn);
+      else focusBtn();
+    }
+  }
+
+  async function selectProton(tool) {
+    const g = selectedGame();
+    closeProtonModal(true);
+    if (!g || g.source !== "steam" || !g.app_id || state.protonBusy) return;
+    const curId = state.protonByApp[g.app_id] ?? "";
+    if (tool.id === curId) return;
+
+    state.protonBusy = true;
+    if ($("txt-proton")) $("txt-proton").textContent = `${tool.label}…`;
+    toast(`Aplicando ${tool.label} a ${g.title}...`, 3500);
+    try {
+      const applied = await call("set_app_proton", { appId: g.app_id, toolId: tool.id });
+      if (applied !== null) {
+        state.protonByApp[g.app_id] = applied;
+        if ($("txt-proton")) $("txt-proton").textContent = protonLabelFor(applied);
+        toast(`Proton: ${protonLabelFor(applied)} (Steam recargado)`);
+      }
+    } finally {
+      state.protonBusy = false;
+    }
+  }
+
+  function isLaunchScreenOpen() {
+    const el = $("launch-screen");
+    return Boolean(el && !el.classList.contains("hidden"));
+  }
+
+  function showLaunchScreen(title, coverPath, phaseText = "Preparando lanzamiento...") {
+    const el = $("launch-screen");
+    if (!el) return;
+    clearTimeout(launchHideTimer);
+    const titleEl = $("launch-title");
+    if (titleEl) titleEl.textContent = `Iniciando ${title}`;
+    updateLaunchPhase(phaseText);
+    const cover = imgUrl(coverPath);
+    const bg = $("launch-bg");
+    if (bg) bg.style.backgroundImage = cover ? `url("${cover}")` : "none";
+    setArtSlot($("launch-cover-slot"), cover, title || "", "launch-cover");
+    launchStartedAt = Date.now();
+    const elapsed = $("launch-elapsed");
+    if (elapsed) elapsed.textContent = "0s";
+    clearInterval(launchTimer);
+    launchTimer = setInterval(() => {
+      const secs = Math.max(0, Math.floor((Date.now() - launchStartedAt) / 1000));
+      const elElapsed = $("launch-elapsed");
+      if (elElapsed) elElapsed.textContent = `${secs}s`;
+    }, 500);
+    el.classList.remove("hidden");
+    const focusHide = () => focusWithNav($("launch-hide-btn"));
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusHide);
+    else focusHide();
+  }
+
+  function updateLaunchPhase(phaseText) {
+    const el = $("launch-phase");
+    if (el) el.textContent = phaseText;
+  }
+
+  function hideLaunchScreen() {
+    clearInterval(launchTimer);
+    launchTimer = null;
+    clearTimeout(launchHideTimer);
+    launchHideTimer = null;
+    $("launch-screen")?.classList.add("hidden");
+    if (nav && typeof nav.focusPrimaryForTab === "function") nav.focusPrimaryForTab();
+  }
+
+  function renderSession() {
+    const active = Boolean(state.session);
+    $("hero-session")?.classList.toggle("hidden", !active);
+    $("btn-close-session")?.classList.toggle("hidden", !active);
+    $("ov-close-session")?.classList.toggle("hidden", !active);
+    if (active) {
+      const heroSession = $("hero-session");
+      if (heroSession) heroSession.textContent = `Activo: ${state.session.title}`;
+    }
+  }
+
+  async function launchSelected() {
+    const g = selectedGame();
+    if (!g || !g.installed || launching || state.overlayOpen || state.session) {
+      if (state.session) toast(`Ya hay un juego abierto: ${state.session.title}`);
+      return;
+    }
+    sfx?.launch?.();
+    launching = true;
+    showLaunchScreen(g.title, g.cover || g.hero, "Iniciando proceso...");
+    try {
+      const session = await call("launch_game", {
+        id: g.id,
+        gamescope: g.source === "steam" ? false : state.gamescope,
+      });
+      if (session) {
+        const maxPlayed = state.games.reduce((m, item) => Math.max(m, Number(item.last_played) || 0), 0);
+        g.last_played = Math.max(Math.floor(Date.now() / 1000), maxPlayed + 1);
+        sortGamesList(state.games);
+        state.selectedId = g.id;
+        renderShelf();
+        renderHero();
+        const shelf = $("games-shelf");
+        if (shelf) shelf.scrollLeft = 0;
+        updateShelfChrome();
+        state.session = session;
+        renderSession();
+        updateLaunchPhase("Esperando ventana del juego...");
+      } else {
+        hideLaunchScreen();
+      }
+    } finally {
+      setTimeout(() => {
+        launching = false;
+      }, 800);
+    }
+  }
+
+  async function launchMedia(id, title) {
+    sfx?.launch?.();
+    showLaunchScreen(title, "", "Abriendo aplicación...");
+    const session = await call("launch_media", { id });
+    if (session) {
+      state.session = session;
+      renderSession();
+      updateLaunchPhase("Esperando ventana...");
+    } else {
+      hideLaunchScreen();
+    }
+  }
+
+  async function closeSession() {
+    hideLaunchScreen();
+    await call("close_active_session");
+    state.session = null;
+    renderSession();
+    toast("Sesión cerrada");
+  }
+
+  async function handleGamesUpdated(cfg) {
+    if (isTauri) {
+      const games = await call("list_games");
+      if (Array.isArray(games)) {
+        state.games = games;
+        if (!state.games.some((g) => g.id === state.selectedId)) {
+          state.selectedId = state.games[0]?.id || null;
+        }
+        initFavorites();
+        renderShelf();
+        renderHero();
+        renderAllGamesGrid();
+      }
+      return;
+    }
+    const custom = Array.isArray(cfg?.custom_games) ? cfg.custom_games : [];
+    const base = state.games.filter((g) => g.source !== "custom");
+    const mapped = custom.map((item) => ({
+      id: item.id,
+      title: item.title,
+      source: "custom",
+      exec: item.exec,
+      args: Array.isArray(item.args) ? item.args : [],
+      cover: item.cover || null,
+      hero: null,
+      installed: true,
+      use_gamescope: Boolean(item.use_gamescope),
+      app_id: null,
+      rom_path: null,
+    }));
+    state.games = [...base, ...mapped];
+    if (!state.games.some((g) => g.id === state.selectedId)) {
+      state.selectedId = state.games[0]?.id || null;
+    }
+    initFavorites();
+    renderShelf();
+    renderHero();
+    renderAllGamesGrid();
+  }
+
+  function sfCmd(action, value) {
+    const fn = getViews?.()?.music?.sfCmd;
+    if (typeof fn === "function") return fn(action, value);
+  }
+
+  function vesktopCmd(action, extra = {}) {
+    const fn = getViews?.()?.voice?.vesktopCmd;
+    if (typeof fn === "function") return fn(action, extra);
+  }
+
+  function openTab(tab) {
+    const views = getViews?.();
+    const setter = views?.shell?.setTab || views?.setTab;
+    if (typeof setter === "function") {
+      setter(tab);
+      return;
+    }
+    document.querySelector(`.tab[data-tab="${tab}"]`)?.click();
+  }
+
+  function bindEvents() {
+    $("btn-play")?.addEventListener("click", () => launchSelected());
+    $("btn-favorite")?.addEventListener("click", () => toggleFavorite());
+    $("btn-gamescope")?.addEventListener("click", () => toggleGamescopeForSelected());
+    $("btn-proton")?.addEventListener("click", () => {
+      sfx?.confirm?.();
+      openProtonModal();
+    });
+    document.querySelectorAll('[data-action="close-proton"]').forEach((el) => {
+      el.addEventListener("click", () => closeProtonModal(true));
+    });
+    $("btn-close-session")?.addEventListener("click", () => closeSession());
+    $("btn-open-all-games")?.addEventListener("click", () => openAllGames());
+    $("btn-games-back")?.addEventListener("click", () => closeAllGames(true));
+    $("launch-hide-btn")?.addEventListener("click", () => hideLaunchScreen());
+    $("launch-cancel-btn")?.addEventListener("click", () => closeSession());
+
+    $("games-search-input")?.addEventListener("input", (e) => {
+      state.gamesSearch = e.target?.value || "";
+      renderAllGamesGrid();
+    });
+    $("btn-games-search-osk")?.addEventListener("click", () => openGamesSearchOsk());
+    $("btn-games-search-clear")?.addEventListener("click", () => {
+      state.gamesSearch = "";
+      const input = $("games-search-input");
+      if (input) input.value = "";
+      renderAllGamesGrid();
+      if (input) {
+        try {
+          input.focus({ preventScroll: true });
+        } catch {}
+      }
+    });
+
+    document.querySelectorAll("#view-games [data-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.filter = btn.dataset.filter || "all";
+        document.querySelectorAll("#view-games [data-filter]").forEach((x) => {
+          x.classList.toggle("active", x === btn);
+        });
+        renderAllGamesGrid();
+      });
+    });
+    document.querySelectorAll("#view-games [data-games-sort]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.gamesSort = btn.dataset.gamesSort || "favorites";
+        document.querySelectorAll("#view-games [data-games-sort]").forEach((x) => {
+          x.classList.toggle("active", x === btn);
+        });
+        renderAllGamesGrid();
+      });
+    });
+
+    $("games-shelf")?.addEventListener("scroll", updateShelfChrome, { passive: true });
+    if (typeof window !== "undefined") {
+      window.addEventListener("resize", updateShelfChrome, { passive: true });
+    }
+
+    document.querySelectorAll('[data-action="open-voice"]').forEach((el) => {
+      el.addEventListener("click", () => openTab("voice"));
+    });
+    document.querySelectorAll('[data-action="open-music"]').forEach((el) => {
+      el.addEventListener("click", () => openTab("music"));
+    });
+    document.querySelectorAll("[data-hw-sf]").forEach((b) => {
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        sfCmd(b.dataset.hwSf);
+      });
+    });
+    $("hw-vk-mute")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      vesktopCmd("toggle_mute");
+    });
+    $("hw-vk-deaf")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      vesktopCmd("toggle_deafen");
+    });
+    $("hw-vk-main")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const ch = e.currentTarget?.dataset?.ch;
+      if (ch) vesktopCmd("join_voice", { channelId: ch });
+      else vesktopCmd("disconnect");
+    });
+  }
+
+  return {
+    initFavorites,
+    selectedGame,
+    renderHero,
+    renderShelf,
+    updateShelfChrome,
+    selectGame,
+    openAllGames,
+    closeAllGames,
+    renderAllGamesGrid,
+    openGamesSearchOsk,
+    toggleFavorite,
+    renderHomeWidgets,
+    refreshAppGamescope,
+    toggleGamescopeForSelected,
+    refreshAppProton,
+    openProtonModal,
+    closeProtonModal,
+    selectProton,
+    launchSelected,
+    launchMedia,
+    closeSession,
+    showLaunchScreen,
+    updateLaunchPhase,
+    hideLaunchScreen,
+    isLaunchScreenOpen,
+    renderSession,
+    handleGamesUpdated,
+    bindEvents,
+  };
+}

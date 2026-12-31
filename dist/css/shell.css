@@ -33,6 +33,13 @@ body:not([data-tab="games"]) .hero-bg.active {
 body:not([data-tab="games"]) .hero-scrim {
   background: var(--hero-scrim-flat);
 }
+body[data-tab="games"][data-games-view="all"] .hero-bg,
+body[data-tab="games"][data-games-view="all"] .hero-bg.active {
+  opacity: 0.1;
+}
+body[data-tab="games"][data-games-view="all"] .hero-scrim {
+  background: var(--hero-scrim-flat);
+}
 
 /* Main shell grid */
 .shell {

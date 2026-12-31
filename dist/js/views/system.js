@@ -1,0 +1,473 @@
+/**
+ * sane-console - Sistema (perfiles, modos, actualizaciones, energía, sonidos)
+ */
+import { $, call, captureFocus, isTauri, restoreFocus, toast } from "../ipc.js";
+import { PREVIEW_UPDATES } from "../state.js";
+
+const UPDATE_LOG_MAX_LINES = 180;
+
+const PROFILE_ICONS = {
+  pc: '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
+  tv: '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="14" rx="2"/><line x1="7" y1="21" x2="17" y2="21"/></svg>',
+  mobile: '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>',
+};
+
+const SFX_ICON_ON = '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+const SFX_ICON_OFF = '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
+
+export function createSystemController({ state, sfx, osk, nav, getWizard, getConnectivity, onSetTab } = {}) {
+  let sysPowerPending = "";
+  let sysPowerTimer = null;
+
+  const focus = (el) => {
+    if (!el) return;
+    if (nav?.focusEl) nav.focusEl(el);
+    else {
+      try { el.focus({ preventScroll: true }); } catch { el.focus(); }
+    }
+  };
+  const wizard = () => (typeof getWizard === "function" ? getWizard() : getWizard);
+  const connectivity = () => (typeof getConnectivity === "function" ? getConnectivity() : getConnectivity);
+
+  function renderProfile() {
+    const p = state.profile === "tv" || state.profile === "mobile" ? state.profile : "pc";
+    state.profile = p;
+    document.documentElement.dataset.profile = p;
+    document.body.dataset.profile = p;
+    const label = p === "tv" ? "TV" : p === "mobile" ? "MÓVIL" : "PC";
+    if ($("txt-profile")) $("txt-profile").textContent = label;
+    if ($("ico-profile")) $("ico-profile").innerHTML = PROFILE_ICONS[p];
+    if ($("ov-profile")) $("ov-profile").textContent = label;
+    document.querySelectorAll("#view-system [data-profile]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.profile === p);
+    });
+  }
+
+  function renderModes() {
+    const env = wizard()?.getEnvReport?.();
+    const supports = env?.backend ? Boolean(env.backend.supports_modes) : true;
+    const grid = $("sys-modes-grid");
+    const fallback = $("sys-modes-fallback");
+    const fallbackText = $("sys-modes-fallback-text");
+    if (grid) grid.classList.toggle("hidden", !supports);
+    if (fallback) fallback.classList.toggle("hidden", supports);
+    if (fallbackText && env?.backend) {
+      fallbackText.textContent = `${env.backend.label || "Este entorno"} no soporta el cambio de modos de sesión. Puedes salir al escritorio o usar los perfiles de la consola.`;
+    }
+    const allBtn = $("overlay-mode-all");
+    if (allBtn) allBtn.textContent = supports ? "Cambiar a Escritorio (ALL)" : "Salir al escritorio";
+    document.querySelectorAll("#view-system [data-mode]").forEach((b) => {
+      b.classList.toggle("active", supports && b.dataset.mode === state.mode);
+      b.disabled = !supports;
+    });
+  }
+
+  async function changeMode(mode) {
+    toast(`Cambiando a ${mode}...`);
+    const res = await call("switch_mode", { mode, profile: state.profile });
+    if (res) {
+      state.mode = res.mode;
+      state.profile = res.profile;
+      renderModes();
+      renderProfile();
+      if (isTauri) connectivity()?.refreshAll?.();
+      if (mode === "gaming") onSetTab?.("games");
+    }
+  }
+
+  async function changeProfile(profile) {
+    state.profile = profile;
+    renderProfile();
+    const res = await call("set_gaming_profile", { profile });
+    if (res?.profile) { state.profile = res.profile; renderProfile(); }
+    const label = state.profile === "tv" ? "TV" : state.profile === "mobile" ? "MÓVIL" : "PC";
+    toast(`Perfil: ${label}`);
+  }
+
+  function cycleProfile() {
+    const order = ["pc", "tv", "mobile"];
+    changeProfile(order[(order.indexOf(state.profile) + 1) % order.length]);
+  }
+
+  function renderUpdates() {
+    const pane = $("sys-pane-updates");
+    const listEl = $("upd-list");
+    const captured = captureFocus(pane) || captureFocus(listEl);
+    try {
+      const u = state.updates || {};
+      const available = u.available !== false;
+      const total = Number(u.total || 0);
+      const pill = $("pill-updates");
+      const pillTxt = $("pill-updates-txt");
+      if (pill && pillTxt) {
+        pill.classList.toggle("hidden", !available || total === 0);
+        pillTxt.textContent = total === 1 ? "1 act." : `${total} act.`;
+      }
+
+      const titleEl = $("upd-title");
+      const subEl = $("upd-sub");
+      if (!titleEl || !subEl || !listEl) return;
+
+      const checkBtn = $("btn-upd-check");
+      const launchBtn = $("btn-upd-launch");
+      if (!available) {
+        if (checkBtn) checkBtn.disabled = true;
+        if (launchBtn) launchBtn.disabled = true;
+        titleEl.textContent = "Actualizaciones no disponibles en esta distro";
+        subEl.textContent = u.backend_label
+          ? `Backend: ${u.backend_label}`
+          : "Backend no soportado en esta distro.";
+        listEl.innerHTML = '<div class="dl-empty">Actualizaciones no disponibles en esta distro.</div>';
+        return;
+      }
+      if (checkBtn) checkBtn.disabled = false;
+      if (launchBtn) launchBtn.disabled = false;
+
+      titleEl.textContent =
+        total === 0
+          ? "Sistema al día"
+          : total === 1
+            ? "1 actualización pendiente"
+            : `${total} actualizaciones pendientes`;
+
+      const breakdown = [];
+      if (u.pacman_count) breakdown.push(`${u.pacman_count} pacman`);
+      if (u.aur_count) breakdown.push(`${u.aur_count} AUR`);
+      if (u.flatpak_count) breakdown.push(`${u.flatpak_count} Flatpak`);
+      const metaParts = [];
+      if (breakdown.length) metaParts.push(breakdown.join(" · "));
+      if (u.system_count) metaParts.push(`${u.system_count} sistema`);
+      if (u.backend_label) metaParts.push(`Backend: ${u.backend_label}`);
+      if (u.last_checked) metaParts.push(`Revisado: ${u.last_checked}`);
+      if (u.last_run) metaParts.push(`Última: ${u.last_run}`);
+      subEl.textContent = metaParts.join(" · ") || "Sin datos previos.";
+
+      listEl.innerHTML = "";
+      const pkgs = Array.isArray(u.packages) ? u.packages : [];
+      if (!pkgs.length) {
+        listEl.innerHTML = '<div class="dl-empty">No hay paquetes pendientes.</div>';
+        return;
+      }
+      for (const pkg of pkgs.slice(0, 60)) {
+        const row = document.createElement("div");
+        row.className = "upd-row";
+        const name = document.createElement("strong");
+        name.textContent = pkg.name;
+        const ver = document.createElement("span");
+        ver.className = "upd-ver tabular-nums";
+        ver.textContent = pkg.old_ver ? `${pkg.old_ver} → ${pkg.new_ver}` : pkg.new_ver;
+        const src = document.createElement("span");
+        src.className = "dl-badge";
+        src.textContent = String(pkg.source || "pacman").toUpperCase();
+        row.append(name, ver, src);
+        listEl.appendChild(row);
+      }
+    } finally {
+      restoreFocus(pane, captured, [listEl, $("btn-upd-launch")], [], focus);
+    }
+  }
+
+  async function refreshUpdates() {
+    if (!isTauri) {
+      state.updates = PREVIEW_UPDATES;
+      renderUpdates();
+      return;
+    }
+    const st = await call("updates_status");
+    if (st) {
+      state.updates = st;
+      renderUpdates();
+    }
+  }
+
+  function appendUpdateLog(line) {
+    const el = $("upd-log");
+    if (!el || !line) return;
+    const lines = el.textContent ? el.textContent.split("\n") : [];
+    lines.push(line);
+    if (lines.length > UPDATE_LOG_MAX_LINES) {
+      lines.splice(0, lines.length - UPDATE_LOG_MAX_LINES);
+    }
+    el.textContent = lines.join("\n");
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function packagesLookLikeReboot(pkgs) {
+    return (pkgs || []).some((p) => {
+      const n = String(p?.name || "").toLowerCase();
+      return (
+        n === "linux" ||
+        n.startsWith("linux-image-") ||
+        n.includes("kernel") ||
+        n.startsWith("linux-zen") ||
+        n.startsWith("linux-lts") ||
+        n === "systemd" ||
+        n.startsWith("systemd-boot") ||
+        n === "glibc" ||
+        n === "libc6" ||
+        n === "mesa" ||
+        n === "amd-ucode" ||
+        n === "intel-ucode"
+      );
+    });
+  }
+
+  async function openUpdateModal() {
+    const u = state.updates || {};
+    if (u.available === false) {
+      toast("Actualizaciones no disponibles en esta distro");
+      return;
+    }
+    const pkgs = Array.isArray(u.packages) ? u.packages : [];
+    const total = Number(u.total || pkgs.length || 0);
+    const parts = [];
+    if (u.pacman_count) parts.push(`${u.pacman_count} pacman`);
+    if (u.aur_count) parts.push(`${u.aur_count} AUR`);
+    if (u.flatpak_count) parts.push(`${u.flatpak_count} Flatpak`);
+    if (u.system_count) parts.push(`${u.system_count} sistema`);
+    if (u.backend_label) parts.push(`Backend: ${u.backend_label}`);
+    $("upd-modal-title").textContent =
+      total > 0 ? `Actualizar ${total} paquete${total === 1 ? "" : "s"}` : "Actualizar sistema";
+    $("upd-modal-meta").textContent = parts.length ? parts.join(" · ") : "Sincronizar repositorios del sistema";
+
+    state.updateNeedsReboot = packagesLookLikeReboot(pkgs);
+    $("upd-reboot-banner").classList.toggle("hidden", !state.updateNeedsReboot);
+    $("btn-upd-reboot").classList.add("hidden");
+    $("upd-auth-error").classList.add("hidden");
+    $("upd-pass-input").value = "";
+    $("upd-stage").textContent = "Listo para iniciar";
+    $("upd-pct").textContent = "0%";
+    $("upd-progress-fill").style.width = "0%";
+    $("upd-log").textContent = "";
+    $("btn-upd-start").disabled = false;
+    $("btn-upd-close").disabled = false;
+    $("btn-upd-close-x").disabled = false;
+
+    const needSudo = isTauri ? Boolean(await call("updates_needs_sudo")) : true;
+    state.updateNeedsSudo = needSudo;
+    $("upd-auth-box").classList.toggle("hidden", !needSudo);
+
+    state.updateModalOpen = true;
+    $("update-modal").classList.remove("hidden");
+    sfx?.overlayOpen?.();
+    requestAnimationFrame(() =>
+      focus(needSudo ? $("upd-pass-input") : $("btn-upd-start"))
+    );
+  }
+
+  function closeUpdateModal(restoreFocusFlag = true) {
+    if (state.updating || !state.updateModalOpen) return;
+    state.updateModalOpen = false;
+    $("update-modal").classList.add("hidden");
+    sfx?.overlayClose?.();
+    if (restoreFocusFlag) requestAnimationFrame(() => focus($("btn-upd-launch")));
+  }
+
+  async function startNativeUpdate() {
+    if (state.updating) return;
+    const pw = $("upd-pass-input").value || "";
+    if (state.updateNeedsSudo && !pw) {
+      $("upd-auth-error").textContent = "Ingresa tu contraseña sudo (o pulsa Teclado en pantalla).";
+      $("upd-auth-error").classList.remove("hidden");
+      focus($("upd-pass-input"));
+      return;
+    }
+    $("upd-auth-error").classList.add("hidden");
+    state.updating = true;
+    $("btn-upd-start").disabled = true;
+    $("btn-upd-close").disabled = true;
+    $("btn-upd-close-x").disabled = true;
+    $("btn-upd-reboot").classList.add("hidden");
+    $("upd-stage").textContent = "Iniciando actualización…";
+    $("upd-pct").textContent = "2%";
+    $("upd-progress-fill").style.width = "2%";
+    $("upd-log").textContent = "";
+
+    if (!isTauri) {
+      appendUpdateLog("[preview] Simulando pacman -Syu…");
+      state.updating = false;
+      $("btn-upd-start").disabled = false;
+      $("btn-upd-close").disabled = false;
+      $("btn-upd-close-x").disabled = false;
+      $("upd-stage").textContent = "Listo (preview)";
+      $("upd-pct").textContent = "100%";
+      $("upd-progress-fill").style.width = "100%";
+      return;
+    }
+
+    try {
+      const res = await call("updates_run_native", {
+        password: state.updateNeedsSudo ? pw : null,
+      });
+      $("upd-pass-input").value = "";
+      if (res) {
+        state.updates = res;
+        renderUpdates();
+      }
+    } catch (err) {
+      const msg = String(err || "Error al actualizar");
+      appendUpdateLog(msg);
+      $("upd-stage").textContent = "Error";
+      if (msg.toLowerCase().includes("contraseña")) {
+        $("upd-auth-error").textContent = msg;
+        $("upd-auth-error").classList.remove("hidden");
+        $("upd-pass-input").value = "";
+      }
+    } finally {
+      state.updating = false;
+      $("btn-upd-start").disabled = false;
+      $("btn-upd-close").disabled = false;
+      $("btn-upd-close-x").disabled = false;
+    }
+  }
+
+  function clearSysPowerConfirm() {
+    clearTimeout(sysPowerTimer);
+    sysPowerTimer = null;
+    if (!sysPowerPending) return;
+    const btn = document.querySelector(`#view-system [data-power="${sysPowerPending}"]`);
+    if (btn) {
+      const title = btn.querySelector("strong");
+      const sub = btn.querySelector("span");
+      if (title && btn.dataset.origTitle) title.textContent = btn.dataset.origTitle;
+      if (sub && btn.dataset.origSub) sub.textContent = btn.dataset.origSub;
+      if (btn.dataset.origDanger !== "1") btn.classList.remove("danger");
+    }
+    sysPowerPending = "";
+  }
+
+  function renderSfxUi() {
+    const muted = Boolean(sfx?.isMuted?.());
+    const on = !muted;
+    const iconBtn = $("btn-sfx");
+    if (iconBtn) {
+      iconBtn.innerHTML = muted ? SFX_ICON_OFF : SFX_ICON_ON;
+      iconBtn.classList.toggle("muted", muted);
+      iconBtn.title = muted ? "Sonidos: OFF" : "Sonidos: ON";
+      iconBtn.setAttribute("aria-label", muted ? "Activar sonidos" : "Silenciar sonidos");
+    }
+    const sysBtn = $("btn-sys-sfx");
+    if (sysBtn) {
+      sysBtn.textContent = muted ? "Sonidos: OFF" : "Sonidos: ON";
+      sysBtn.setAttribute("aria-pressed", String(on));
+      sysBtn.classList.toggle("active", on);
+    }
+    const ovSpan = $("ov-sfx");
+    if (ovSpan) ovSpan.textContent = muted ? "Sonidos: OFF" : "Sonidos: ON";
+  }
+
+  function toggleSfxMute() {
+    const muted = sfx.toggleMute();
+    renderSfxUi();
+    if (isTauri) call("sfx_set_muted", { muted });
+    toast(`Sonidos: ${muted ? "OFF" : "ON"}`);
+  }
+
+  async function refreshVesktopStatus() {
+    const st = await call("vesktop_status");
+    if (st) state.vesktop = st;
+  }
+
+  function bindEvents() {
+    document.addEventListener("sane-env-report", () => renderModes());
+    document.addEventListener("sane-sys-pane-changed", clearSysPowerConfirm);
+    window.addEventListener("focusin", (e) => {
+      if (!sysPowerPending) return;
+      const t = e.target;
+      if (!(t instanceof Element) || !t.closest(`#view-system [data-power="${sysPowerPending}"]`)) {
+        clearSysPowerConfirm();
+      }
+    });
+
+    document.querySelectorAll("#view-system [data-mode]").forEach((b) =>
+      b.addEventListener("click", () => changeMode(b.dataset.mode))
+    );
+    document.querySelectorAll("#view-system [data-profile]").forEach((b) =>
+      b.addEventListener("click", () => changeProfile(b.dataset.profile))
+    );
+    document.querySelectorAll("#view-system [data-power]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const action = b.dataset.power;
+        if (action === "suspend" || action === "reboot" || action === "poweroff") {
+          if (sysPowerPending !== action) {
+            clearSysPowerConfirm();
+            const title = b.querySelector("strong");
+            const sub = b.querySelector("span");
+            if (title) {
+              b.dataset.origTitle = title.textContent;
+              title.textContent = "¿Confirmar?";
+            }
+            if (sub) {
+              b.dataset.origSub = sub.textContent;
+              sub.textContent = "Pulsa de nuevo para ejecutar";
+            }
+            b.dataset.origDanger = b.classList.contains("danger") ? "1" : "0";
+            b.classList.add("danger");
+            sysPowerPending = action;
+            sysPowerTimer = setTimeout(clearSysPowerConfirm, 3500);
+            return;
+          }
+          clearSysPowerConfirm();
+        }
+        call("power_action", { action });
+      })
+    );
+
+    $("btn-sys-sfx")?.addEventListener("click", toggleSfxMute);
+    $("btn-pepomote")?.addEventListener("click", () => {
+      toast("Abriendo PepoMote...");
+      call("launch_pepomote");
+    });
+    $("btn-upd-check")?.addEventListener("click", async () => {
+      if (state.updates?.available === false) {
+        toast("Actualizaciones no disponibles en esta distro");
+        return;
+      }
+      toast("Comprobando actualizaciones…", 3500);
+      const st = await call("updates_check_now");
+      if (st) {
+        state.updates = st;
+        renderUpdates();
+        if (st.available === false) toast("Actualizaciones no disponibles en esta distro");
+        else toast(st.total ? `${st.total} actualizaciones disponibles.` : "Sistema al día.");
+      }
+    });
+    $("btn-upd-launch")?.addEventListener("click", () => openUpdateModal());
+    $("btn-upd-start")?.addEventListener("click", () => startNativeUpdate());
+    $("btn-upd-osk")?.addEventListener("click", () =>
+      osk?.show?.($("upd-pass-input"), $("upd-pass-input").value, { mask: true, submitLabel: "Confirmar" })
+    );
+    $("upd-pass-input")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); startNativeUpdate(); }
+    });
+    $("btn-upd-reboot")?.addEventListener("click", () => call("power_action", { action: "reboot" }));
+    $("btn-upd-terminal")?.addEventListener("click", () => {
+      toast("Abriendo actualizador en terminal…");
+      call("updates_launch_terminal");
+    });
+    document.querySelectorAll('[data-action="close-update"]').forEach((el) =>
+      el.addEventListener("click", () => closeUpdateModal(true))
+    );
+    $("btn-sys-vesktop-restart")?.addEventListener("click", async () => {
+      toast("Reiniciando Vesktop…", 3500);
+      const msg = await call("vesktop_restart");
+      if (msg) toast(msg, 4000);
+      setTimeout(refreshVesktopStatus, 2500);
+    });
+    $("btn-sys-bridge-update")?.addEventListener("click", async () => {
+      const msg = await call("vesktop_activate_bridge");
+      if (msg) { toast(msg, 4500); refreshVesktopStatus(); }
+    });
+    $("btn-sys-bridge-reset")?.addEventListener("click", async () => {
+      const msg = await call("vesktop_deactivate_bridge");
+      if (msg) { toast(msg, 4500); refreshVesktopStatus(); }
+    });
+  }
+
+  return {
+    renderProfile, renderModes, changeMode, changeProfile, cycleProfile,
+    renderUpdates, refreshUpdates, appendUpdateLog,
+    openUpdateModal, closeUpdateModal, startNativeUpdate,
+    clearSysPowerConfirm, renderSfxUi, toggleSfxMute, bindEvents,
+  };
+}

@@ -182,6 +182,7 @@ export function createConnectivityController(opts = {}) {
     focusEl,
     setTab,
     isSuspended,
+    focusFallback,
   } = opts;
 
   const notify = typeof toast === "function" ? toast : () => {};
@@ -391,7 +392,8 @@ export function createConnectivityController(opts = {}) {
       const has = pct != null;
       ctrlBat.classList.toggle("hidden", !has);
       ctrlBat.classList.toggle("charging", has && Boolean(p1.charging));
-      if (has) ctrlBat.textContent = `${pct}%${p1.charging ? " ⚡" : ""}`;
+      if (has) ctrlBat.textContent = `${pct}%`;
+      ctrlBat.title = has ? `Batería P1: ${pct}%${p1.charging ? " · Cargando" : ""}` : "";
     }
     const ctrlStatus = byId("ctrl-status");
     if (ctrlStatus) {
@@ -463,7 +465,7 @@ export function createConnectivityController(opts = {}) {
         const charging = indicators.battery_charging;
         batPill.classList.toggle("charging", charging);
         batPill.classList.toggle("low", !charging && pct != null && pct <= 20);
-        batTxt.textContent = pct == null ? "—" : `${pct}%${charging ? " ⚡" : ""}`;
+        batTxt.textContent = pct == null ? "—" : `${pct}%`;
         batPill.title = `Batería: ${pct == null ? "—" : `${pct}%`}${charging ? " · Cargando" : ""}`;
         if (batIco) batIco.innerHTML = charging ? ICON_BATTERY_CHARGING : ICON_BATTERY;
       }
@@ -546,7 +548,7 @@ export function createConnectivityController(opts = {}) {
     if (d.battery_pct != null) {
       const bat = document.createElement("span");
       bat.className = "conn-battery tabular-nums";
-      bat.textContent = `🔋 ${d.battery_pct}%`;
+      bat.innerHTML = `<span class="conn-bat-ico" aria-hidden="true">${ICON_BATTERY}</span><span>${d.battery_pct}%</span>`;
       meta.appendChild(bat);
     }
 
@@ -842,7 +844,7 @@ export function createConnectivityController(opts = {}) {
     batTrack.appendChild(batFill);
     const batTxt = document.createElement("span");
     batTxt.className = "ctrl-bat-txt tabular-nums";
-    batTxt.textContent = pct == null ? "—" : `${pct}%${c.charging ? " ⚡" : ""}`;
+    batTxt.textContent = pct == null ? "—" : `${pct}%${c.charging ? " · Cargando" : ""}`;
     batRow.append(batTrack, batTxt);
 
     const actions = document.createElement("div");
@@ -929,6 +931,7 @@ export function createConnectivityController(opts = {}) {
     document.querySelectorAll("#view-system [data-sys-pane]").forEach((el) => {
       el.classList.toggle("hidden", el.dataset.sysPane !== valid);
     });
+    document.dispatchEvent(new CustomEvent("sane-sys-pane-changed", { detail: valid }));
     if (valid === "connectivity" && !suspended()) refreshAll();
   }
 
@@ -968,8 +971,15 @@ export function createConnectivityController(opts = {}) {
     controllersReturnFocus = null;
     if (restore) {
       requestAnimationFrame(() => {
-        const target = prev && prev.isConnected && isVisible(prev) ? prev : byId("ctrl-status");
-        if (target) focus(target);
+        const inTopbar = prev && prev.closest?.(".topbar");
+        const btnCtrl = byId("btn-controllers");
+        if (prev && prev.isConnected && !inTopbar && isVisible(prev)) {
+          focus(prev);
+        } else if (btnCtrl && isVisible(btnCtrl)) {
+          focus(btnCtrl);
+        } else if (typeof focusFallback === "function") {
+          focusFallback();
+        }
       });
     }
   }
