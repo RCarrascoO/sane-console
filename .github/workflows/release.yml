@@ -128,13 +128,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           PUB_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           SHA256=$(awk '{print $1}' dist-release/SHA256SUMS.txt)
           SIG=$(cat "dist-release/${TARBALL}.minisig")
-          NOTES=$(git tag -l --format='%(contents)' "$TAG" | head -c 500 || true)
+          NOTES=$(git tag -l --format='%(contents)' "$TAG" || true)
           if [[ -z "${NOTES// /}" ]]; then
-            NOTES=$(git log -1 --pretty=%s "$TAG" | head -c 500)
+            NOTES=$(git log -1 --pretty=%s "$TAG" || true)
           fi
+          NOTES="${NOTES:0:500}"
           URL="https://github.com/RCarrascoO/sane-console/releases/download/${TAG}/${TARBALL}"
 
           jq -n \
