@@ -848,8 +848,8 @@ export function createNavController(deps = {}) {
     if (pctEl) pctEl.textContent = `${pct}%`;
     const video = $("clip-video");
     if (video) {
-      video.volume = state.clipVolume;
-      video.muted = state.clipMuted;
+      if (Math.abs(video.volume - 1) > 0.005) video.volume = 1;
+      video.muted = muted;
     }
   }
 

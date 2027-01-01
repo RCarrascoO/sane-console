@@ -47,6 +47,33 @@ function syncActivityPill(state) {
 export function createClipsController({ state, sfx, nav }) {
   nav = nav || {};
 
+  let clipAudioCtx = null;
+  let clipSourceNode = null;
+  let clipGainNode = null;
+  let clipGainFailed = false;
+  let clipVolGuard = false;
+
+  function ensureClipGain(video) {
+    if (!video || clipGainFailed) return;
+    try {
+      if (!clipAudioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) {
+          clipGainFailed = true;
+          return;
+        }
+        clipAudioCtx = new AC();
+        clipSourceNode = clipAudioCtx.createMediaElementSource(video);
+        clipGainNode = clipAudioCtx.createGain();
+        clipSourceNode.connect(clipGainNode);
+        clipGainNode.connect(clipAudioCtx.destination);
+      }
+      if (clipAudioCtx.state === "suspended") clipAudioCtx.resume().catch(() => {});
+    } catch {
+      clipGainFailed = true;
+    }
+  }
+
   function renderSanerecStatus() {
     const r = state.rec || {};
     const notInstalled = !r.available && r.installed === false;
@@ -257,6 +284,7 @@ export function createClipsController({ state, sfx, nav }) {
 
   function renderClipVolume() {
     const muted = Boolean(state.clipMuted || state.clipVolume <= 0.001);
+    const gain = muted ? 0 : state.clipVolume;
     const pct = muted ? 0 : Math.round(state.clipVolume * 100);
     if ($("clip-vol-fill")) $("clip-vol-fill").style.width = `${pct}%`;
     if ($("clip-vol-pct")) $("clip-vol-pct").textContent = `${pct}%`;
@@ -268,8 +296,11 @@ export function createClipsController({ state, sfx, nav }) {
     }
     const video = $("clip-video");
     if (video) {
-      if (Math.abs(video.volume - state.clipVolume) > 0.005) video.volume = state.clipVolume;
-      if (video.muted !== state.clipMuted) video.muted = state.clipMuted;
+      clipVolGuard = true;
+      if (Math.abs(video.volume - 1) > 0.005) video.volume = 1;
+      if (video.muted !== muted) video.muted = muted;
+      clipVolGuard = false;
+      if (clipGainNode && clipAudioCtx) clipGainNode.gain.setValueAtTime(gain, clipAudioCtx.currentTime);
     }
   }
 
@@ -336,6 +367,8 @@ export function createClipsController({ state, sfx, nav }) {
         try { video.currentTime = Math.min(prevTime, video.duration || prevTime); } catch {}
       }, { once: true });
     }
+    ensureClipGain(video);
+    renderClipVolume();
     video.play().catch(() => {});
   }
 
@@ -442,7 +475,7 @@ export function createClipsController({ state, sfx, nav }) {
     );
     $("clip-btn-play")?.addEventListener("click", () => {
       const v = $("clip-video");
-      if (v.paused) { v.play().catch(() => {}); $("clip-btn-play").textContent = "Pausar"; }
+      if (v.paused) { ensureClipGain(v); renderClipVolume(); v.play().catch(() => {}); $("clip-btn-play").textContent = "Pausar"; }
       else { v.pause(); $("clip-btn-play").textContent = "Reproducir"; }
     });
     $("clip-btn-back5")?.addEventListener("click", () => { const v = $("clip-video"); v.currentTime = Math.max(0, v.currentTime - 5); });
@@ -453,10 +486,14 @@ export function createClipsController({ state, sfx, nav }) {
     $("clip-btn-variant")?.addEventListener("click", () => switchClipVariant());
     $("clip-video")?.addEventListener("volumechange", () => {
       const v = $("clip-video");
-      if (!v) return;
-      state.clipVolume = Math.max(0, Math.min(1, v.volume));
-      state.clipMuted = Boolean(v.muted);
-      try { localStorage.setItem("sane-clip-volume", String(state.clipVolume)); } catch {}
+      if (!v || clipVolGuard) return;
+      const muted = Boolean(v.muted);
+      if (state.clipMuted !== muted) state.clipMuted = muted;
+      if (Math.abs(v.volume - 1) > 0.005) {
+        clipVolGuard = true;
+        v.volume = 1;
+        clipVolGuard = false;
+      }
       renderClipVolume();
     });
     $("clip-btn-share")?.addEventListener("click", async () => {

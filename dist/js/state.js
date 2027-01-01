@@ -325,7 +325,7 @@ export const PREVIEW_EPIC = [
 const savedClipVol = (() => {
   try {
     const raw = parseFloat(localStorage.getItem("sane-clip-volume") || "");
-    if (Number.isFinite(raw)) return Math.max(0, Math.min(1, raw));
+    if (Number.isFinite(raw)) return Math.round(Math.max(0, Math.min(1, raw)) * 100) / 100;
   } catch {}
   return 0.85;
 })();
