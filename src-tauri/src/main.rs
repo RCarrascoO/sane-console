@@ -1833,6 +1833,7 @@ fn acquire_single_instance() -> Option<UnixListener> {
 }
 
 fn main() {
+    overlay::close_inherited_evdev_fds();
     let Some(instance_listener) = acquire_single_instance() else {
         return;
     };

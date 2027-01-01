@@ -438,14 +438,17 @@ where
                             .gamepads(&[gid])
                             .finish(&mut self.gilrs)
                         {
-                            Ok(effect) => match effect.play() {
-                                Ok(()) => {
-                                    self.active_effects
-                                        .push((now + Duration::from_millis(350), effect));
-                                    Ok(())
+                            Ok(effect) => {
+                                crate::overlay::mark_gilrs_evdev_fds_cloexec();
+                                match effect.play() {
+                                    Ok(()) => {
+                                        self.active_effects
+                                            .push((now + Duration::from_millis(350), effect));
+                                        Ok(())
+                                    }
+                                    Err(err) => Err(format!("Error al vibrar: {}", err)),
                                 }
-                                Err(err) => Err(format!("Error al vibrar: {}", err)),
-                            },
+                            }
                             Err(err) => Err(format!("Vibración no soportada: {}", err)),
                         }
                     }
@@ -493,6 +496,7 @@ where
         }
         match ev.event {
             EventType::Connected => {
+                crate::overlay::mark_gilrs_evdev_fds_cloexec();
                 self.refresh_controllers();
             }
             EventType::Disconnected => {
@@ -717,8 +721,19 @@ impl GamepadService {
         let spawned = thread::Builder::new()
             .name("gamepad-gilrs".to_string())
             .spawn(move || {
+                let before_epolls = crate::overlay::snapshot_epoll_fds();
                 let gilrs = match Gilrs::new() {
-                    Ok(gilrs) => gilrs,
+                    Ok(gilrs) => {
+                        let after_epolls = crate::overlay::snapshot_epoll_fds();
+                        if let Some(epoll_fd) =
+                            crate::overlay::find_new_epoll_fd(&before_epolls, &after_epolls)
+                        {
+                            crate::overlay::register_gilrs_epoll_fd(epoll_fd);
+                        } else {
+                            crate::overlay::mark_gilrs_evdev_fds_cloexec();
+                        }
+                        gilrs
+                    }
                     Err(err) => {
                         eprintln!("[gamepad] gilrs no disponible: {}", err);
                         (on_controllers)(Vec::new());

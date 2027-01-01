@@ -615,6 +615,7 @@ pub fn scan_dolphin_with_roots(
     install_kind: &str,
     exec_cmd: &str,
 ) -> Vec<GameEntry> {
+    let window_tracking = crate::modes::supports_window_tracking();
     let mut files_to_scan: Vec<PathBuf> = Vec::new();
 
     for ini_path in ini_paths {
@@ -695,13 +696,7 @@ pub fn scan_dolphin_with_roots(
                 vec!["-b".to_string(), "-e".to_string()],
             ),
         };
-        args.push(rom_path.clone());
-        args.push("-C".to_string());
-        args.push("Dolphin.Display.Fullscreen=True".to_string());
-        args.push("-C".to_string());
-        args.push("Dolphin.Display.BorderlessFullscreen=True".to_string());
-        args.push("-C".to_string());
-        args.push("Dolphin.Interface.ConfirmStop=False".to_string());
+        args.extend(dolphin_fullscreen_args(&rom_path, window_tracking));
         games.push(GameEntry {
             id,
             title,
@@ -726,6 +721,22 @@ pub fn scan_dolphin_with_roots(
             .cmp(&b.title.to_ascii_lowercase())
     });
     games
+}
+
+fn dolphin_fullscreen_args(rom_path: &str, window_tracking: bool) -> Vec<String> {
+    vec![
+        rom_path.to_string(),
+        "-C".to_string(),
+        if window_tracking {
+            "Dolphin.Display.Fullscreen=False".to_string()
+        } else {
+            "Dolphin.Display.Fullscreen=True".to_string()
+        },
+        "-C".to_string(),
+        "Graphics.Settings.BorderlessFullscreen=True".to_string(),
+        "-C".to_string(),
+        "Dolphin.Interface.ConfirmStop=False".to_string(),
+    ]
 }
 
 /// Escanea los ISOs configurados en `Dolphin.ini`.
@@ -1496,6 +1507,19 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    #[test]
+    fn dolphin_fullscreen_args_follow_window_tracking() {
+        let tracked = dolphin_fullscreen_args("/games/Mario.iso", true);
+        assert_eq!(tracked[1], "-C");
+        assert_eq!(tracked[2], "Dolphin.Display.Fullscreen=False");
+        assert_eq!(tracked[4], "Graphics.Settings.BorderlessFullscreen=True");
+        assert_eq!(tracked[6], "Dolphin.Interface.ConfirmStop=False");
+
+        let standalone = dolphin_fullscreen_args("/games/Mario.iso", false);
+        assert_eq!(standalone[2], "Dolphin.Display.Fullscreen=True");
+        assert_eq!(standalone[4], "Graphics.Settings.BorderlessFullscreen=True");
+    }
+
     fn temp_dir(tag: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1980,12 +2004,16 @@ ISOPath5 = /no/debe/salir
         assert_eq!(games[0].args[games[0].args.len() - 6], "-C");
         assert_eq!(
             games[0].args[games[0].args.len() - 5],
-            "Dolphin.Display.Fullscreen=True"
+            if crate::modes::supports_window_tracking() {
+                "Dolphin.Display.Fullscreen=False"
+            } else {
+                "Dolphin.Display.Fullscreen=True"
+            }
         );
         assert_eq!(games[0].args[games[0].args.len() - 4], "-C");
         assert_eq!(
             games[0].args[games[0].args.len() - 3],
-            "Dolphin.Display.BorderlessFullscreen=True"
+            "Graphics.Settings.BorderlessFullscreen=True"
         );
         assert_eq!(games[0].args[games[0].args.len() - 2], "-C");
         assert_eq!(

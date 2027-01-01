@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -9,6 +9,8 @@ const ACTION_PREFIX: &str = "SANE_QAM_ACTION:";
 const SFX_PREFIX: &str = "SANE_QAM_SFX:";
 const STATE_OPEN: &str = "SANE_QAM_STATE:OPEN";
 const STATE_CLOSED: &str = "SANE_QAM_STATE:CLOSED";
+
+static GILRS_EPOLL_FD: AtomicI32 = AtomicI32::new(-1);
 
 /// Controla el panel flotante `wlr-layer-shell` (Quickshell) que flota sobre los juegos
 /// y pausa el driver HID de Proton (`winedevice.exe`) mientras el panel está abierto.
@@ -36,7 +38,181 @@ fn parse_epoll_tfds(fdinfo: &str) -> Vec<i32> {
         .collect()
 }
 
+fn find_new_fd<T: Copy + PartialEq>(
+    before: &[T],
+    after: &[T],
+    mut accept: impl FnMut(T) -> bool,
+) -> Option<T> {
+    after
+        .iter()
+        .copied()
+        .find(|fd| !before.contains(fd) && accept(*fd))
+}
+
+pub fn find_new_epoll_fd(before: &[i32], after: &[i32]) -> Option<i32> {
+    find_new_fd(before, after, |fd| !evdev_tfds_for_epoll(fd).is_empty())
+}
+
+#[cfg(target_os = "linux")]
+pub fn snapshot_epoll_fds() -> Vec<i32> {
+    let Ok(entries) = std::fs::read_dir("/proc/self/fd") else {
+        return Vec::new();
+    };
+    let mut fds = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(fd) = entry.file_name().to_string_lossy().parse::<i32>() else {
+            continue;
+        };
+        if std::fs::read_link(entry.path()).ok().as_deref()
+            == Some(std::path::Path::new("anon_inode:[eventpoll]"))
+        {
+            fds.push(fd);
+        }
+    }
+    fds.sort_unstable();
+    fds
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn snapshot_epoll_fds() -> Vec<i32> {
+    Vec::new()
+}
+
+#[cfg(target_os = "linux")]
+fn evdev_tfds_for_epoll(epoll_fd: i32) -> Vec<i32> {
+    let Ok(fdinfo) = std::fs::read_to_string(format!("/proc/self/fdinfo/{epoll_fd}")) else {
+        return Vec::new();
+    };
+    let mut fds = Vec::new();
+    for fd in parse_epoll_tfds(&fdinfo) {
+        if std::fs::read_link(format!("/proc/self/fd/{fd}"))
+            .ok()
+            .is_some_and(|link| is_evdev_path(&link))
+        {
+            fds.push(fd);
+        }
+    }
+    fds.sort_unstable();
+    fds.dedup();
+    fds
+}
+
+#[cfg(not(target_os = "linux"))]
+fn evdev_tfds_for_epoll(_epoll_fd: i32) -> Vec<i32> {
+    Vec::new()
+}
+
+#[cfg(target_os = "linux")]
+fn set_fd_cloexec(fd: i32) {
+    const F_GETFD: i32 = 1;
+    const F_SETFD: i32 = 2;
+    const FD_CLOEXEC: i32 = 1;
+    extern "C" {
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    }
+    unsafe {
+        let flags = fcntl(fd, F_GETFD);
+        if flags < 0 || fcntl(fd, F_SETFD, flags | FD_CLOEXEC) < 0 {
+            eprintln!(
+                "[gamepad] no se pudo marcar CLOEXEC en fd {fd}: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn set_fd_cloexec(_fd: i32) {}
+
+pub fn mark_gilrs_evdev_fds_cloexec() {
+    let epoll_fd = GILRS_EPOLL_FD.load(Ordering::SeqCst);
+    if epoll_fd >= 0
+        && std::fs::read_link(format!("/proc/self/fd/{epoll_fd}"))
+            .ok()
+            .as_deref()
+            == Some(std::path::Path::new("anon_inode:[eventpoll]"))
+    {
+        set_fd_cloexec(epoll_fd);
+        for fd in evdev_tfds_for_epoll(epoll_fd) {
+            set_fd_cloexec(fd);
+        }
+    }
+
+    let Ok(entries) = std::fs::read_dir("/proc/self/fd") else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if std::fs::read_link(entry.path())
+            .ok()
+            .is_some_and(|link| is_evdev_path(&link))
+        {
+            if let Ok(fd) = entry.file_name().to_string_lossy().parse::<i32>() {
+                set_fd_cloexec(fd);
+            }
+        }
+    }
+}
+
+pub fn register_gilrs_epoll_fd(fd: i32) {
+    GILRS_EPOLL_FD.store(fd, Ordering::SeqCst);
+    mark_gilrs_evdev_fds_cloexec();
+}
+
+pub fn close_inherited_evdev_fds() {
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(entries) = std::fs::read_dir("/proc/self/fd") else {
+            return;
+        };
+        let mut epoll_fds = Vec::new();
+        let mut evdev_fds = Vec::new();
+        for entry in entries.flatten() {
+            let Ok(fd) = entry.file_name().to_string_lossy().parse::<i32>() else {
+                continue;
+            };
+            if fd <= 2 {
+                continue;
+            }
+            let Ok(link) = std::fs::read_link(entry.path()) else {
+                continue;
+            };
+            if link == std::path::Path::new("anon_inode:[eventpoll]")
+                && !evdev_tfds_for_epoll(fd).is_empty()
+            {
+                epoll_fds.push(fd);
+            } else if is_evdev_path(&link) {
+                evdev_fds.push(fd);
+            }
+        }
+
+        extern "C" {
+            fn close(fd: i32) -> i32;
+        }
+        epoll_fds.extend(evdev_fds);
+        epoll_fds.sort_unstable();
+        epoll_fds.dedup();
+        for fd in epoll_fds {
+            if unsafe { close(fd) } < 0 {
+                eprintln!(
+                    "[gamepad] no se pudo cerrar fd evdev heredado {fd}: {}",
+                    std::io::Error::last_os_error()
+                );
+            }
+        }
+    }
+}
+
 fn find_open_evdev_fds() -> Vec<i32> {
+    let epoll_fd = GILRS_EPOLL_FD.load(Ordering::SeqCst);
+    if epoll_fd >= 0
+        && std::fs::read_link(format!("/proc/self/fd/{epoll_fd}"))
+            .ok()
+            .as_deref()
+            == Some(std::path::Path::new("anon_inode:[eventpoll]"))
+    {
+        return evdev_tfds_for_epoll(epoll_fd);
+    }
+
     let Ok(entries) = std::fs::read_dir("/proc/self/fd") else {
         return Vec::new();
     };
@@ -51,19 +227,7 @@ fn find_open_evdev_fds() -> Vec<i32> {
         if link != std::path::Path::new("anon_inode:[eventpoll]") {
             continue;
         }
-        let Ok(fdinfo) =
-            std::fs::read_to_string(format!("/proc/self/fdinfo/{epoll_fd}"))
-        else {
-            continue;
-        };
-        for fd in parse_epoll_tfds(&fdinfo) {
-            let Ok(link) = std::fs::read_link(format!("/proc/self/fd/{fd}")) else {
-                continue;
-            };
-            if is_evdev_path(&link) {
-                fds.push(fd);
-            }
-        }
+        fds.extend(evdev_tfds_for_epoll(epoll_fd));
     }
     fds.sort_unstable();
     fds.dedup();
@@ -73,8 +237,10 @@ fn find_open_evdev_fds() -> Vec<i32> {
 #[cfg(target_os = "linux")]
 fn set_evdev_grab(fd: i32, grab: bool) -> bool {
     const EVIOCGRAB: u64 = 0x4004_4590;
-    extern "C" { fn ioctl(fd: i32, request: u64, ...) -> i32; }
-    unsafe { ioctl(fd, EVIOCGRAB, if grab { 1_usize } else { 0_usize }) == 0 }
+    extern "C" {
+        fn ioctl(fd: i32, request: u64, ...) -> i32;
+    }
+    unsafe { ioctl(fd, EVIOCGRAB, if grab { 1_i32 } else { 0_i32 }) == 0 }
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -470,6 +636,15 @@ tfd:        42 events: 80000019 data: 42 pos:0 ino:1234 sdev:12
 tfd:        7 events: 80000019 data: 7 pos:0 ino:5678 sdev:13
 ";
         assert_eq!(parse_epoll_tfds(fdinfo), vec![42, 7]);
+    }
+
+    #[test]
+    fn finds_new_epoll_fd_that_tracks_evdev() {
+        assert_eq!(
+            find_new_fd(&[42, 47, 52], &[42, 47, 52, 59, 61], |fd| fd == 61),
+            Some(61)
+        );
+        assert_eq!(find_new_fd(&[42, 47], &[42, 47, 59], |_| false), None);
     }
 
     #[test]
