@@ -685,6 +685,97 @@
 }
 
 /* ══ CONTROLLERS MODAL ═══════════════════════════════════════════════════ */
+.ctrl-pepomote-section {
+  min-width: 0;
+  margin-top: 0.55rem;
+  padding: 0.55rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-low);
+  overflow: hidden;
+}
+.ctrl-pm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.45rem;
+  color: var(--text);
+  font-size: 0.86rem;
+}
+.ctrl-pm-mode {
+  padding: 0.12rem 0.42rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-grape);
+  color: var(--lavender);
+  background: var(--surface-high);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+.ctrl-pm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.45rem;
+}
+.ctrl-pm-card {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.18rem 0.42rem;
+  align-items: center;
+  padding: 0.42rem;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-card);
+}
+.ctrl-pm-badge {
+  grid-row: span 2;
+  min-width: 2.1rem;
+  height: 1.55rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: var(--lavender);
+  color: var(--ink-on-accent);
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+.ctrl-pm-badge.is-nunchuk {
+  background: var(--coral-container);
+  color: var(--on-coral-container);
+  border: 1px solid var(--line-coral);
+}
+.ctrl-pm-name,
+.ctrl-pm-role,
+.ctrl-pm-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ctrl-pm-name { font-size: 0.78rem; }
+.ctrl-pm-role { grid-column: 2; color: var(--text-muted); font-size: 0.68rem; }
+.ctrl-pm-meta { grid-column: 1 / -1; color: var(--text-muted); font-size: 0.72rem; }
+.ov-ctrl-section-title {
+  grid-column: 1 / -1;
+  margin-top: 0.25rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+.ov-ctrl-card.is-mobile {
+  --slot-accent: var(--lavender);
+  border-style: dashed;
+}
+.ov-ctrl-card.is-nunchuk {
+  --slot-accent: var(--coral);
+  background: var(--coral-container);
+  color: var(--on-coral-container);
+}
+@media (max-width: 1360px) {
+  .ctrl-pm-grid { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+}
 .controllers-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

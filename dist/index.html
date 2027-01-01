@@ -492,6 +492,7 @@
               <div id="sys-pane-controllers" class="sys-pane hidden" data-sys-pane="controllers">
                 <h2>Mandos</h2>
                 <div id="sys-controllers-summary" class="sys-controllers-summary" aria-live="polite"></div>
+                <div id="sys-pepomote-summary" class="ctrl-pepomote-section hidden" aria-live="polite"></div>
                 <div class="head-actions">
                   <button id="btn-controllers" type="button" class="cta-primary">Abrir vista de mandos</button>
                   <button id="btn-sys-connect-bt-pad" type="button" class="cta-ghost">+ Conectar mando Bluetooth</button>
@@ -689,7 +690,7 @@
                     <h3>Carátulas automáticas</h3>
                     <strong id="art-status">GameTDB (Wii/GC): Activo · SteamGridDB: Sin clave</strong>
                   </div>
-                  <small class="clip-modal-meta">Wii y GameCube funcionan sin clave (GameTDB). Añade tu API key gratuita de steamgriddb.com para juegos manuales y fondos Hero.</small>
+                  <small class="clip-modal-meta">GameTDB y SteamGridDB público funcionan sin clave. Clave gratuita opcional en steamgriddb.com/profile/preferences/api.</small>
                   <div class="emu-dir-row">
                     <input id="sgdb-key-input" type="password" placeholder="API key de SteamGridDB (opcional)" autocomplete="off" />
                     <button id="btn-sgdb-osk" type="button" class="cta-ghost">Teclado</button>
@@ -1022,6 +1023,7 @@
           </button>
         </div>
         <div id="controllers-grid" class="controllers-grid" data-nav-zone="ctrl-grid" data-nav-layout="grid"></div>
+        <div id="controllers-pepomote" class="ctrl-pepomote-section hidden" aria-live="polite"></div>
         <div class="controllers-actions" data-nav-zone="ctrl-actions" data-nav-layout="row">
           <button id="btn-connect-bt-pad" type="button" class="cta-primary">+ Conectar mando Bluetooth</button>
           <button id="btn-open-pepomote" type="button" class="cta-ghost">Mando móvil (PepoMote)</button>
@@ -1058,7 +1060,9 @@
                 <button id="pm-mode-gamepad" type="button" class="cta-ghost" aria-pressed="true">Mando universal</button>
                 <button id="pm-mode-dolphin" type="button" class="cta-ghost" aria-pressed="false">Wii (Dolphin)</button>
               </div>
-              <button id="btn-pm-show-apk" type="button" class="cta-ghost">Instalar app móvil (QR)</button>
+              <div class="pm-apk-row" data-nav-zone="pm-apk" data-nav-layout="row">
+                <button id="btn-pm-show-apk" type="button" class="cta-ghost">Instalar app móvil (QR)</button>
+              </div>
             </div>
           </div>
         </div>
@@ -1069,7 +1073,9 @@
             <div class="pm-info">
               <p class="pm-apk-text">Descarga la app oficial desde <a href="https://github.com/PepoTechYT/PepoMote" target="_blank" rel="noopener noreferrer">github.com/PepoTechYT/PepoMote</a></p>
               <p class="pm-apk-note">Android: descarga PepoMote.apk desde Releases oficiales. iOS: disponible como .ipa vía SideStore / AltStore. App oficial de PepoTech (sin fork).</p>
-              <button id="btn-pm-back-pair" type="button" class="cta-primary">Volver al emparejamiento</button>
+              <div class="pm-apk-row" data-nav-zone="pm-apk-back" data-nav-layout="row">
+                <button id="btn-pm-back-pair" type="button" class="cta-primary">Volver al emparejamiento</button>
+              </div>
             </div>
           </div>
         </div>

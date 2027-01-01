@@ -2130,6 +2130,10 @@ body[data-profile="mobile"] .dl-installed-grid {
   border: 1px solid var(--border);
   background: var(--surface-low);
 }
+.pm-apk-row {
+  display: flex;
+  justify-content: flex-start;
+}
 .pm-player-slot {
   flex-shrink: 0;
   padding: 0.14rem 0.48rem;
@@ -2138,6 +2142,11 @@ body[data-profile="mobile"] .dl-installed-grid {
   color: var(--on-grape-container);
   font-size: 0.8rem;
   font-weight: 800;
+}
+.pm-player-slot.is-nunchuk {
+  background: var(--coral-container);
+  color: var(--on-coral-container);
+  border: 1px solid var(--line-coral);
 }
 .pm-player-name {
   flex: 1;

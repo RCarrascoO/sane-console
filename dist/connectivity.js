@@ -4,6 +4,7 @@
  * (Bluetooth + Wi-Fi + brillo), modal de contraseña Wi-Fi y pills de barra superior.
  * 100% navegable con mando (D-Pad/confirm/back) mediante activeRoot()/spatialCandidates() de app.js.
  */
+import { formatPepoMotePlayer } from "./js/views/pepomote.js";
 
 const SVG_ATTR = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"';
 const CTRL_SVG_ATTR = 'viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"';
@@ -191,6 +192,19 @@ export function createConnectivityController(opts = {}) {
   const switchTab = typeof setTab === "function" ? setTab : () => {};
   const suspended = typeof isSuspended === "function" ? isSuspended : () => false;
   const sound = sfx || {};
+  let pepomotePollTimer = null;
+
+  function pmPlayers() {
+    return Array.isArray(state?.pepomote?.players) ? state.pepomote.players : [];
+  }
+
+  function pmMode() {
+    return String(state?.pepomote?.mode || "");
+  }
+
+  function pmModeLabel() {
+    return pmMode().toLowerCase().includes("dolphin") ? "Wii (Dolphin)" : "Mando universal";
+  }
 
   if (state) {
     if (state.controllersModalOpen === undefined) state.controllersModalOpen = false;
@@ -399,22 +413,31 @@ export function createConnectivityController(opts = {}) {
     const ctrlStatus = byId("ctrl-status");
     const p1Pct = p1 && p1.battery_pct != null ? clampPct(p1.battery_pct) : null;
     const n = controllers.length;
+    const pmCount = pmPlayers().length;
     if (ctrlStatus) {
-      const base = n > 0 ? `${n} mando${n === 1 ? "" : "s"} conectado${n === 1 ? "" : "s"}` : "Sin mandos conectados";
+      const physical = n > 0 ? `${n} mando${n === 1 ? "" : "s"}` : "";
+      const mobile = pmCount > 0 ? `${pmCount} móvil${pmCount === 1 ? "" : "es"}` : "";
+      const base = [physical, mobile].filter(Boolean).join(" · ") || "Sin mandos";
       ctrlStatus.title = p1Pct != null ? `${base} · P1 ${p1Pct}%` : base;
     }
 
     const dockCtrlCount = byId("dock-ctrl-count");
     if (dockCtrlCount) {
-      dockCtrlCount.classList.toggle("hidden", n === 0);
-      dockCtrlCount.textContent = n > 0 ? String(n) : "";
+      const total = n + pmCount;
+      dockCtrlCount.classList.toggle("hidden", total === 0);
+      dockCtrlCount.textContent = total > 0 ? String(total) : "";
     }
 
     const ovCtrlPill = byId("ov-ctrl-pill");
     if (ovCtrlPill) {
-      ovCtrlPill.classList.toggle("hidden", n === 0);
-      if (n > 0) {
+      const total = n + pmCount;
+      ovCtrlPill.classList.toggle("hidden", total === 0);
+      if (n > 0 && pmCount > 0) {
+        ovCtrlPill.textContent = `${n} mando${n === 1 ? "" : "s"} · ${pmCount} móvil${pmCount === 1 ? "" : "es"}`;
+      } else if (n > 0) {
         ovCtrlPill.textContent = `${n === 1 ? "1 mando" : `${n} mandos`}${p1Pct != null ? ` · P1 ${p1Pct}%` : ""}`;
+      } else if (pmCount > 0) {
+        ovCtrlPill.textContent = `${pmCount} móvil${pmCount === 1 ? "" : "es"} (PepoMote)`;
       }
     }
 
@@ -893,21 +916,71 @@ export function createConnectivityController(opts = {}) {
     return slot;
   }
 
+  function renderPepoMoteSection(box) {
+    if (!box) return;
+    const players = pmPlayers();
+    box.innerHTML = "";
+    box.classList.toggle("hidden", players.length === 0);
+    if (players.length === 0) return;
+
+    const head = document.createElement("div");
+    head.className = "ctrl-pm-head";
+    const title = document.createElement("strong");
+    title.textContent = "Móviles · PepoMote";
+    const mode = document.createElement("span");
+    mode.className = "ctrl-pm-mode";
+    mode.textContent = pmModeLabel();
+    head.append(title, mode);
+
+    const grid = document.createElement("div");
+    grid.className = "ctrl-pm-grid";
+    players.forEach((player) => {
+      const p = player && typeof player === "object" ? player : {};
+      const format = formatPepoMotePlayer(p, pmMode(), players);
+      const card = document.createElement("div");
+      card.className = "ctrl-pm-card";
+
+      const badge = document.createElement("span");
+      badge.className = `ctrl-pm-badge tabular-nums${p.role === "nunchuk" ? " is-nunchuk" : ""}`;
+      badge.textContent = format.badge;
+
+      const name = document.createElement("strong");
+      name.className = "ctrl-pm-name";
+      name.textContent = p.name ? String(p.name) : "Móvil PepoMote";
+
+      const role = document.createElement("span");
+      role.className = "ctrl-pm-role";
+      role.textContent = format.roleLabel;
+
+      const meta = document.createElement("span");
+      meta.className = "ctrl-pm-meta tabular-nums";
+      const battery = p.battery_pct == null ? null : Math.max(0, Math.min(100, Math.round(Number(p.battery_pct))));
+      const rtt = p.rtt_ms == null ? null : Math.round(Number(p.rtt_ms));
+      meta.textContent = `${battery == null ? "—" : `${battery}%`} · ${rtt == null ? "—" : `${rtt} ms`}`;
+
+      card.append(badge, name, role, meta);
+      grid.appendChild(card);
+    });
+    box.append(head, grid);
+  }
+
   function renderControllersModal(force = false) {
     const open = Boolean(state?.controllersModalOpen);
-    const sig = `${open ? "1" : "0"}|${JSON.stringify(controllers)}`;
+    const sig = `${open ? "1" : "0"}|${JSON.stringify(controllers)}|${pmMode()}|${JSON.stringify(pmPlayers())}`;
     if (!force && sig === lastCtrlSig) return;
     lastCtrlSig = sig;
     if (!open) return;
     const meta = byId("controllers-meta");
     if (meta) {
-      meta.textContent = `${controllers.length} de 4 ranuras ocupadas · USB, Bluetooth y virtuales`;
+      const pmCount = pmPlayers().length;
+      meta.textContent = `${controllers.length} de 4 mandos físicos${pmCount ? ` · ${pmCount} móvil${pmCount === 1 ? "" : "es"} (PepoMote)` : " · USB y Bluetooth"}`;
     }
     const grid = byId("controllers-grid");
     if (!grid) return;
     const cap = captureFocus(grid);
     grid.innerHTML = "";
     for (let i = 0; i < 4; i++) grid.appendChild(buildControllerSlot(i, controllers[i]));
+    renderPepoMoteSection(byId("controllers-pepomote"));
     restoreFocus(grid, cap, [byId("btn-connect-bt-pad")]);
   }
 
@@ -940,6 +1013,7 @@ export function createConnectivityController(opts = {}) {
       slot.append(head, name, sub);
       box.appendChild(slot);
     }
+    renderPepoMoteSection(byId("sys-pepomote-summary"));
   }
 
   function renderAll(force = false) {
@@ -1016,6 +1090,18 @@ export function createConnectivityController(opts = {}) {
     modal.classList.remove("hidden");
     if (typeof sound.overlayOpen === "function") sound.overlayOpen();
     renderControllersModal(true);
+    if (isTauri) {
+      if (pepomotePollTimer != null) clearInterval(pepomotePollTimer);
+      const refreshPepoMote = async () => {
+        const res = await runTauri("pepomote_status", {}, true);
+        if (res && typeof res === "object") {
+          if (state) state.pepomote = res;
+          renderAll();
+        }
+      };
+      refreshPepoMote();
+      pepomotePollTimer = setInterval(refreshPepoMote, 1500);
+    }
     if (!suspended()) refreshAll();
     requestAnimationFrame(() => {
       const grid = byId("controllers-grid");
@@ -1026,6 +1112,10 @@ export function createConnectivityController(opts = {}) {
   }
 
   function closeControllersModal(restore = true) {
+    if (pepomotePollTimer != null) {
+      clearInterval(pepomotePollTimer);
+      pepomotePollTimer = null;
+    }
     if (!state?.controllersModalOpen) return;
     state.controllersModalOpen = false;
     byId("controllers-modal")?.classList.add("hidden");

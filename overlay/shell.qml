@@ -64,6 +64,8 @@ ShellRoot {
     property int activeTab: 0 // 0=Rápido, 1=Mandos, 2=Media, 3=Energía
     property string clockText: ""
     property string selectedActionId: "resume"
+    property string pepomoteMode: ""
+    property var pepomotePlayers: []
 
     readonly property var tabNames: ["Rápido", "Mandos", "Media", "Energía"]
 
@@ -190,6 +192,8 @@ ShellRoot {
 
             // Nuevos campos
             if (Array.isArray(s.controllers)) root.controllers = s.controllers;
+            if (typeof s.pepomoteMode === "string") root.pepomoteMode = s.pepomoteMode;
+            if (Array.isArray(s.pepomotePlayers)) root.pepomotePlayers = s.pepomotePlayers;
             if (typeof s.batteryAvailable === "boolean") root.batteryAvailable = s.batteryAvailable;
             if (typeof s.batteryPct === "number") root.batteryPct = Math.round(s.batteryPct);
             if (typeof s.batteryCharging === "boolean") root.batteryCharging = s.batteryCharging;
@@ -587,7 +591,7 @@ ShellRoot {
 
                         // Pill de mandos conectados
                         Rectangle {
-                            visible: root.controllers.length > 0
+                            visible: root.controllers.length > 0 || (Array.isArray(root.pepomotePlayers) && root.pepomotePlayers.length > 0)
                             color: "#1E1C24"
                             border.color: "#2E2A38"
                             border.width: 1
@@ -598,9 +602,18 @@ ShellRoot {
                                 id: ctrlPillTxt
                                 anchors.centerIn: parent
                                 property var cList: Array.isArray(root.controllers) ? root.controllers : []
+                                property var pmList: Array.isArray(root.pepomotePlayers) ? root.pepomotePlayers : []
                                 property var p1: cList.length > 0 ? cList[0] : null
                                 property string battStr: (p1 && typeof p1.batteryPct === "number") ? (" · P1 " + Math.round(p1.batteryPct) + "%") : ""
-                                text: (cList.length === 1 ? "1 mando" : (cList.length + " mandos")) + battStr
+                                text: {
+                                    if (cList.length > 0 && pmList.length > 0) {
+                                        return (cList.length === 1 ? "1 mando" : cList.length + " mandos") + " · " +
+                                               (pmList.length === 1 ? "1 móvil" : pmList.length + " móviles");
+                                    }
+                                    if (cList.length > 0) return (cList.length === 1 ? "1 mando" : cList.length + " mandos") + battStr;
+                                    if (pmList.length > 0) return pmList.length === 1 ? "1 móvil" : pmList.length + " móviles";
+                                    return "";
+                                }
                                 color: "#C9A9F0"
                                 font.pixelSize: 10
                                 font.bold: true
@@ -949,6 +962,93 @@ ShellRoot {
                                                 text: "USB o Bluetooth"
                                                 color: "#9A93A7"
                                                 font.pixelSize: 11
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            ColumnLayout {
+                                visible: Array.isArray(root.pepomotePlayers) && root.pepomotePlayers.length > 0
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Layout.topMargin: 4
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text {
+                                        text: "Móviles · PepoMote"
+                                        color: "#B8B1C4"
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    Text {
+                                        text: root.pepomoteMode.toLowerCase().includes("dolphin") ? "Wii (Dolphin)" : "Mando universal"
+                                        color: "#C9A9F0"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                    }
+                                }
+
+                                Repeater {
+                                    model: root.pepomotePlayers
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        required property int index
+                                        property bool isNunchuk: modelData && modelData.role === "nunchuk"
+                                        property string badgeText: (modelData && modelData.badge) ? String(modelData.badge) : (isNunchuk ? "NC" : ("M" + (index + 1)))
+                                        property string roleText: (modelData && modelData.roleLabel) ? String(modelData.roleLabel) : (isNunchuk ? "Nunchuk" : "Móvil PepoMote")
+                                        property var battRaw: (modelData && modelData.batteryPct != null) ? modelData.batteryPct : (modelData ? modelData.battery_pct : null)
+                                        property var rttRaw: (modelData && modelData.rttMs != null) ? modelData.rttMs : (modelData ? modelData.rtt_ms : null)
+                                        Layout.fillWidth: true
+                                        implicitHeight: 58
+                                        radius: 10
+                                        color: isNunchuk ? "#3C252A" : "#1E1C24"
+                                        border.color: isNunchuk ? "#E56B7388" : "#2E2A38"
+                                        border.width: 1
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.margins: 9
+                                            spacing: 8
+                                            Rectangle {
+                                                width: 36
+                                                height: 28
+                                                radius: 14
+                                                color: isNunchuk ? "#E56B73" : "#C9A9F0"
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: badgeText
+                                                    color: "#1B1722"
+                                                    font.pixelSize: 11
+                                                    font.bold: true
+                                                }
+                                            }
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 2
+                                                Text {
+                                                    text: modelData.name ? String(modelData.name) : "Móvil PepoMote"
+                                                    color: "#F2EDE4"
+                                                    font.pixelSize: 12
+                                                    font.bold: true
+                                                    elide: Text.ElideRight
+                                                    Layout.fillWidth: true
+                                                }
+                                                Text {
+                                                    text: roleText
+                                                    color: isNunchuk ? "#FDE0E3" : "#B8B1C4"
+                                                    font.pixelSize: 10
+                                                    elide: Text.ElideRight
+                                                    Layout.fillWidth: true
+                                                }
+                                            }
+                                            Text {
+                                                text: (battRaw == null || Number(battRaw) <= 0 ? "—" : Math.round(Number(battRaw)) + "%") +
+                                                      (rttRaw == null ? "" : (" · " + Math.round(Number(rttRaw)) + " ms"))
+                                                color: "#B8B1C4"
+                                                font.pixelSize: 10
                                             }
                                         }
                                     }

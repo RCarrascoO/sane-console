@@ -116,6 +116,10 @@ views.pepomote = createPepoMoteView({
   nav,
   onPrelaunchReady: (g) => views.games.launchGameDirect(g, "use"),
   onPrelaunchPhysical: (g) => views.games.launchGameDirect(g, "physical"),
+  onStatusChange: () => {
+    renderControllers();
+    views.overlay.renderOverlayControllers?.();
+  },
 });
 views.overlay = createOverlayController({
   state, sfx, nav, getViews: () => views,
@@ -326,6 +330,13 @@ function bindTauriEvents() {
     renderControllers();
   });
 
+  listen("pepomote-changed", ({ payload }) => {
+    state.pepomote = payload || null;
+    renderControllers();
+    views.overlay.renderOverlayControllers?.();
+    if (state.pepomoteModalOpen) views.pepomote.render?.(payload);
+  });
+
   listen("open-pepomote-modal", () => {
     views.pepomote?.open?.();
   });
@@ -480,7 +491,7 @@ async function init() {
   bindTauriEvents();
 
   if (isTauri) {
-    const [st, games, media, sf, protons, rec, vk, upd, appUpd, pmPrefs, dolphinEasy, artwork] = await Promise.all([
+    const [st, games, media, sf, protons, rec, vk, upd, appUpd, pmPrefs, dolphinEasy, artwork, pepomote] = await Promise.all([
       call("get_state"),
       call("list_games"),
       call("list_media_apps"),
@@ -493,6 +504,7 @@ async function init() {
       call("pepomote_get_game_prefs"),
       call("dolphin_easy_status"),
       call("artwork_status"),
+      call("pepomote_status"),
     ]);
     if (Array.isArray(protons) && protons.length > 0) state.protonTools = protons;
     if (st) {
@@ -509,6 +521,7 @@ async function init() {
     if (upd) state.updates = upd;
     if (appUpd) state.appUpdate = appUpd;
     if (pmPrefs && typeof pmPrefs === "object") state.pepomotePrefs = pmPrefs;
+    if (pepomote && typeof pepomote === "object") state.pepomote = pepomote;
     if (dolphinEasy && typeof dolphinEasy === "object") state.dolphinEasy = dolphinEasy;
     if (artwork && typeof artwork === "object") state.artwork = artwork;
     call("artwork_fetch_missing", { force: false });

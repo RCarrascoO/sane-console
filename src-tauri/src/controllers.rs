@@ -23,7 +23,6 @@ pub fn enrich_controllers(list: &mut [GamepadInfo]) {
         Path::new("/sys/class/input"),
         Path::new("/sys/class/power_supply"),
     );
-    let _ = crate::pepomote::enrich_controllers_sync(list);
 }
 
 pub fn enrich_from_roots(list: &mut [GamepadInfo], input_root: &Path, power_root: &Path) {
@@ -75,8 +74,13 @@ pub fn enrich_from_roots(list: &mut [GamepadInfo], input_root: &Path, power_root
 
             for gp in list.iter_mut() {
                 let name_matches = gp.name.eq_ignore_ascii_case(dev_name)
-                    || gp.name.to_ascii_lowercase().contains(&dev_name.to_ascii_lowercase())
-                    || dev_name.to_ascii_lowercase().contains(&gp.name.to_ascii_lowercase());
+                    || gp
+                        .name
+                        .to_ascii_lowercase()
+                        .contains(&dev_name.to_ascii_lowercase())
+                    || dev_name
+                        .to_ascii_lowercase()
+                        .contains(&gp.name.to_ascii_lowercase());
                 if !name_matches {
                     continue;
                 }
@@ -98,8 +102,7 @@ pub fn enrich_from_roots(list: &mut [GamepadInfo], input_root: &Path, power_root
                     if let Ok(ps_entries) = fs::read_dir(&candidate_dir) {
                         for pse in ps_entries.flatten() {
                             let ps_name = pse.file_name().to_string_lossy().to_string();
-                            if let Some(ps) =
-                                power_supplies.iter().find(|p| p.dir_name == ps_name)
+                            if let Some(ps) = power_supplies.iter().find(|p| p.dir_name == ps_name)
                             {
                                 matched = Some(ps);
                                 break;

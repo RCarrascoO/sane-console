@@ -97,20 +97,6 @@ async fn cfg_snapshot(state: &AppState) -> AppConfig {
     state.cfg.read().await.clone()
 }
 
-fn sync_pepomote_controllers(
-    app: &AppHandle,
-    state: &AppState,
-    players: &[crate::types::PepoMotePlayer],
-) {
-    if let Ok(mut guard) = state.controllers.lock() {
-        if pepomote::enrich_controllers_from_players(&mut guard, players) {
-            let snapshot = guard.clone();
-            drop(guard);
-            let _ = app.emit("controllers-changed", snapshot);
-        }
-    }
-}
-
 async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String {
     let cfg = cfg_snapshot(state).await;
     let current_session = state.sessions.current().await;
@@ -130,12 +116,28 @@ async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String 
         },
     };
     let profile = *state.profile.lock().await;
-    let mut ctrl_list: Vec<GamepadInfo> = state
+    let ctrl_list: Vec<GamepadInfo> = state
         .controllers
         .lock()
         .map(|c| c.clone())
         .unwrap_or_default();
-    let _ = pepomote::enrich_controllers_sync(&mut ctrl_list);
+    let (pm_mode, pm_players) = pepomote::quick_status_sync();
+    let pepomote_players: Vec<serde_json::Value> = pm_players
+        .iter()
+        .map(|p| {
+            let (badge, role_label) = pepomote::format_player_role_es(p, &pm_mode, &pm_players);
+            serde_json::json!({
+                "slot": p.slot,
+                "badge": badge,
+                "name": p.name,
+                "roleLabel": role_label,
+                "batteryPct": p.battery_pct,
+                "rttMs": p.rtt_ms.map(|r| r.round() as i64),
+                "role": p.role,
+                "ownNunchuk": p.own_nunchuk,
+            })
+        })
+        .collect();
     let controllers: Vec<serde_json::Value> = ctrl_list
         .iter()
         .take(4)
@@ -208,6 +210,8 @@ async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String 
         "vesktopMute": vs.self_mute,
         "vesktopDeaf": vs.self_deaf,
         "controllers": controllers,
+        "pepomoteMode": pm_mode,
+        "pepomotePlayers": pepomote_players,
         "batteryAvailable": ind.battery_available,
         "batteryPct": ind.battery_pct.unwrap_or(0),
         "batteryCharging": ind.battery_charging,
@@ -249,10 +253,7 @@ async fn run_capture_clip_flow(app: AppHandle) {
                 }
                 _ => "Clip guardado".to_string(),
             };
-            state
-                .qam
-                .show_toast(&toast_title, file_name, "saved")
-                .await;
+            state.qam.show_toast(&toast_title, file_name, "saved").await;
             let _ = app.emit(
                 "capture-toast",
                 CaptureToastPayload {
@@ -264,7 +265,10 @@ async fn run_capture_clip_flow(app: AppHandle) {
             let _ = app.emit("sanerec-changed", &res.status);
         }
         Err(err) => {
-            state.qam.show_toast("Error al guardar clip", &err, "error").await;
+            state
+                .qam
+                .show_toast("Error al guardar clip", &err, "error")
+                .await;
             let _ = app.emit(
                 "capture-toast",
                 CaptureToastPayload {
@@ -390,9 +394,8 @@ async fn handle_qam_action(app: AppHandle, action: String) {
         "vesktop-focus" => {
             state.qam.close_panel().await;
             state.overlay_active.store(false, Ordering::SeqCst);
-            let _ =
-                vesktop::run_action(&cfg.paths.vesktop_bin, "focus_vesktop", None, None, None)
-                    .await;
+            let _ = vesktop::run_action(&cfg.paths.vesktop_bin, "focus_vesktop", None, None, None)
+                .await;
         }
         "sf-toggle" => {
             if let Ok(np) = spotifast::run_command_with_config(
@@ -607,12 +610,11 @@ impl AppState {
         let mode = *self.mode.lock().await;
         let profile = *self.profile.lock().await;
         let inhibit_active = self.inhibit.lock().await.is_active();
-        let mut controllers: Vec<GamepadInfo> = self
+        let controllers: Vec<GamepadInfo> = self
             .controllers
             .lock()
             .map(|c| c.clone())
             .unwrap_or_default();
-        let _ = pepomote::enrich_controllers_sync(&mut controllers);
         let active_session = match self.sessions.current().await {
             Some(s) => Some(s),
             None => modes::detect_live_game_session().await,
@@ -773,7 +775,10 @@ async fn list_epic_catalog(
     state: State<'_, AppState>,
     query: String,
 ) -> Result<Vec<downloads::EpicCatalogItem>, String> {
-    Ok(downloads::list_epic_catalog(&query, &cfg_snapshot(&state).await))
+    Ok(downloads::list_epic_catalog(
+        &query,
+        &cfg_snapshot(&state).await,
+    ))
 }
 
 #[tauri::command]
@@ -1046,10 +1051,7 @@ async fn vesktop_deactivate_bridge(app: AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn vesktop_share_clip(
-    state: State<'_, AppState>,
-    path: String,
-) -> Result<String, String> {
+async fn vesktop_share_clip(state: State<'_, AppState>, path: String) -> Result<String, String> {
     let bin = cfg_snapshot(&state).await.paths.vesktop_bin;
     vesktop::share_clip_to_vesktop(&path, &bin).await
 }
@@ -1152,7 +1154,9 @@ async fn launch_game(
                 let _ = app_exit.emit("session-changed", Option::<ActiveSession>::None);
                 tauri::async_runtime::spawn(async move {
                     if is_dolphin && pepomote::get_status(&pm_bin_exit).await.running {
-                        let _ = pepomote::set_mode(&pm_bin_exit, "gamepad").await;
+                        if let Ok(st) = pepomote::set_mode(&pm_bin_exit, "gamepad").await {
+                            let _ = app_exit.emit("pepomote-changed", &st);
+                        }
                     }
                     let _ = modes::focus_console().await;
                 });
@@ -1203,7 +1207,10 @@ async fn launch_game(
         },
     ));
     if let Err(e) = library::record_game_played(&game.id) {
-        eprintln!("[library] no se pudo guardar juego reciente {}: {e}", game.id);
+        eprintln!(
+            "[library] no se pudo guardar juego reciente {}: {e}",
+            game.id
+        );
     }
     let _ = app.emit("session-changed", Some(&session));
     Ok(session)
@@ -1273,14 +1280,9 @@ async fn launch_pepomote(state: State<'_, AppState>) -> Result<PepoMoteStatus, S
 }
 
 #[tauri::command]
-async fn pepomote_status(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<PepoMoteStatus, String> {
+async fn pepomote_status(state: State<'_, AppState>) -> Result<PepoMoteStatus, String> {
     let bin = cfg_snapshot(&state).await.paths.pepomote_bin;
-    let st = pepomote::get_status(&bin).await;
-    sync_pepomote_controllers(&app, &state, &st.players);
-    Ok(st)
+    Ok(pepomote::get_status(&bin).await)
 }
 
 #[tauri::command]
@@ -1291,13 +1293,17 @@ async fn pepomote_start(
     let bin = cfg_snapshot(&state).await.paths.pepomote_bin;
     pepomote::ensure_running(&bin).await?;
     let st = pepomote::get_status(&bin).await;
-    sync_pepomote_controllers(&app, &state, &st.players);
+    let _ = app.emit("pepomote-changed", &st);
     Ok(st)
 }
 
 #[tauri::command]
-async fn pepomote_stop() -> Result<(), String> {
-    pepomote::stop_sidecar().await
+async fn pepomote_stop(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    pepomote::stop_sidecar().await?;
+    let bin = cfg_snapshot(&state).await.paths.pepomote_bin;
+    let st = pepomote::get_status(&bin).await;
+    let _ = app.emit("pepomote-changed", &st);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1308,7 +1314,7 @@ async fn pepomote_set_mode(
 ) -> Result<PepoMoteStatus, String> {
     let bin = cfg_snapshot(&state).await.paths.pepomote_bin;
     let st = pepomote::set_mode(&bin, &mode).await?;
-    sync_pepomote_controllers(&app, &state, &st.players);
+    let _ = app.emit("pepomote-changed", &st);
     Ok(st)
 }
 
@@ -1428,13 +1434,24 @@ async fn close_active_session(app: AppHandle, state: State<'_, AppState>) -> Res
     state.overlay_active.store(false, Ordering::SeqCst);
     state.gamepad_muted.store(false, Ordering::SeqCst);
     let _ = modes::close_game_window().await;
-    state.sessions.close_active(Arc::clone(&state.cursor)).await?;
+    state
+        .sessions
+        .close_active(Arc::clone(&state.cursor))
+        .await?;
     let pm_bin = cfg_snapshot(&state).await.paths.pepomote_bin;
     if pepomote::get_status(&pm_bin).await.running {
-        let _ = pepomote::set_mode(&pm_bin, "gamepad").await;
+        if let Ok(st) = pepomote::set_mode(&pm_bin, "gamepad").await {
+            let _ = app.emit("pepomote-changed", &st);
+        }
     }
     let _ = app.emit("session-changed", Option::<ActiveSession>::None);
-    let _ = app.emit("launch-status", LaunchStatusPayload { phase: "closed", app_id: "" });
+    let _ = app.emit(
+        "launch-status",
+        LaunchStatusPayload {
+            phase: "closed",
+            app_id: "",
+        },
+    );
     let _ = modes::focus_console().await;
     Ok(())
 }
@@ -1704,10 +1721,7 @@ async fn add_custom_game(
 }
 
 #[tauri::command]
-async fn remove_custom_game(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<AppConfig, String> {
+async fn remove_custom_game(state: State<'_, AppState>, id: String) -> Result<AppConfig, String> {
     let current = cfg_snapshot(&state).await;
     let next = system_extras::remove_custom_game(&current, &id)?;
     config::save_config(&next)?;
@@ -1748,7 +1762,14 @@ async fn app_update_install(app: AppHandle, state: State<'_, AppState>) -> Resul
 
     let exe_str = exe_path.to_string_lossy().into_owned();
     let spawned = std::process::Command::new("setsid")
-        .args(["-f", "/bin/sh", "-c", "sleep 0.6; exec \"$1\"", "_", &exe_str])
+        .args([
+            "-f",
+            "/bin/sh",
+            "-c",
+            "sleep 0.6; exec \"$1\"",
+            "_",
+            &exe_str,
+        ])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -1919,7 +1940,8 @@ fn main() {
                             if let Some(live) = live {
                                 let state = ah.state::<AppState>();
                                 if q.is_available() {
-                                    let json = build_qam_json(&state, Some(live.title.clone())).await;
+                                    let json =
+                                        build_qam_json(&state, Some(live.title.clone())).await;
                                     if q.open_panel(&json).await {
                                         ov.store(true, Ordering::SeqCst);
                                         mu.store(true, Ordering::SeqCst);
@@ -2037,9 +2059,7 @@ fn main() {
                         if qam_open || !overlay_open {
                             state.gamepad_muted.store(true, Ordering::SeqCst);
                         }
-                    } else if !overlay_open
-                        && !qam_open
-                        && state.sessions.current().await.is_none()
+                    } else if !overlay_open && !qam_open && state.sessions.current().await.is_none()
                     {
                         state.gamepad_muted.store(false, Ordering::SeqCst);
                     }

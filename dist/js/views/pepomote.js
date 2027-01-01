@@ -5,7 +5,29 @@
 
 import { $, call as ipcCall, toast as ipcToast } from "../ipc.js";
 
-export function createPepoMoteView({ state, call, toast, sfx, nav, onPrelaunchReady, onPrelaunchPhysical }) {
+export function formatPepoMotePlayer(player, mode, allPlayers) {
+  const list = Array.isArray(allPlayers) ? allPlayers : [];
+  const wiimotes = list.filter((p) => p && p.role !== "nunchuk").sort((a, b) => (Number(a.slot) || 0) - (Number(b.slot) || 0));
+  const nunchuks = list.filter((p) => p && p.role === "nunchuk").sort((a, b) => (Number(b.slot) || 0) - (Number(a.slot) || 0));
+  const rawMode = String(mode || "").toLowerCase();
+  const isNunchuk = player?.role === "nunchuk";
+  if (rawMode === "gamepad") {
+    if (isNunchuk) return { badge: "NC", roleLabel: "Nunchuk (solo Wii)" };
+    const i = Math.max(0, wiimotes.findIndex((p) => Number(p.slot) === Number(player?.slot)));
+    return { badge: `M${i + 1}`, roleLabel: "Mando universal" };
+  }
+  if (isNunchuk) {
+    const k = nunchuks.findIndex((p) => Number(p.slot) === Number(player?.slot));
+    if (k >= 0 && k < wiimotes.length) return { badge: `NC${k + 1}`, roleLabel: `Nunchuk de J${k + 1}` };
+    return { badge: "NC", roleLabel: "Nunchuk (esperando Wiimote)" };
+  }
+  const i = Math.max(0, wiimotes.findIndex((p) => Number(p.slot) === Number(player?.slot)));
+  if (player?.own_nunchuk) return { badge: `J${i + 1}`, roleLabel: "Wiimote + Nunchuk" };
+  if (i < nunchuks.length) return { badge: `J${i + 1}`, roleLabel: "Wiimote (con Nunchuk móvil)" };
+  return { badge: `J${i + 1}`, roleLabel: "Wiimote" };
+}
+
+export function createPepoMoteView({ state, call, toast, sfx, nav, onPrelaunchReady, onPrelaunchPhysical, onStatusChange }) {
   const invokeCall = typeof call === "function" ? call : ipcCall;
   const notify = typeof toast === "function" ? toast : ipcToast;
 
@@ -125,12 +147,13 @@ export function createPepoMoteView({ state, call, toast, sfx, nav, onPrelaunchRe
           const p = player && typeof player === "object" ? player : {};
           const slotNum = Number(p.slot);
           const slot = Number.isFinite(slotNum) && slotNum >= 0 ? Math.floor(slotNum) : index;
+          const format = formatPepoMotePlayer(p, s.mode, players);
           const row = document.createElement("div");
           row.className = "pm-player-row";
 
           const badge = document.createElement("span");
-          badge.className = "pm-player-slot tabular-nums";
-          badge.textContent = `P${slot + 1}`;
+          badge.className = `pm-player-slot tabular-nums${p.role === "nunchuk" ? " is-nunchuk" : ""}`;
+          badge.textContent = format.badge;
 
           const name = document.createElement("span");
           name.className = "pm-player-name";
@@ -139,7 +162,7 @@ export function createPepoMoteView({ state, call, toast, sfx, nav, onPrelaunchRe
           const metaParts = [];
           if (p.battery_pct != null && p.battery_pct !== "") metaParts.push(`${p.battery_pct}%`);
           if (p.rtt_ms != null && p.rtt_ms !== "") metaParts.push(`${Math.round(Number(p.rtt_ms))} ms`);
-          if (p.role) metaParts.push(String(p.role));
+          metaParts.unshift(format.roleLabel);
           const meta = document.createElement("small");
           meta.className = "pm-player-meta tabular-nums";
           meta.textContent = metaParts.join(" · ");
@@ -177,7 +200,9 @@ export function createPepoMoteView({ state, call, toast, sfx, nav, onPrelaunchRe
     try {
       const res = await invokeCall("pepomote_status");
       if (res && typeof res === "object") {
+        if (state) state.pepomote = res;
         render(res);
+        onStatusChange?.(res);
         return res;
       }
       return null;
@@ -271,7 +296,9 @@ export function createPepoMoteView({ state, call, toast, sfx, nav, onPrelaunchRe
       res = null;
     }
     if (res && typeof res === "object") {
+      if (state) state.pepomote = res;
       render(res);
+      onStatusChange?.(res);
       readyIfPrelaunch(res);
       if (typeof res.message === "string" && res.message) notify?.(res.message);
     }

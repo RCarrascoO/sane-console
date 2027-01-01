@@ -2,6 +2,7 @@
  * sane-console - Overlay (drawer derecho 4 pestañas, paridad con overlay/shell.qml)
  */
 import { $, call, invoke, isTauri, toast } from "../ipc.js";
+import { formatPepoMotePlayer } from "./pepomote.js";
 
 const OV_TABS = ["quick", "controllers", "media", "power"];
 
@@ -96,51 +97,79 @@ export function createOverlayController({
     const box = $("ov-controllers-list");
     if (!box) return;
     const list = Array.isArray(state.controllers) ? state.controllers : [];
+    const players = Array.isArray(state.pepomote?.players) ? state.pepomote.players : [];
     box.innerHTML = "";
-    if (!list.length) {
+    if (!list.length && !players.length) {
       const empty = document.createElement("div");
       empty.className = "conn-empty";
       empty.textContent = "Sin mandos conectados — conecta por USB o Bluetooth";
       box.appendChild(empty);
-      return;
+    } else {
+      for (let i = 0; i < Math.min(4, list.length); i++) {
+        const c = list[i];
+        const connRaw = String(c.connection || "").toLowerCase();
+        const conn = connRaw === "usb" ? "USB" : connRaw === "bluetooth" ? "BT" : connRaw === "virtual" ? "Virtual" : "—";
+        const pct = c.battery_pct == null ? null : Math.max(0, Math.min(100, Math.round(c.battery_pct)));
+        const card = document.createElement("div");
+        card.className = `ov-ctrl-card p${i + 1}`;
+        const head = document.createElement("div");
+        head.className = "ctrl-slot-head";
+        const badge = document.createElement("span");
+        badge.className = "ctrl-player-badge";
+        badge.textContent = `P${i + 1}`;
+        const connEl = document.createElement("span");
+        connEl.className = "ctrl-conn-badge";
+        connEl.textContent = conn;
+        head.append(badge, connEl);
+
+        const name = document.createElement("strong");
+        name.className = "ov-ctrl-name";
+        name.textContent = c.name || `Mando P${i + 1}`;
+
+        const foot = document.createElement("div");
+        foot.className = "ov-ctrl-foot";
+        const bat = document.createElement("span");
+        bat.className = "ov-ctrl-bat tabular-nums";
+        bat.textContent = pct == null ? (conn === "USB" ? "USB · Conectado" : "Conectado") : `${pct}%${c.charging ? " · Cargando" : ""}`;
+        const idBtn = document.createElement("button");
+        idBtn.type = "button";
+        idBtn.className = "ov-item ov-ctrl-id-btn";
+        idBtn.dataset.ov = `identify-p${i}`;
+        idBtn.textContent = "Identificar";
+        idBtn.addEventListener("click", () => connectivity()?.identifyControllerByIndex?.(i));
+        foot.append(bat, idBtn);
+        card.append(head, name, foot);
+        box.appendChild(card);
+      }
     }
-    for (let i = 0; i < Math.min(4, list.length); i++) {
-      const c = list[i];
-      const connRaw = String(c.connection || "").toLowerCase();
-      const conn = connRaw === "usb" ? "USB" : connRaw === "bluetooth" ? "BT" : connRaw === "virtual" ? "Virtual" : "—";
-      const pct = c.battery_pct == null ? null : Math.max(0, Math.min(100, Math.round(c.battery_pct)));
-      const card = document.createElement("div");
-      card.className = `ov-ctrl-card p${i + 1}`;
-      const head = document.createElement("div");
-      head.className = "ctrl-slot-head";
-      const badge = document.createElement("span");
-      badge.className = "ctrl-player-badge";
-      badge.textContent = `P${i + 1}`;
-      const connEl = document.createElement("span");
-      connEl.className = "ctrl-conn-badge";
-      connEl.textContent = conn;
-      head.append(badge, connEl);
 
-      const name = document.createElement("strong");
-      name.className = "ov-ctrl-name";
-      name.textContent = c.name || `Mando P${i + 1}`;
-
-      const foot = document.createElement("div");
-      foot.className = "ov-ctrl-foot";
-      const bat = document.createElement("span");
-      bat.className = "ov-ctrl-bat tabular-nums";
-      bat.textContent = pct == null ? (conn === "USB" ? "USB · Conectado" : "Conectado") : `${pct}%${c.charging ? " · Cargando" : ""}`;
-      const idBtn = document.createElement("button");
-      idBtn.type = "button";
-      idBtn.className = "ov-item ov-ctrl-id-btn";
-      idBtn.dataset.ov = `identify-p${i}`;
-      idBtn.textContent = "Identificar";
-      idBtn.addEventListener("click", () => {
-        connectivity()?.identifyControllerByIndex?.(i);
+    if (players.length > 0) {
+      const title = document.createElement("div");
+      title.className = "ov-ctrl-section-title";
+      title.textContent = "Móviles · PepoMote";
+      box.appendChild(title);
+      players.forEach((player) => {
+        const p = player && typeof player === "object" ? player : {};
+        const format = formatPepoMotePlayer(p, state.pepomote?.mode, players);
+        const card = document.createElement("div");
+        card.className = `ov-ctrl-card is-mobile${p.role === "nunchuk" ? " is-nunchuk" : ""}`;
+        const badge = document.createElement("span");
+        badge.className = `ctrl-player-badge tabular-nums${p.role === "nunchuk" ? " is-nunchuk" : ""}`;
+        badge.textContent = format.badge;
+        const name = document.createElement("strong");
+        name.className = "ov-ctrl-name";
+        name.textContent = p.name ? String(p.name) : "Móvil PepoMote";
+        const role = document.createElement("span");
+        role.className = "ov-ctrl-role";
+        role.textContent = format.roleLabel;
+        const meta = document.createElement("div");
+        meta.className = "ov-ctrl-foot ov-ctrl-bat tabular-nums";
+        const battery = p.battery_pct == null ? "—" : `${Math.round(Number(p.battery_pct))}%`;
+        const rtt = p.rtt_ms == null ? "—" : `${Math.round(Number(p.rtt_ms))} ms`;
+        meta.textContent = `${battery} · ${rtt}`;
+        card.append(badge, name, role, meta);
+        box.appendChild(card);
       });
-      foot.append(bat, idBtn);
-      card.append(head, name, foot);
-      box.appendChild(card);
     }
   }
 
@@ -156,7 +185,17 @@ export function createOverlayController({
     document.querySelectorAll("[data-ov-pane]").forEach((pane) => {
       pane.classList.toggle("hidden", pane.dataset.ovPane !== next);
     });
-    if (next === "controllers") renderOverlayControllers();
+    if (next === "controllers") {
+      if (isTauri) {
+        call("pepomote_status").then((res) => {
+          if (res) {
+            state.pepomote = res;
+            renderOverlayControllers();
+          }
+        }).catch(() => {});
+      }
+      renderOverlayControllers();
+    }
     if (next === "quick") renderOverlayBrightness();
     if (focusFirst) {
       const activePane = document.querySelector(`[data-ov-pane="${next}"]`);

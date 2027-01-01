@@ -24,9 +24,17 @@ const POLL_INTERVAL: Duration = Duration::from_millis(8);
 /// Detecta el layout del mando por su nombre.
 pub fn detect_layout(name: &str) -> &'static str {
     let lower = name.to_ascii_lowercase();
-    if ["nintendo", "switch", "pro controller", "joy-con", "joycon", "horipad", "snes controller"]
-        .iter()
-        .any(|key| lower.contains(key))
+    if [
+        "nintendo",
+        "switch",
+        "pro controller",
+        "joy-con",
+        "joycon",
+        "horipad",
+        "snes controller",
+    ]
+    .iter()
+    .any(|key| lower.contains(key))
     {
         "switch"
     } else if [
@@ -243,19 +251,23 @@ fn layout_of_gamepad(gp: &gilrs::Gamepad<'_>) -> &'static str {
     layout
 }
 
+fn is_pepomote_gamepad(gp: &gilrs::Gamepad<'_>) -> bool {
+    layout_of_gamepad(gp) == "pepomote"
+        || should_hide_controller(gp.os_name(), true)
+        || should_hide_controller(gp.name(), true)
+        || should_hide_controller(gp.map_name().unwrap_or(""), true)
+}
+
 fn collect_controllers(gilrs: &Gilrs) -> Vec<GamepadInfo> {
-    let rumble_only = crate::pepomote::is_rumble_only_mode();
     let mut list: Vec<(usize, GamepadInfo)> = gilrs
         .gamepads()
         .filter_map(|(id, gp)| {
+            if is_pepomote_gamepad(&gp) {
+                return None;
+            }
             let raw = usize::from(id);
             let os_name = gp.os_name();
             let product_name = gp.name();
-            if should_hide_controller(os_name, rumble_only)
-                || should_hide_controller(product_name, rumble_only)
-            {
-                return None;
-            }
             let name = if os_name.is_empty() {
                 product_name.to_string()
             } else {
@@ -396,7 +408,12 @@ where
     fn process_identify_requests(&mut self, now: Instant) {
         self.active_effects.retain(|(expires, _)| now < *expires);
         while let Ok(req) = self.identify_rx.try_recv() {
-            let mut ids: Vec<GamepadId> = self.gilrs.gamepads().map(|(gid, _)| gid).collect();
+            let mut ids: Vec<GamepadId> = self
+                .gilrs
+                .gamepads()
+                .filter(|(_, gp)| !is_pepomote_gamepad(gp))
+                .map(|(gid, _)| gid)
+                .collect();
             ids.sort_by_key(|gid| usize::from(*gid));
             let res = match ids.get(req.player_id).copied() {
                 None => Err(format!("Mando P{} no conectado", req.player_id + 1)),
