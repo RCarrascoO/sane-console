@@ -96,6 +96,20 @@ async fn cfg_snapshot(state: &AppState) -> AppConfig {
     state.cfg.read().await.clone()
 }
 
+fn sync_pepomote_controllers(
+    app: &AppHandle,
+    state: &AppState,
+    players: &[crate::types::PepoMotePlayer],
+) {
+    if let Ok(mut guard) = state.controllers.lock() {
+        if pepomote::enrich_controllers_from_players(&mut guard, players) {
+            let snapshot = guard.clone();
+            drop(guard);
+            let _ = app.emit("controllers-changed", snapshot);
+        }
+    }
+}
+
 async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String {
     let cfg = cfg_snapshot(state).await;
     let current_session = state.sessions.current().await;
@@ -115,25 +129,26 @@ async fn build_qam_json(state: &AppState, game_title: Option<String>) -> String 
         },
     };
     let profile = *state.profile.lock().await;
-    let controllers: Vec<serde_json::Value> = state
+    let mut ctrl_list: Vec<GamepadInfo> = state
         .controllers
         .lock()
-        .map(|c| {
-            c.iter()
-                .take(4)
-                .map(|c| {
-                    serde_json::json!({
-                        "id": c.id,
-                        "name": c.name,
-                        "layout": c.layout,
-                        "connection": c.connection,
-                        "batteryPct": c.battery_pct,
-                        "charging": c.charging,
-                    })
-                })
-                .collect()
-        })
+        .map(|c| c.clone())
         .unwrap_or_default();
+    let _ = pepomote::enrich_controllers_sync(&mut ctrl_list);
+    let controllers: Vec<serde_json::Value> = ctrl_list
+        .iter()
+        .take(4)
+        .map(|c| {
+            serde_json::json!({
+                "id": c.id,
+                "name": c.name,
+                "layout": c.layout,
+                "connection": c.connection,
+                "batteryPct": c.battery_pct,
+                "charging": c.charging,
+            })
+        })
+        .collect();
     let ind = network::read_system_indicators();
     let (np, rec, vs, sys_audio) = tokio::join!(
         spotifast::get_status_mpris_with_config(&cfg.music),
@@ -591,11 +606,12 @@ impl AppState {
         let mode = *self.mode.lock().await;
         let profile = *self.profile.lock().await;
         let inhibit_active = self.inhibit.lock().await.is_active();
-        let controllers = self
+        let mut controllers: Vec<GamepadInfo> = self
             .controllers
             .lock()
             .map(|c| c.clone())
             .unwrap_or_default();
+        let _ = pepomote::enrich_controllers_sync(&mut controllers);
         let active_session = match self.sessions.current().await {
             Some(s) => Some(s),
             None => modes::detect_live_game_session().await,
@@ -1256,16 +1272,26 @@ async fn launch_pepomote(state: State<'_, AppState>) -> Result<PepoMoteStatus, S
 }
 
 #[tauri::command]
-async fn pepomote_status(state: State<'_, AppState>) -> Result<PepoMoteStatus, String> {
+async fn pepomote_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<PepoMoteStatus, String> {
     let bin = cfg_snapshot(&state).await.paths.pepomote_bin;
-    Ok(pepomote::get_status(&bin).await)
+    let st = pepomote::get_status(&bin).await;
+    sync_pepomote_controllers(&app, &state, &st.players);
+    Ok(st)
 }
 
 #[tauri::command]
-async fn pepomote_start(state: State<'_, AppState>) -> Result<PepoMoteStatus, String> {
+async fn pepomote_start(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<PepoMoteStatus, String> {
     let bin = cfg_snapshot(&state).await.paths.pepomote_bin;
     pepomote::ensure_running(&bin).await?;
-    Ok(pepomote::get_status(&bin).await)
+    let st = pepomote::get_status(&bin).await;
+    sync_pepomote_controllers(&app, &state, &st.players);
+    Ok(st)
 }
 
 #[tauri::command]
@@ -1275,11 +1301,14 @@ async fn pepomote_stop() -> Result<(), String> {
 
 #[tauri::command]
 async fn pepomote_set_mode(
+    app: AppHandle,
     state: State<'_, AppState>,
     mode: String,
 ) -> Result<PepoMoteStatus, String> {
     let bin = cfg_snapshot(&state).await.paths.pepomote_bin;
-    pepomote::set_mode(&bin, &mode).await
+    let st = pepomote::set_mode(&bin, &mode).await?;
+    sync_pepomote_controllers(&app, &state, &st.players);
+    Ok(st)
 }
 
 #[tauri::command]

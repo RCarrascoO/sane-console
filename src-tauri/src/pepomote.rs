@@ -1,5 +1,5 @@
 use crate::config::expand_tilde;
-use crate::types::{PepoMotePlayer, PepoMoteStatus};
+use crate::types::{GamepadInfo, PepoMotePlayer, PepoMoteStatus};
 use qrcode::{Color, QrCode};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -186,6 +186,111 @@ pub fn parse_status_value(v: &Value, installed: bool) -> PepoMoteStatus {
         players,
         error: None,
     }
+}
+
+pub fn parse_pepomote_slot(name: &str) -> Option<u8> {
+    if !name.to_ascii_lowercase().contains("pepomote") {
+        return None;
+    }
+    name.split_whitespace().rev().find_map(|token| {
+        token
+            .parse::<u8>()
+            .ok()
+            .filter(|n| (1..=4).contains(n))
+            .map(|n| n - 1)
+    })
+}
+
+pub fn enrich_controllers_from_players(
+    list: &mut [GamepadInfo],
+    players: &[PepoMotePlayer],
+) -> bool {
+    let pepomote_count = list
+        .iter()
+        .filter(|gp| {
+            gp.layout == "pepomote" || gp.name.to_ascii_lowercase().contains("pepomote")
+        })
+        .count();
+    let fallback = if pepomote_count == 1 {
+        let wiimotes: Vec<&PepoMotePlayer> = players
+            .iter()
+            .filter(|p| p.role == "wiimote")
+            .collect();
+        if wiimotes.len() == 1 {
+            Some(wiimotes[0])
+        } else if players.len() == 1 {
+            players.first()
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let mut changed_any = false;
+    for gp in list.iter_mut() {
+        if !(gp.layout == "pepomote" || gp.name.to_ascii_lowercase().contains("pepomote")) {
+            continue;
+        }
+        let player = parse_pepomote_slot(&gp.name)
+            .and_then(|slot| players.iter().find(|p| p.slot == slot))
+            .or_else(|| {
+                players.iter().find(|p| {
+                    let n = p.name.trim();
+                    !n.is_empty() && gp.name.contains(n)
+                })
+            })
+            .or(fallback);
+        let Some(player) = player else {
+            continue;
+        };
+
+        let mut changed = false;
+        if player.battery_pct > 0 {
+            let next_bat = Some(player.battery_pct.min(100));
+            if gp.battery_pct != next_bat {
+                gp.battery_pct = next_bat;
+                changed = true;
+            }
+        }
+        if gp.connection != "virtual" {
+            gp.connection = "virtual".to_string();
+            changed = true;
+        }
+        if !player.name.trim().is_empty() && !gp.name.contains(player.name.trim()) {
+            let next_name = format!("{} (PepoMote)", player.name.trim());
+            if gp.name != next_name {
+                gp.name = next_name;
+                changed = true;
+            }
+        }
+        changed_any |= changed;
+    }
+    changed_any
+}
+
+pub fn enrich_controllers_sync(list: &mut [GamepadInfo]) -> bool {
+    if !list.iter().any(|gp| {
+        gp.layout == "pepomote" || gp.name.to_ascii_lowercase().contains("pepomote")
+    }) {
+        return false;
+    }
+    let Ok(v) = send_ipc_sync("status", Duration::from_millis(200)) else {
+        return false;
+    };
+    if !status_is_ok(&v) {
+        return false;
+    }
+    let players: Vec<PepoMotePlayer> = v
+        .get("players")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|p| serde_json::from_value::<PepoMotePlayer>(p.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    enrich_controllers_from_players(list, &players)
 }
 
 fn offline_status(installed: bool) -> PepoMoteStatus {
@@ -611,6 +716,103 @@ mod tests {
         restore_gcpad(&dir).unwrap();
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_pepomote_slot_cases() {
+        assert_eq!(parse_pepomote_slot("PepoMote Wiimote 1"), Some(0));
+        assert_eq!(parse_pepomote_slot("PepoMote Wiimote 2"), Some(1));
+        assert_eq!(parse_pepomote_slot("PepoMote Wiimote 3"), Some(2));
+        assert_eq!(parse_pepomote_slot("PepoMote Wiimote 4"), Some(3));
+        assert_eq!(parse_pepomote_slot("pepomote wiimote 2"), Some(1));
+        assert_eq!(parse_pepomote_slot("PepoMote Wiimote 5"), None);
+        assert_eq!(parse_pepomote_slot("PepoMote Wiimote 0"), None);
+        assert_eq!(parse_pepomote_slot("Xbox Wireless Controller 1"), None);
+        assert_eq!(parse_pepomote_slot("PepoMote Virtual Gamepad"), None);
+    }
+
+    #[test]
+    fn enrich_controllers_from_players_sets_battery_and_phone_name() {
+        let mut list = vec![GamepadInfo {
+            id: 0,
+            name: "PepoMote Wiimote 1".to_string(),
+            layout: "pepomote".to_string(),
+            connection: "unknown".to_string(),
+            battery_pct: None,
+            charging: false,
+            address: None,
+        }];
+        let players = vec![PepoMotePlayer {
+            slot: 0,
+            name: "Pixel 8".to_string(),
+            model: "Pixel 8".to_string(),
+            battery_pct: 87,
+            rtt_ms: Some(12.5),
+            role: "wiimote".to_string(),
+            own_nunchuk: true,
+        }];
+
+        assert!(enrich_controllers_from_players(&mut list, &players));
+        assert_eq!(list[0].battery_pct, Some(87));
+        assert_eq!(list[0].connection, "virtual");
+        assert_eq!(list[0].name, "Pixel 8 (PepoMote)");
+
+        assert!(!enrich_controllers_from_players(&mut list, &players));
+        assert_eq!(list[0].name, "Pixel 8 (PepoMote)");
+        assert_eq!(list[0].name.matches("(PepoMote)").count(), 1);
+
+        // Con 2 móviles ya renombrados, un cambio de batería actualiza ambos por nombre.
+        let mut two = vec![
+            GamepadInfo {
+                id: 0,
+                name: "PepoMote Wiimote 1".to_string(),
+                layout: "pepomote".to_string(),
+                connection: "unknown".to_string(),
+                battery_pct: None,
+                charging: false,
+                address: None,
+            },
+            GamepadInfo {
+                id: 1,
+                name: "PepoMote Wiimote 2".to_string(),
+                layout: "pepomote".to_string(),
+                connection: "unknown".to_string(),
+                battery_pct: None,
+                charging: false,
+                address: None,
+            },
+        ];
+        let mut two_players = vec![
+            PepoMotePlayer {
+                slot: 0,
+                name: "Pixel 8".to_string(),
+                model: "Pixel 8".to_string(),
+                battery_pct: 87,
+                rtt_ms: Some(4.0),
+                role: "wiimote".to_string(),
+                own_nunchuk: false,
+            },
+            PepoMotePlayer {
+                slot: 1,
+                name: "Redmi Note".to_string(),
+                model: "Redmi".to_string(),
+                battery_pct: 64,
+                rtt_ms: Some(6.0),
+                role: "wiimote".to_string(),
+                own_nunchuk: false,
+            },
+        ];
+        assert!(enrich_controllers_from_players(&mut two, &two_players));
+        assert_eq!(two[0].name, "Pixel 8 (PepoMote)");
+        assert_eq!(two[1].name, "Redmi Note (PepoMote)");
+        assert_eq!(two[0].battery_pct, Some(87));
+        assert_eq!(two[1].battery_pct, Some(64));
+
+        two_players[0].battery_pct = 80;
+        two_players[1].battery_pct = 60;
+        assert!(enrich_controllers_from_players(&mut two, &two_players));
+        assert_eq!(two[0].battery_pct, Some(80));
+        assert_eq!(two[1].battery_pct, Some(60));
     }
 
     #[tokio::test]

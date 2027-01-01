@@ -23,6 +23,7 @@ pub fn enrich_controllers(list: &mut [GamepadInfo]) {
         Path::new("/sys/class/input"),
         Path::new("/sys/class/power_supply"),
     );
+    let _ = crate::pepomote::enrich_controllers_sync(list);
 }
 
 pub fn enrich_from_roots(list: &mut [GamepadInfo], input_root: &Path, power_root: &Path) {
