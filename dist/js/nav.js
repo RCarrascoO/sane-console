@@ -79,7 +79,7 @@ export function createNavController(deps = {}) {
   }
 
   function anyExtraModalOpen() {
-    return isModalOpenById("wizard-modal") || isModalOpenById("add-game-modal");
+    return isModalOpenById("wizard-modal") || isModalOpenById("add-game-modal") || Boolean(state.pepomoteModalOpen);
   }
 
   function anyModalOpen() {
@@ -109,6 +109,7 @@ export function createNavController(deps = {}) {
     if (state.dlGameModalOpen) return $("dl-game-modal");
     if (state.clipModalOpen) return $("clip-modal");
     if (state.clipSettingsModalOpen) return $("clip-settings-modal");
+    if (state.pepomoteModalOpen) return $("pepomote-modal");
     if (state.protonModalOpen) return $("proton-modal");
     if (state.gameOptionsModalOpen) return $("game-options-modal");
     if (state.controllersModalOpen) return $("controllers-modal");
@@ -648,9 +649,9 @@ export function createNavController(deps = {}) {
     const raw = String(layout || "").toLowerCase();
     const normalized = raw === "ps"
       ? "ps"
-      : (raw === "xbox" || raw === "generic")
+      : (raw === "xbox" || raw === "generic" || raw === "pepomote")
         ? "xbox"
-        : (raw === "switch" || raw === "pepomote")
+        : raw === "switch"
           ? "switch"
           : "pc";
     state.inputLayout = normalized;
@@ -753,6 +754,18 @@ export function createNavController(deps = {}) {
     sfx?.back?.();
     const wizard = deps.getWizard?.();
     if (wizard?.handleWizardBack?.()) return;
+    if (state.pepomoteModalOpen) {
+      const pepomote = deps.getViews?.()?.pepomote;
+      if (pepomote?.isApkViewOpen?.()) {
+        pepomote.showApkView(false);
+      } else if (pepomote?.close) {
+        pepomote.close(true);
+      } else {
+        state.pepomoteModalOpen = false;
+        $("pepomote-modal")?.classList.add("hidden");
+      }
+      return;
+    }
     if (state.updateModalOpen) {
       if (!state.updating) closeUpdateModal(true);
       return;

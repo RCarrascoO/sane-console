@@ -41,16 +41,20 @@ pub fn detect_layout(name: &str) -> &'static str {
     .any(|key| lower.contains(key))
     {
         "ps"
+    } else if lower.contains("pepomote") {
+        "pepomote"
     } else if ["xbox", "xinput", "microsoft", "8bitdo", "generic x-box"]
         .iter()
         .any(|key| lower.contains(key))
     {
         "xbox"
-    } else if lower.contains("pepomote") {
-        "pepomote"
     } else {
         "generic"
     }
+}
+
+pub fn should_hide_controller(name: &str, rumble_only: bool) -> bool {
+    rumble_only && name.to_ascii_lowercase().contains("pepomote")
 }
 
 /// Dirección dominante del stick izquierdo (Y positivo = arriba en gilrs/Linux).
@@ -240,16 +244,24 @@ fn layout_of_gamepad(gp: &gilrs::Gamepad<'_>) -> &'static str {
 }
 
 fn collect_controllers(gilrs: &Gilrs) -> Vec<GamepadInfo> {
+    let rumble_only = crate::pepomote::is_rumble_only_mode();
     let mut list: Vec<(usize, GamepadInfo)> = gilrs
         .gamepads()
-        .map(|(id, gp)| {
+        .filter_map(|(id, gp)| {
             let raw = usize::from(id);
-            let name = if gp.os_name().is_empty() {
-                gp.name().to_string()
+            let os_name = gp.os_name();
+            let product_name = gp.name();
+            if should_hide_controller(os_name, rumble_only)
+                || should_hide_controller(product_name, rumble_only)
+            {
+                return None;
+            }
+            let name = if os_name.is_empty() {
+                product_name.to_string()
             } else {
-                gp.os_name().to_string()
+                os_name.to_string()
             };
-            (
+            Some((
                 raw,
                 GamepadInfo {
                     id: raw,
@@ -260,7 +272,7 @@ fn collect_controllers(gilrs: &Gilrs) -> Vec<GamepadInfo> {
                     charging: false,
                     address: None,
                 },
-            )
+            ))
         })
         .collect();
     list.sort_by_key(|(raw, _)| *raw);
@@ -444,8 +456,24 @@ where
         }
     }
 
+    fn is_hidden_pad(&self, id: GamepadId) -> bool {
+        if !crate::pepomote::is_rumble_only_mode() {
+            return false;
+        }
+        self.gilrs.connected_gamepad(id).is_some_and(|gp| {
+            should_hide_controller(gp.os_name(), true)
+                || should_hide_controller(gp.name(), true)
+                || should_hide_controller(gp.map_name().unwrap_or(""), true)
+        })
+    }
+
     fn handle_event(&mut self, ev: Event) {
         let now = Instant::now();
+        if !matches!(&ev.event, EventType::Connected | EventType::Disconnected)
+            && self.is_hidden_pad(ev.id)
+        {
+            return;
+        }
         match ev.event {
             EventType::Connected => {
                 self.refresh_controllers();
@@ -771,9 +799,19 @@ mod tests {
             assert_eq!(detect_layout(name), "switch", "nombre: {}", name);
         }
         assert_eq!(detect_layout("PepoMote Virtual Gamepad"), "pepomote");
+        assert_eq!(detect_layout("PepoMote Xbox 360"), "pepomote");
+        assert_eq!(detect_layout("PepoMote Wiimote 1"), "pepomote");
         for name in ["Logitech F310", "Vendor 1234 Gamepad", ""] {
             assert_eq!(detect_layout(name), "generic", "nombre: {}", name);
         }
+    }
+
+    #[test]
+    fn should_hide_controller_only_for_pepomote_in_rumble_only_mode() {
+        assert!(should_hide_controller("PepoMote Wiimote 1", true));
+        assert!(should_hide_controller("pepomote virtual gamepad", true));
+        assert!(!should_hide_controller("PepoMote Wiimote 1", false));
+        assert!(!should_hide_controller("Xbox Wireless Controller", true));
     }
 
     #[test]

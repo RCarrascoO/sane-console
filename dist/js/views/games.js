@@ -733,14 +733,23 @@ export function createGamesController(deps = {}) {
     goptPending = "";
   }
 
+  const PEPOMOTE_PREF_LABELS = {
+    auto: "Auto",
+    always: "Siempre PepoMote",
+    physical: "Solo mando físico",
+  };
+  const PEPOMOTE_PREF_CYCLE = ["auto", "always", "physical"];
+
   function syncGameOptionsModal() {
     const g = selectedGame();
     if (!g) return;
     const isSteam = g.source === "steam" && Boolean(g.app_id);
+    const isDolphin = g.source === "dolphin";
     if ($("gopt-title")) $("gopt-title").textContent = g.title || "Opciones";
     if ($("gopt-meta")) {
       const src = String(g.source || "").toUpperCase();
-      $("gopt-meta").textContent = `${src} · ${g.installed ? "Instalado" : "No instalado"}`;
+      const plat = isDolphin ? ` · ${(g.platform || "wii").toUpperCase()}` : "";
+      $("gopt-meta").textContent = `${src}${plat} · ${g.installed ? "Instalado" : "No instalado"}`;
     }
     const fav = isFavorite(g);
     const favSpan = $("gopt-favorite")?.querySelector("span");
@@ -750,6 +759,11 @@ export function createGamesController(deps = {}) {
     $("gopt-proton")?.classList.toggle("hidden", !isSteam);
     if (isSteam && $("gopt-proton-val")) {
       $("gopt-proton-val").textContent = protonLabelFor(state.protonByApp[g.app_id] ?? "");
+    }
+    $("gopt-pepomote")?.classList.toggle("hidden", !isDolphin);
+    if (isDolphin && $("gopt-pepomote-val")) {
+      const pref = state.pepomotePrefs?.[g.id] || "auto";
+      $("gopt-pepomote-val").textContent = PEPOMOTE_PREF_LABELS[pref] || "Auto";
     }
     $("gopt-validate")?.classList.toggle("hidden", !(isSteam && g.installed));
     $("gopt-uninstall")?.classList.toggle("hidden", !(isSteam && g.installed));
@@ -983,8 +997,7 @@ export function createGamesController(deps = {}) {
     }
   }
 
-  async function launchSelected() {
-    const g = selectedGame();
+  async function launchGameDirect(g, pepomoteOverride = null) {
     if (!g || !g.installed || launching || state.overlayOpen) return;
     if (state.session) {
       if (state.session.id === g.id) {
@@ -998,10 +1011,12 @@ export function createGamesController(deps = {}) {
     launching = true;
     showLaunchScreen(g.title, g.cover || g.hero, "Iniciando proceso...");
     try {
-      const session = await call("launch_game", {
+      const args = {
         id: g.id,
         gamescope: g.source === "steam" ? false : state.gamescope,
-      });
+      };
+      if (pepomoteOverride) args.pepomoteOverride = pepomoteOverride;
+      const session = await call("launch_game", args);
       if (session) {
         const maxPlayed = state.games.reduce((m, item) => Math.max(m, Number(item.last_played) || 0), 0);
         g.last_played = Math.max(Math.floor(Date.now() / 1000), maxPlayed + 1);
@@ -1023,6 +1038,28 @@ export function createGamesController(deps = {}) {
         launching = false;
       }, 800);
     }
+  }
+
+  async function launchSelected() {
+    const g = selectedGame();
+    if (!g || !g.installed || launching || state.overlayOpen) return;
+    if (state.session) {
+      if (state.session.id === g.id) call("focus_game");
+      else toast(`Ya hay un juego abierto: ${state.session.title}`);
+      return;
+    }
+    if (g.source === "dolphin" && (g.platform || "wii") === "wii") {
+      const pref = state.pepomotePrefs?.[g.id] || "auto";
+      if (pref !== "physical") {
+        const st = await call("pepomote_status");
+        const hasPlayers = Array.isArray(st?.players) && st.players.length > 0;
+        if (!hasPlayers && typeof deps.getViews?.()?.pepomote?.open === "function") {
+          deps.getViews().pepomote.open({ prelaunchGame: g });
+          return;
+        }
+      }
+    }
+    await launchGameDirect(g, null);
   }
 
   async function launchMedia(id, title) {
@@ -1122,6 +1159,17 @@ export function createGamesController(deps = {}) {
     });
     $("gopt-gamescope")?.addEventListener("click", () => toggleGamescopeForSelected());
     $("gopt-proton")?.addEventListener("click", () => openProtonModal());
+    $("gopt-pepomote")?.addEventListener("click", async () => {
+      const g = selectedGame();
+      if (!g || g.source !== "dolphin") return;
+      const cur = state.pepomotePrefs?.[g.id] || "auto";
+      const next = PEPOMOTE_PREF_CYCLE[(PEPOMOTE_PREF_CYCLE.indexOf(cur) + 1) % PEPOMOTE_PREF_CYCLE.length];
+      const updated = await call("pepomote_set_game_pref", { gameId: g.id, pref: next });
+      if (updated && typeof updated === "object") state.pepomotePrefs = updated;
+      else state.pepomotePrefs = { ...(state.pepomotePrefs || {}), [g.id]: next };
+      syncGameOptionsModal();
+      toast(`PepoMote: ${PEPOMOTE_PREF_LABELS[next]}`);
+    });
     $("gopt-validate")?.addEventListener("click", () => {
       const g = selectedGame();
       if (!g?.app_id) return;
@@ -1288,6 +1336,7 @@ export function createGamesController(deps = {}) {
     openGameOptionsModal,
     closeGameOptionsModal,
     launchSelected,
+    launchGameDirect,
     launchMedia,
     closeSession,
     showLaunchScreen,

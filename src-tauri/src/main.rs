@@ -13,6 +13,7 @@ mod library;
 mod modes;
 mod network;
 mod overlay;
+mod pepomote;
 mod proton;
 mod sanerec;
 mod sfx;
@@ -22,6 +23,7 @@ mod types;
 mod updates;
 mod vesktop;
 
+use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
@@ -39,8 +41,8 @@ use crate::launcher::SessionManager;
 use crate::modes::InhibitGuard;
 use crate::overlay::QamOverlay;
 use crate::types::{
-    ActiveSession, AppConfig, ConsoleState, GameEntry, GamepadInfo, GamingProfile, MediaApp, Mode,
-    NowPlaying, OutputInfo,
+    ActiveSession, AppConfig, ConsoleState, DolphinEasyStatus, GameEntry, GamepadInfo,
+    GamingProfile, MediaApp, Mode, NowPlaying, OutputInfo, PepoMoteStatus,
 };
 
 struct AppState {
@@ -489,10 +491,8 @@ async fn handle_qam_action(app: AppHandle, action: String) {
         "pepomote" => {
             state.qam.close_panel().await;
             state.overlay_active.store(false, Ordering::SeqCst);
-            let _ = state
-                .sessions
-                .launch_pepomote(&cfg.paths.pepomote_bin)
-                .await;
+            let _ = modes::focus_console().await;
+            let _ = app.emit("open-pepomote-modal", ());
         }
         "close-session" => {
             state.qam.close_panel().await;
@@ -501,6 +501,10 @@ async fn handle_qam_action(app: AppHandle, action: String) {
             state.gamepad_muted.store(false, Ordering::SeqCst);
             let _ = modes::close_game_window().await;
             let _ = state.sessions.close_active(Arc::clone(&state.cursor)).await;
+            let pm_bin = cfg.paths.pepomote_bin.clone();
+            if pepomote::get_status(&pm_bin).await.running {
+                let _ = pepomote::set_mode(&pm_bin, "gamepad").await;
+            }
             let _ = app.emit("session-changed", Option::<ActiveSession>::None);
             let _ = app.emit(
                 "launch-status",
@@ -1053,6 +1057,7 @@ async fn launch_game(
     state: State<'_, AppState>,
     id: String,
     gamescope: Option<bool>,
+    pepomote_override: Option<String>,
 ) -> Result<ActiveSession, String> {
     let cfg = cfg_snapshot(&state).await;
     let game = library::scan_all(&cfg)
@@ -1069,6 +1074,36 @@ async fn launch_game(
     }
     eprintln!("[launch] launch_game id={} title={}", game.id, game.title);
 
+    let is_dolphin = game.source == crate::types::GameSource::Dolphin;
+    let pm_bin = cfg.paths.pepomote_bin.clone();
+    if is_dolphin {
+        let prefs = pepomote::load_game_prefs();
+        let effective = pepomote_override
+            .as_deref()
+            .or_else(|| prefs.get(&game.id).map(String::as_str))
+            .unwrap_or("auto");
+        let pm_status = pepomote::get_status(&pm_bin).await;
+        let use_pepomote = match effective {
+            "physical" => false,
+            "always" | "use" => true,
+            _ => !pm_status.players.is_empty(),
+        };
+        let (_, _, dolphin_cfg_dir) = system_extras::resolve_dolphin_install(&cfg);
+        if use_pepomote {
+            pepomote::ensure_running(&pm_bin).await?;
+            if game.platform.as_deref() == Some("gc") {
+                pepomote::set_mode(&pm_bin, "gamepad").await?;
+                pepomote::configure_gcpad_for_pepomote(&dolphin_cfg_dir)?;
+            } else {
+                pepomote::set_mode(&pm_bin, "dolphin").await?;
+                pepomote::prepare_dolphin(&pm_bin).await?;
+            }
+        } else {
+            let _ = pepomote::restore_dolphin().await;
+            let _ = pepomote::restore_gcpad(&dolphin_cfg_dir);
+        }
+    }
+
     let existing_ids = modes::list_window_ids().await;
     let existing_ids_exit = existing_ids.clone();
     let is_steam = game.source == crate::types::GameSource::Steam;
@@ -1082,6 +1117,7 @@ async fn launch_game(
     let overlay_exit = Arc::clone(&state.overlay_active);
     let gen_exit = Arc::clone(&state.launch_gen);
     let app_exit = app.clone();
+    let pm_bin_exit = pm_bin.clone();
     let session = match state
         .sessions
         .launch_game(&game, &cfg, gamescope, move || {
@@ -1097,7 +1133,10 @@ async fn launch_game(
             } else {
                 muted_exit.store(false, Ordering::SeqCst);
                 let _ = app_exit.emit("session-changed", Option::<ActiveSession>::None);
-                tauri::async_runtime::spawn(async {
+                tauri::async_runtime::spawn(async move {
+                    if is_dolphin && pepomote::get_status(&pm_bin_exit).await.running {
+                        let _ = pepomote::set_mode(&pm_bin_exit, "gamepad").await;
+                    }
                     let _ = modes::focus_console().await;
                 });
             }
@@ -1210,9 +1249,71 @@ async fn launch_media(
 }
 
 #[tauri::command]
-async fn launch_pepomote(state: State<'_, AppState>) -> Result<(), String> {
+async fn launch_pepomote(state: State<'_, AppState>) -> Result<PepoMoteStatus, String> {
     let bin = cfg_snapshot(&state).await.paths.pepomote_bin;
-    state.sessions.launch_pepomote(&bin).await
+    pepomote::ensure_running(&bin).await?;
+    Ok(pepomote::get_status(&bin).await)
+}
+
+#[tauri::command]
+async fn pepomote_status(state: State<'_, AppState>) -> Result<PepoMoteStatus, String> {
+    let bin = cfg_snapshot(&state).await.paths.pepomote_bin;
+    Ok(pepomote::get_status(&bin).await)
+}
+
+#[tauri::command]
+async fn pepomote_start(state: State<'_, AppState>) -> Result<PepoMoteStatus, String> {
+    let bin = cfg_snapshot(&state).await.paths.pepomote_bin;
+    pepomote::ensure_running(&bin).await?;
+    Ok(pepomote::get_status(&bin).await)
+}
+
+#[tauri::command]
+async fn pepomote_stop() -> Result<(), String> {
+    pepomote::stop_sidecar().await
+}
+
+#[tauri::command]
+async fn pepomote_set_mode(
+    state: State<'_, AppState>,
+    mode: String,
+) -> Result<PepoMoteStatus, String> {
+    let bin = cfg_snapshot(&state).await.paths.pepomote_bin;
+    pepomote::set_mode(&bin, &mode).await
+}
+
+#[tauri::command]
+fn pepomote_get_game_prefs() -> Result<HashMap<String, String>, String> {
+    Ok(pepomote::load_game_prefs())
+}
+
+#[tauri::command]
+fn pepomote_set_game_pref(
+    game_id: String,
+    pref: String,
+) -> Result<HashMap<String, String>, String> {
+    pepomote::set_game_pref(&game_id, &pref)
+}
+
+#[tauri::command]
+async fn dolphin_easy_status(state: State<'_, AppState>) -> Result<DolphinEasyStatus, String> {
+    let cfg = cfg_snapshot(&state).await;
+    Ok(system_extras::dolphin_easy_status(&cfg))
+}
+
+#[tauri::command]
+async fn dolphin_easy_install(state: State<'_, AppState>) -> Result<DolphinEasyStatus, String> {
+    let cfg = cfg_snapshot(&state).await;
+    system_extras::dolphin_easy_install(&cfg).await
+}
+
+#[tauri::command]
+async fn dolphin_add_rom_dir(
+    state: State<'_, AppState>,
+    dir_path: String,
+) -> Result<DolphinEasyStatus, String> {
+    let cfg = cfg_snapshot(&state).await;
+    system_extras::dolphin_add_rom_dir(&cfg, &dir_path).await
 }
 
 #[tauri::command]
@@ -1222,6 +1323,10 @@ async fn close_active_session(app: AppHandle, state: State<'_, AppState>) -> Res
     state.gamepad_muted.store(false, Ordering::SeqCst);
     let _ = modes::close_game_window().await;
     state.sessions.close_active(Arc::clone(&state.cursor)).await?;
+    let pm_bin = cfg_snapshot(&state).await.paths.pepomote_bin;
+    if pepomote::get_status(&pm_bin).await.running {
+        let _ = pepomote::set_mode(&pm_bin, "gamepad").await;
+    }
     let _ = app.emit("session-changed", Option::<ActiveSession>::None);
     let _ = app.emit("launch-status", LaunchStatusPayload { phase: "closed", app_id: "" });
     let _ = modes::focus_console().await;
@@ -1970,6 +2075,15 @@ fn main() {
             launch_game,
             launch_media,
             launch_pepomote,
+            pepomote_status,
+            pepomote_start,
+            pepomote_stop,
+            pepomote_set_mode,
+            pepomote_get_game_prefs,
+            pepomote_set_game_pref,
+            dolphin_easy_status,
+            dolphin_easy_install,
+            dolphin_add_rom_dir,
             close_active_session,
             set_overlay_open,
             focus_console,

@@ -13,6 +13,7 @@ import { createMusicController } from "./js/views/music.js";
 import { createDownloadsController } from "./js/views/downloads.js";
 import { createSystemController } from "./js/views/system.js";
 import { createOverlayController } from "./js/views/overlay.js";
+import { createPepoMoteView } from "./js/views/pepomote.js";
 
 const views = {};
 let clockTimer = null;
@@ -25,6 +26,10 @@ const osk = new OnScreenKeyboard({
       wizard?.onOskSubmit(text);
     } else if (osk.targetInput?.id === "wifi-pass-input") {
       connectivity.onWifiPassOskSubmit(text);
+    } else if (osk.targetInput?.id === "emu-dolphin-dir-input") {
+      const input = $("emu-dolphin-dir-input");
+      if (input) input.value = text || "";
+      requestAnimationFrame(() => nav.focusEl($("btn-emu-dolphin-add-dir")));
     } else if (osk.targetInput?.id === "upd-pass-input") {
       const input = $("upd-pass-input");
       if (input) input.value = text || "";
@@ -77,6 +82,7 @@ const connectivity = createConnectivityController({
   setTab,
   isSuspended: () => Boolean(state.consoleSuspended),
   focusFallback: () => nav.focusPrimaryForTab(),
+  onOpenPepoMote: () => views.pepomote?.open?.(),
 });
 
 let wizard = null;
@@ -97,7 +103,16 @@ views.voice = createVoiceController({ state, nav, onHomeWidgets: () => views.gam
 views.media = createMediaController({ state, onLaunchMedia: (id, title) => views.games.launchMedia(id, title) });
 views.music = createMusicController({ state, osk, nav, onHomeWidgets: () => views.games.renderHomeWidgets() });
 views.downloads = createDownloadsController({ state, sfx, osk, nav, onLaunchGameId: (id) => { state.selectedId = id; views.games.launchSelected(); } });
-views.system = createSystemController({ state, sfx, osk, nav, getWizard: () => wizard, getConnectivity: () => connectivity, onSetTab: setTab });
+views.system = createSystemController({ state, sfx, osk, nav, getWizard: () => wizard, getConnectivity: () => connectivity, getViews: () => views, onSetTab: setTab });
+views.pepomote = createPepoMoteView({
+  state,
+  call,
+  toast,
+  sfx,
+  nav,
+  onPrelaunchReady: (g) => views.games.launchGameDirect(g, "use"),
+  onPrelaunchPhysical: (g) => views.games.launchGameDirect(g, "physical"),
+});
 views.overlay = createOverlayController({
   state, sfx, nav, getViews: () => views,
   getConnectivity: () => connectivity,
@@ -149,6 +164,7 @@ function setTab(tab) {
   if (tab === "system") {
     views.system.renderAppUpdate?.();
     views.system.refreshUpdates();
+    views.system.refreshDolphinEasy?.();
     views.system.renderLibraryStats?.();
     connectivity.onTabChanged(tab);
     wizard?.onTabChanged?.(tab);
@@ -304,6 +320,10 @@ function bindTauriEvents() {
     renderControllers();
   });
 
+  listen("open-pepomote-modal", () => {
+    views.pepomote?.open?.();
+  });
+
   listen("session-changed", ({ payload }) => {
     state.session = payload || null;
     if (!state.session) {
@@ -448,10 +468,11 @@ async function init() {
   views.downloads.bindEvents();
   views.system.bindEvents();
   views.overlay.bindEvents();
+  views.pepomote.bindEvents();
   bindTauriEvents();
 
   if (isTauri) {
-    const [st, games, media, sf, protons, rec, vk, upd, appUpd] = await Promise.all([
+    const [st, games, media, sf, protons, rec, vk, upd, appUpd, pmPrefs, dolphinEasy] = await Promise.all([
       call("get_state"),
       call("list_games"),
       call("list_media_apps"),
@@ -461,6 +482,8 @@ async function init() {
       call("vesktop_status"),
       call("updates_status"),
       call("app_update_status"),
+      call("pepomote_get_game_prefs"),
+      call("dolphin_easy_status"),
     ]);
     if (Array.isArray(protons) && protons.length > 0) state.protonTools = protons;
     if (st) {
@@ -476,6 +499,8 @@ async function init() {
     if (vk) state.vesktop = vk;
     if (upd) state.updates = upd;
     if (appUpd) state.appUpdate = appUpd;
+    if (pmPrefs && typeof pmPrefs === "object") state.pepomotePrefs = pmPrefs;
+    if (dolphinEasy && typeof dolphinEasy === "object") state.dolphinEasy = dolphinEasy;
   } else {
     state.games = PREVIEW_GAMES;
     state.media = PREVIEW_MEDIA;
@@ -506,6 +531,7 @@ async function init() {
   views.voice.renderVesktop();
   views.system.renderUpdates();
   views.system.renderAppUpdate?.();
+  views.system.renderDolphinEasy?.();
   views.system.renderSfxUi();
   await wizard.init();
   views.system.renderModes();

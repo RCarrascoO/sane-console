@@ -240,6 +240,11 @@ export function createOverlayController({
           connectivity()?.openControllersModal?.();
           return;
         }
+        if (a === "pepomote") {
+          setOverlay(false);
+          views().pepomote?.open?.();
+          return;
+        }
         if (a === "vk-main") {
           if (state.vesktop?.in_voice) {
             vesktopCmd("disconnect");

@@ -117,17 +117,13 @@ ShellRoot {
             rows.push(["sfx-toggle"]);
         } else if (root.activeTab === 1) {
             const ctrlList = Array.isArray(root.controllers) ? root.controllers : [];
-            let activeCount = 0;
             for (let i = 0; i < 4; i++) {
                 const c = ctrlList[i];
                 if (c && (c.connected || c.name)) {
                     rows.push(["identify-p" + i]);
-                    activeCount++;
                 }
             }
-            if (activeCount === 0) {
-                rows.push(["resume"]);
-            }
+            rows.push(["pepomote"]);
         } else if (root.activeTab === 2) {
             rows.push(["rec-save", "rec-toggle"]);
             rows.push(["rec-replay-toggle"]);
@@ -373,6 +369,7 @@ ShellRoot {
             if (actionId === "cursor") return "Cursor: " + (root.cursorOn ? "ON" : "OFF");
             if (actionId === "sfx-toggle") return "Sonidos UI: " + (root.sfxMuted ? "OFF" : "ON");
             if (actionId.indexOf("identify-p") === 0) return "Identificar";
+            if (actionId === "pepomote") return "Mando móvil (PepoMote)";
             if (actionId === "rec-save") return root.saveClipLabel();
             if (actionId === "rec-toggle") return root.recRecording ? ("■ Parar " + root.formatElapsed(root.recElapsedSecs)) : "● Grabar";
             if (actionId === "rec-replay-toggle") return root.recRunning ? ("Repetición: ON (" + root.recBufferSecs + "/" + root.recDurationSecs + " s)") : "Repetición: OFF";
@@ -958,18 +955,7 @@ ShellRoot {
                                 }
                             }
 
-                            // Si no hay mandos en absoluto
-                            QamBtn {
-                                visible: {
-                                    const cList = Array.isArray(root.controllers) ? root.controllers : [];
-                                    let activeCount = 0;
-                                    for (let i = 0; i < cList.length; i++) {
-                                        if (cList[i] && (cList[i].connected || cList[i].name)) activeCount++;
-                                    }
-                                    return activeCount === 0;
-                                }
-                                actionId: "resume"
-                            }
+                            QamBtn { actionId: "pepomote" }
                         }
 
                         // ── PESTAÑA 2: MEDIA ──────────────────

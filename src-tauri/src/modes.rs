@@ -314,7 +314,7 @@ pub fn render_active_mode_kdl_for(
             push_rule(
                 &mut out,
                 "Dolphin Emulator -> primary fullscreen",
-                &[("app-id", r"^dolphin-emu")],
+                &[("app-id", r"(?i)^(dolphin-emu|org\.dolphinemu\.dolphin-emu)")],
                 &gaming_props,
             );
             push_rule(
@@ -1252,6 +1252,7 @@ fn is_target_game_app_id(app_id: &str) -> bool {
         || lower == "steam_proton"
         || lower == "gamescope"
         || lower.starts_with("dolphin-emu")
+        || lower.contains("org.dolphinemu.dolphin-emu")
         || lower.contains("vacuumtube")
         || lower.contains("projectdream")
         || lower.contains("project-dream")

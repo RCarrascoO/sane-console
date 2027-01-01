@@ -183,6 +183,7 @@ export function createConnectivityController(opts = {}) {
     setTab,
     isSuspended,
     focusFallback,
+    onOpenPepoMote,
   } = opts;
 
   const notify = typeof toast === "function" ? toast : () => {};
@@ -1557,6 +1558,10 @@ export function createConnectivityController(opts = {}) {
     });
 
     byId("btn-connect-bt-pad")?.addEventListener("click", connectBluetoothFromModal);
+    byId("btn-open-pepomote")?.addEventListener("click", () => {
+      closeControllersModal(false);
+      if (typeof onOpenPepoMote === "function") onOpenPepoMote();
+    });
     byId("btn-bt-toggle")?.addEventListener("click", toggleBtPower);
     byId("btn-bt-scan")?.addEventListener("click", toggleBtScan);
     byId("btn-wifi-toggle")?.addEventListener("click", toggleWifiEnabled);

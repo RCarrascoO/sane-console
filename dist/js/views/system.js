@@ -16,7 +16,7 @@ const PROFILE_ICONS = {
 const SFX_ICON_ON = '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
 const SFX_ICON_OFF = '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
 
-export function createSystemController({ state, sfx, osk, nav, getWizard, getConnectivity, onSetTab } = {}) {
+export function createSystemController({ state, sfx, osk, nav, getWizard, getConnectivity, getViews, onSetTab } = {}) {
   let sysPowerPending = "";
   let sysPowerTimer = null;
   let navFocusTimer = null;
@@ -32,6 +32,59 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
   };
   const wizard = () => (typeof getWizard === "function" ? getWizard() : getWizard);
   const connectivity = () => (typeof getConnectivity === "function" ? getConnectivity() : getConnectivity);
+  const views = () => (typeof getViews === "function" ? getViews() : getViews) || {};
+
+  function renderDolphinEasy() {
+    const info = state.dolphinEasy;
+    const statusEl = $("emu-dolphin-status");
+    const installBtn = $("btn-emu-dolphin-install");
+    const dirsEl = $("emu-dolphin-dirs");
+    if (!statusEl) return;
+    if (!info) {
+      statusEl.textContent = "Dolphin: no comprobado";
+      installBtn?.classList.add("hidden");
+      return;
+    }
+    if (info.installed) {
+      const kind = info.install_kind === "flatpak" ? "Flatpak" : "Nativo";
+      statusEl.textContent = `Dolphin: ${kind} · ${info.game_count || 0} juego(s)`;
+      installBtn?.classList.add("hidden");
+    } else {
+      statusEl.textContent = info.flatpak_available
+        ? "Dolphin: no instalado (listo para Flatpak)"
+        : "Dolphin: no instalado (instala dolphin-emu)";
+      installBtn?.classList.toggle("hidden", !info.flatpak_available);
+    }
+    if (dirsEl) {
+      dirsEl.textContent = "";
+      const dirs = Array.isArray(info.rom_dirs) ? info.rom_dirs : [];
+      if (!dirs.length) {
+        const empty = document.createElement("small");
+        empty.className = "clip-modal-meta";
+        empty.textContent = "Sin carpetas de ROMs configuradas";
+        dirsEl.appendChild(empty);
+      } else {
+        dirs.forEach((d) => {
+          const item = document.createElement("div");
+          item.className = "emu-dir-item";
+          item.textContent = d;
+          dirsEl.appendChild(item);
+        });
+      }
+    }
+  }
+
+  async function refreshDolphinEasy() {
+    if (!isTauri) {
+      renderDolphinEasy();
+      return;
+    }
+    const info = await call("dolphin_easy_status");
+    if (info && typeof info === "object") {
+      state.dolphinEasy = info;
+      renderDolphinEasy();
+    }
+  }
 
   function renderProfile() {
     const p = state.profile === "tv" || state.profile === "mobile" ? state.profile : "pc";
@@ -607,8 +660,50 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
       }
     });
     $("btn-pepomote")?.addEventListener("click", () => {
-      toast("Abriendo PepoMote...");
-      call("launch_pepomote");
+      views().pepomote?.open?.();
+    });
+    $("btn-emu-dolphin-install")?.addEventListener("click", async () => {
+      const btn = $("btn-emu-dolphin-install");
+      if (btn) btn.disabled = true;
+      toast("Instalando Dolphin (Flatpak)…", 4500);
+      try {
+        const info = await call("dolphin_easy_install");
+        if (info) {
+          state.dolphinEasy = info;
+          renderDolphinEasy();
+          toast(info.installed ? "Dolphin listo para usar." : "No se completó la instalación de Dolphin.");
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+    $("btn-emu-dolphin-osk")?.addEventListener("click", () => {
+      const input = $("emu-dolphin-dir-input");
+      if (input) osk?.show?.(input, input.value, { submitLabel: "Listo" });
+    });
+    $("btn-emu-dolphin-add-dir")?.addEventListener("click", async () => {
+      const input = $("emu-dolphin-dir-input");
+      const dirPath = input?.value?.trim() || "";
+      if (!dirPath) {
+        toast("Escribe la ruta de tu carpeta de ROMs.");
+        return;
+      }
+      const info = await call("dolphin_add_rom_dir", { dirPath });
+      if (info) {
+        state.dolphinEasy = info;
+        renderDolphinEasy();
+        if (input) input.value = "";
+        const games = await call("list_games");
+        if (Array.isArray(games)) {
+          state.games = games;
+          views().games?.initFavorites?.();
+          views().games?.renderShelf?.();
+          views().games?.renderHero?.();
+          views().games?.renderAllGamesGrid?.();
+          renderLibraryStats();
+        }
+        toast(`Carpeta añadida · ${info.game_count || 0} juego(s) en Dolphin`);
+      }
     });
     $("btn-app-upd-check")?.addEventListener("click", () => refreshAppUpdate(true));
     $("btn-app-upd-install")?.addEventListener("click", () => installAppUpdate());
@@ -663,6 +758,7 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
     initOledMode, toggleOledMode, renderOledUi, renderLibraryStats,
     renderUpdates, refreshUpdates, appendUpdateLog,
     renderAppUpdate, refreshAppUpdate, installAppUpdate, handleAppUpdateProgress,
+    renderDolphinEasy, refreshDolphinEasy,
     openUpdateModal, closeUpdateModal, startNativeUpdate,
     clearSysPowerConfirm, renderSfxUi, toggleSfxMute, bindEvents,
   };

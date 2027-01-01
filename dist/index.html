@@ -666,8 +666,22 @@
 
                 <div class="head-actions">
                   <button id="btn-open-wizard" type="button" class="cta-ghost">Asistente de configuración</button>
-                  <button id="btn-pepomote" type="button" class="cta-ghost">PepoMote</button>
+                  <button id="btn-pepomote" type="button" class="cta-ghost">Configurar mando móvil (PepoMote)</button>
                   <button type="button" class="cta-ghost muted-tile" data-mode="trabajo">Modo Trabajo (Standby)</button>
+                </div>
+
+                <div id="emu-dolphin-card" class="emu-card">
+                  <div class="emu-card-head">
+                    <h3>Emuladores (Modo Easy) · Dolphin</h3>
+                    <strong id="emu-dolphin-status">Dolphin: comprobando…</strong>
+                    <button id="btn-emu-dolphin-install" type="button" class="cta-primary hidden">Instalar Dolphin (Flatpak)</button>
+                  </div>
+                  <div id="emu-dolphin-dirs" class="emu-dirs"></div>
+                  <div class="emu-dir-row">
+                    <input id="emu-dolphin-dir-input" type="text" placeholder="~/Juegos/Wii" autocomplete="off" />
+                    <button id="btn-emu-dolphin-osk" type="button" class="cta-ghost">Teclado</button>
+                    <button id="btn-emu-dolphin-add-dir" type="button" class="cta-ghost">Añadir carpeta ROMs</button>
+                  </div>
                 </div>
 
                 <div class="voice-bridge-box sys-bridge-row">
@@ -765,6 +779,7 @@
         <div class="ov-pane hidden" data-ov-pane="controllers" data-nav-zone="ov-pane-controllers" data-nav-layout="row">
           <div id="ov-controllers-list" class="ov-controllers-list"></div>
           <button type="button" class="ov-item" data-ov="open-controllers">Gestionar mandos / Bluetooth</button>
+          <button type="button" class="ov-item" data-ov="pepomote">Mando móvil (PepoMote)</button>
         </div>
 
         <!-- Pestaña Media -->
@@ -832,6 +847,7 @@
           <button id="gopt-close-session" type="button" class="gopt-btn danger hidden"><span>Cerrar juego actual</span></button>
           <button id="gopt-gamescope" type="button" class="gopt-btn"><span>Pantalla optimizada (Gamescope)</span><small id="gopt-gs-val">OFF</small></button>
           <button id="gopt-proton" type="button" class="gopt-btn hidden"><span>Compatibilidad (Proton)</span><small id="gopt-proton-val">Auto</small></button>
+          <button id="gopt-pepomote" type="button" class="gopt-btn hidden"><span>Mando móvil (PepoMote)</span><small id="gopt-pepomote-val">Auto</small></button>
           <button id="gopt-validate" type="button" class="gopt-btn hidden"><span>Verificar archivos</span></button>
           <button id="gopt-uninstall" type="button" class="gopt-btn danger hidden"><span>Desinstalar juego</span></button>
           <button id="gopt-remove-custom" type="button" class="gopt-btn danger hidden"><span>Quitar de la biblioteca</span></button>
@@ -991,7 +1007,62 @@
         <div id="controllers-grid" class="controllers-grid" data-nav-zone="ctrl-grid" data-nav-layout="grid"></div>
         <div class="controllers-actions" data-nav-zone="ctrl-actions" data-nav-layout="row">
           <button id="btn-connect-bt-pad" type="button" class="cta-primary">+ Conectar mando Bluetooth</button>
+          <button id="btn-open-pepomote" type="button" class="cta-ghost">Mando móvil (PepoMote)</button>
         </div>
+      </div>
+    </div>
+
+    <!-- Modal Mando móvil (PepoMote) -->
+    <div id="pepomote-modal" class="proton-modal hidden" role="dialog" aria-modal="true" aria-label="Mando móvil PepoMote">
+      <div class="modal-scrim" data-action="close-pepomote"></div>
+      <div class="proton-card pm-card">
+        <div class="proton-head">
+          <div>
+            <h2 id="pm-title">Mando móvil · PepoMote</h2>
+            <small id="pm-sub" class="clip-modal-meta">Escanea con la app oficial de PepoMote</small>
+          </div>
+          <button type="button" class="icon-btn" data-action="close-pepomote" aria-label="Cerrar">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
+        <div id="pm-view-pair">
+          <div class="pm-grid">
+            <div id="pm-qr-box" class="pm-qr-box" aria-label="Código QR de emparejamiento"></div>
+            <div class="pm-info">
+              <span id="pm-status-pill" class="pm-status-pill">Iniciando…</span>
+              <div class="pm-pin-row">
+                <span>PIN</span>
+                <strong id="pm-pin-code" class="pm-pin-code tabular-nums">----</strong>
+                <small id="pm-endpoint" class="pm-endpoint"></small>
+              </div>
+              <div id="pm-players-list" class="pm-players-list"></div>
+              <div class="pm-modes" data-nav-zone="pm-modes" data-nav-layout="row">
+                <button id="pm-mode-gamepad" type="button" class="cta-ghost" aria-pressed="true">Mando universal</button>
+                <button id="pm-mode-dolphin" type="button" class="cta-ghost" aria-pressed="false">Wii (Dolphin)</button>
+              </div>
+              <button id="btn-pm-show-apk" type="button" class="cta-ghost">Instalar app móvil (QR)</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="pm-view-apk" class="hidden">
+          <div class="pm-grid">
+            <div id="pm-apk-qr-box" class="pm-qr-box" aria-label="Código QR de descarga PepoMote"></div>
+            <div class="pm-info">
+              <p class="pm-apk-text">Descarga la app oficial desde <a href="https://github.com/PepoTechYT/PepoMote" target="_blank" rel="noopener noreferrer">github.com/PepoTechYT/PepoMote</a></p>
+              <p class="pm-apk-note">Android: descarga PepoMote.apk desde Releases oficiales. iOS: disponible como .ipa vía SideStore / AltStore. App oficial de PepoTech (sin fork).</p>
+              <button id="btn-pm-back-pair" type="button" class="cta-primary">Volver al emparejamiento</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="pm-prelaunch-actions" class="clip-modal-actions hidden" data-nav-zone="pm-prelaunch" data-nav-layout="row">
+          <button id="btn-pm-continue-physical" type="button" class="cta-primary">Continuar con mando físico</button>
+          <button id="btn-pm-cancel-launch" type="button" class="cta-ghost">Cancelar</button>
+        </div>
+
+        <small class="pm-credit">Impulsado por PepoMote de PepoTech (GPL-3.0) · App móvil oficial</small>
       </div>
     </div>
 

@@ -55,6 +55,52 @@ pub struct GameEntry {
     pub last_played: Option<u64>,
     #[serde(default)]
     pub favorite: bool,
+    #[serde(default)]
+    pub platform: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PepoMotePlayer {
+    pub slot: u8,
+    pub name: String,
+    pub model: String,
+    pub battery_pct: u8,
+    pub rtt_ms: Option<f32>,
+    pub role: String,
+    pub own_nunchuk: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PepoMoteStatus {
+    pub installed: bool,
+    pub running: bool,
+    pub ipc_supported: bool,
+    pub version: String,
+    pub mode: String,
+    pub host: String,
+    pub port: u16,
+    pub pair_url: String,
+    pub pair_qr_svg: String,
+    pub pair_code: String,
+    pub pair_code_ttl_secs: u64,
+    pub apk_url: String,
+    pub apk_qr_svg: String,
+    pub releases_url: String,
+    pub uinput_denied: bool,
+    pub uinput_missing: bool,
+    pub players: Vec<PepoMotePlayer>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DolphinEasyStatus {
+    pub installed: bool,
+    pub install_kind: String,
+    pub exec_cmd: String,
+    pub config_dir: String,
+    pub rom_dirs: Vec<String>,
+    pub flatpak_available: bool,
+    pub game_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

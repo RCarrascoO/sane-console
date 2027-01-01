@@ -2,10 +2,11 @@ use crate::config;
 use crate::modes;
 use crate::spotifast;
 use crate::types::{
-    AppConfig, CustomGameConfig, EnvironmentBackendInfo, OutputInfo,
+    AppConfig, CustomGameConfig, DolphinEasyStatus, EnvironmentBackendInfo, OutputInfo,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
@@ -153,6 +154,236 @@ fn flatpak_has(needle: &str) -> bool {
     false
 }
 
+pub fn resolve_dolphin_install(cfg: &AppConfig) -> (String, String, PathBuf) {
+    let expanded_ini = PathBuf::from(config::expand_tilde(&cfg.paths.dolphin_ini));
+    let fallback = home_dir()
+        .unwrap_or_else(|| PathBuf::from("~"))
+        .join(".config/dolphin-emu");
+    let cfg_dir = expanded_ini
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or(fallback);
+
+    if has_bin("dolphin-emu") || has_bin("dolphin-emu-nogui") {
+        ("native".to_string(), "dolphin-emu".to_string(), cfg_dir)
+    } else if flatpak_has("org.DolphinEmu.dolphin-emu") {
+        let config_dir = home_dir()
+            .unwrap_or_else(|| PathBuf::from("~"))
+            .join(".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu");
+        ("flatpak".to_string(), "flatpak".to_string(), config_dir)
+    } else {
+        ("none".to_string(), String::new(), cfg_dir)
+    }
+}
+
+pub fn upsert_dolphin_iso_path(ini: &str, dir: &str) -> String {
+    let dir = dir.trim();
+    let mut lines: Vec<String> = ini.lines().map(str::to_string).collect();
+    let mut general_start = None;
+    let mut general_end = None;
+
+    for (idx, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if general_start.is_some() && general_end.is_none() {
+                general_end = Some(idx);
+                break;
+            }
+            if trimmed.eq_ignore_ascii_case("[General]") {
+                general_start = Some(idx);
+            }
+        }
+    }
+    let general_end = general_end.unwrap_or(lines.len());
+
+    if let Some(start) = general_start {
+        let mut existing: Vec<String> = Vec::new();
+        let mut max_index = 0usize;
+        for line in &lines[start + 1..general_end] {
+            let trimmed = line.trim();
+            let Some((key, value)) = trimmed.split_once('=') else {
+                continue;
+            };
+            if let Some(index) = key
+                .trim()
+                .strip_prefix("ISOPath")
+                .and_then(|n| n.parse::<usize>().ok())
+            {
+                max_index = max_index.max(index);
+                let mut value = value.trim().to_string();
+                if value.len() >= 2
+                    && ((value.starts_with('"') && value.ends_with('"'))
+                        || (value.starts_with('\'') && value.ends_with('\'')))
+                {
+                    value = value[1..value.len() - 1].to_string();
+                }
+                if !value.is_empty() && !existing.iter().any(|v| v == &value) {
+                    existing.push(value);
+                }
+            }
+        }
+
+        let already_present = existing.iter().any(|value| value == dir);
+        if !already_present {
+            existing.push(dir.to_string());
+        }
+
+        let mut recursive_seen = false;
+        for line in &mut lines[start + 1..general_end] {
+            let trimmed = line.trim();
+            let Some((key, _)) = trimmed.split_once('=') else {
+                continue;
+            };
+            if key.trim().eq_ignore_ascii_case("RecursiveISOPaths") {
+                *line = "RecursiveISOPaths = True".to_string();
+                recursive_seen = true;
+            }
+        }
+
+        let mut iso_paths_seen = false;
+        for line in &mut lines[start + 1..general_end] {
+            let trimmed = line.trim();
+            let Some((key, _)) = trimmed.split_once('=') else {
+                continue;
+            };
+            if key.trim().eq_ignore_ascii_case("ISOPaths") {
+                *line = format!("ISOPaths = {}", existing.len());
+                iso_paths_seen = true;
+            }
+        }
+
+        let mut inserts = Vec::new();
+        if !already_present {
+            inserts.push(format!("ISOPath{} = {}", max_index + 1, dir));
+        }
+        if !iso_paths_seen {
+            inserts.push(format!("ISOPaths = {}", existing.len()));
+        }
+        if !recursive_seen {
+            inserts.push("RecursiveISOPaths = True".to_string());
+        }
+        for (offset, line) in inserts.into_iter().enumerate() {
+            lines.insert(general_end + offset, line);
+        }
+    } else {
+        if !lines.is_empty() && !lines.last().is_some_and(|line| line.is_empty()) {
+            lines.push(String::new());
+        }
+        lines.push("[General]".to_string());
+        lines.push(format!("ISOPath0 = {}", dir));
+        lines.push("ISOPaths = 1".to_string());
+        lines.push("RecursiveISOPaths = True".to_string());
+    }
+
+    let mut out = lines.join("\n");
+    if ini.ends_with('\n') || !out.is_empty() {
+        out.push('\n');
+    }
+    out
+}
+
+#[allow(dead_code)]
+pub fn dolphin_easy_status(cfg: &AppConfig) -> DolphinEasyStatus {
+    let (install_kind, exec_cmd, config_dir) = resolve_dolphin_install(cfg);
+    let ini_path = if install_kind == "flatpak" {
+        config_dir.join("Dolphin.ini")
+    } else {
+        PathBuf::from(config::expand_tilde(&cfg.paths.dolphin_ini))
+    };
+    let ini = fs::read_to_string(&ini_path).unwrap_or_default();
+    DolphinEasyStatus {
+        installed: install_kind == "native" || install_kind == "flatpak",
+        install_kind,
+        exec_cmd,
+        config_dir: config_dir.to_string_lossy().into_owned(),
+        rom_dirs: crate::library::parse_dolphin_iso_paths(&ini),
+        flatpak_available: has_bin("flatpak"),
+        game_count: crate::library::scan_dolphin(cfg).len(),
+    }
+}
+
+#[allow(dead_code)]
+pub async fn dolphin_easy_install(cfg: &AppConfig) -> Result<DolphinEasyStatus, String> {
+    let (install_kind, _, _) = resolve_dolphin_install(cfg);
+    if install_kind == "native" || install_kind == "flatpak" {
+        return Ok(dolphin_easy_status(cfg));
+    }
+    if !has_bin("flatpak") {
+        return Err("Flatpak no está disponible. Instala el paquete nativo 'dolphin-emu' desde tu gestor de paquetes.".to_string());
+    }
+
+    let remote = run_output("flatpak", &[
+        "remote-add", "--user", "--if-not-exists", "flathub",
+        "https://dl.flathub.org/repo/flathub.flatpakrepo",
+    ], 60_000).await;
+    let Some(remote) = remote else {
+        return Err("No se pudo ejecutar flatpak remote-add (tiempo agotado)".to_string());
+    };
+    if !remote.status.success() {
+        return Err(format!("flatpak remote-add falló: {}", String::from_utf8_lossy(&remote.stderr).trim()));
+    }
+
+    let install = run_output("flatpak", &[
+        "install", "-y", "--user", "flathub", "org.DolphinEmu.dolphin-emu",
+    ], 300_000).await;
+    let Some(install) = install else {
+        return Err("No se pudo ejecutar flatpak install (tiempo agotado)".to_string());
+    };
+    if !install.status.success() {
+        return Err(format!("flatpak install falló: {}", String::from_utf8_lossy(&install.stderr).trim()));
+    }
+    Ok(dolphin_easy_status(cfg))
+}
+
+#[allow(dead_code)]
+pub async fn dolphin_add_rom_dir(cfg: &AppConfig, dir_path: &str) -> Result<DolphinEasyStatus, String> {
+    let expanded = config::expand_tilde(dir_path);
+    let canonical = fs::canonicalize(expanded)
+        .map_err(|e| format!("No se pudo acceder al directorio ROM: {e}"))?;
+    if !canonical.is_dir() {
+        return Err("La ruta ROM no es un directorio".to_string());
+    }
+
+    let (_, _, config_dir) = resolve_dolphin_install(cfg);
+    fs::create_dir_all(&config_dir)
+        .map_err(|e| format!("No se pudo crear el directorio de configuración: {e}"))?;
+    let ini_path = config_dir.join("Dolphin.ini");
+    let ini = fs::read_to_string(&ini_path).unwrap_or_default();
+    let updated = upsert_dolphin_iso_path(&ini, &canonical.to_string_lossy());
+
+    if ini_path.is_file() {
+        let backup = config_dir.join("Dolphin.ini.bak-sane");
+        if !backup.exists() {
+            fs::copy(&ini_path, &backup)
+                .map_err(|e| format!("No se pudo crear el backup: {e}"))?;
+        }
+    }
+
+    let tmp_path = config_dir.join("Dolphin.ini.tmp");
+    fs::write(&tmp_path, updated)
+        .map_err(|e| format!("No se pudo escribir Dolphin.ini: {e}"))?;
+    if let Err(e) = fs::rename(&tmp_path, &ini_path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("No se pudo guardar Dolphin.ini: {e}"));
+    }
+
+    let (install_kind, _, _) = resolve_dolphin_install(cfg);
+    if install_kind == "flatpak" {
+        let filesystem = format!("--filesystem={}:ro", canonical.to_string_lossy());
+        let override_result = run_output("flatpak", &[
+            "override", "--user", filesystem.as_str(), "org.DolphinEmu.dolphin-emu",
+        ], 15_000).await;
+        let Some(override_result) = override_result else {
+            return Err("No se pudo ejecutar flatpak override (tiempo agotado)".to_string());
+        };
+        if !override_result.status.success() {
+            return Err(format!("flatpak override falló: {}", String::from_utf8_lossy(&override_result.stderr).trim()));
+        }
+    }
+    Ok(dolphin_easy_status(cfg))
+}
+
 fn cmd_exists(cmd: &[String]) -> bool {
     let Some(first) = cmd.iter().find(|part| !part.trim().is_empty()) else {
         return false;
@@ -196,7 +427,7 @@ fn detect_integration_detail(id: &str, cfg: &AppConfig) -> Option<&'static str> 
         "dolphin" => {
             if has_bin("dolphin-emu") || has_bin("dolphin-emu-nogui") {
                 Some("PATH")
-            } else if flatpak_has("dolphinemulator") {
+            } else if flatpak_has("org.DolphinEmu.dolphin-emu") {
                 Some("Flatpak")
             } else if config::expand_tilde(&cfg.paths.dolphin_ini).is_file() {
                 Some("config")
@@ -239,7 +470,10 @@ fn detect_integration_detail(id: &str, cfg: &AppConfig) -> Option<&'static str> 
             }
         }
         "pepomote" => {
-            if path_or_bin_exists(&cfg.paths.pepomote_bin) || has_bin("pepomote") {
+            if path_or_bin_exists(&cfg.paths.pepomote_bin)
+                || has_bin("PepoMote")
+                || has_bin("pepomote")
+            {
                 Some("config")
             } else if appimage_contains("pepomote") {
                 Some("~/Applications")
@@ -1006,6 +1240,42 @@ mod tests {
             app_overrides: Default::default(),
             wizard_completed: false,
         }
+    }
+
+    #[test]
+    fn upsert_dolphin_iso_path_empty_ini() {
+        let out = upsert_dolphin_iso_path("", "/tmp/roms");
+        assert!(out.contains("[General]"));
+        assert!(out.contains("ISOPath0 = /tmp/roms"));
+        assert!(out.contains("ISOPaths = 1"));
+        assert!(out.contains("RecursiveISOPaths = True"));
+    }
+
+    #[test]
+    fn upsert_dolphin_iso_path_preserves_core() {
+        let out = upsert_dolphin_iso_path("[Core]\nCPUThread = True\n", "/tmp/roms");
+        assert!(out.contains("[Core]\nCPUThread = True"));
+        assert!(out.contains("[General]"));
+        assert!(out.contains("ISOPath0 = /tmp/roms"));
+    }
+
+    #[test]
+    fn upsert_dolphin_iso_path_does_not_duplicate_existing() {
+        let ini = "[General]\nISOPath0 = /tmp/roms\nISOPaths = 1\nRecursiveISOPaths = False\n[Core]\nCPUThread = True\n";
+        let out = upsert_dolphin_iso_path(ini, "/tmp/roms");
+        assert_eq!(out.matches("ISOPath0 = /tmp/roms").count(), 1);
+        assert!(out.contains("RecursiveISOPaths = True"));
+        assert!(out.contains("[Core]\nCPUThread = True"));
+    }
+
+    #[test]
+    fn upsert_dolphin_iso_path_adds_second_path() {
+        let ini = "[General]\nISOPath0 = /tmp/roms1\nISOPaths = 1\nRecursiveISOPaths = False\n";
+        let out = upsert_dolphin_iso_path(ini, "/tmp/roms2");
+        assert!(out.contains("ISOPath0 = /tmp/roms1"));
+        assert!(out.contains("ISOPath1 = /tmp/roms2"));
+        assert!(out.contains("ISOPaths = 2"));
+        assert!(out.contains("RecursiveISOPaths = True"));
     }
 
     #[test]

@@ -165,6 +165,7 @@ impl SessionManager {
     }
 
     /// Lanza PepoMote en segundo plano, desacoplado de la sesión activa.
+    #[allow(dead_code)]
     pub async fn launch_pepomote(&self, bin: &str) -> Result<(), String> {
         let path = expand_tilde(bin);
         if path.trim().is_empty() || (!Path::new(&path).is_file() && !in_path(&path)) {
@@ -446,6 +447,7 @@ mod tests {
             rom_path: None,
             last_played: None,
             favorite: false,
+            platform: None,
         }
     }
 
