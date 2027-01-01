@@ -25,24 +25,56 @@ fn is_evdev_path(path: &std::path::Path) -> bool {
     path.to_str().is_some_and(|s| s.starts_with("/dev/input/event"))
 }
 
+fn parse_epoll_tfds(fdinfo: &str) -> Vec<i32> {
+    fdinfo
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim_start();
+            let rest = line.strip_prefix("tfd:")?.trim_start();
+            rest.split_whitespace().next()?.parse::<i32>().ok()
+        })
+        .collect()
+}
+
 fn find_open_evdev_fds() -> Vec<i32> {
     let Ok(entries) = std::fs::read_dir("/proc/self/fd") else {
         return Vec::new();
     };
-    entries
-        .filter_map(|e| e.ok())
-        .filter_map(|e| {
-            let fd = e.file_name().to_string_lossy().parse::<i32>().ok()?;
-            is_evdev_path(&std::fs::read_link(e.path()).ok()?).then_some(fd)
-        })
-        .collect()
+    let mut fds = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(epoll_fd) = entry.file_name().to_string_lossy().parse::<i32>() else {
+            continue;
+        };
+        let Ok(link) = std::fs::read_link(entry.path()) else {
+            continue;
+        };
+        if link != std::path::Path::new("anon_inode:[eventpoll]") {
+            continue;
+        }
+        let Ok(fdinfo) =
+            std::fs::read_to_string(format!("/proc/self/fdinfo/{epoll_fd}"))
+        else {
+            continue;
+        };
+        for fd in parse_epoll_tfds(&fdinfo) {
+            let Ok(link) = std::fs::read_link(format!("/proc/self/fd/{fd}")) else {
+                continue;
+            };
+            if is_evdev_path(&link) {
+                fds.push(fd);
+            }
+        }
+    }
+    fds.sort_unstable();
+    fds.dedup();
+    fds
 }
 
 #[cfg(target_os = "linux")]
 fn set_evdev_grab(fd: i32, grab: bool) -> bool {
     const EVIOCGRAB: u64 = 0x4004_4590;
     extern "C" { fn ioctl(fd: i32, request: u64, ...) -> i32; }
-    unsafe { ioctl(fd, EVIOCGRAB, if grab { 1_i32 } else { 0_i32 }) == 0 }
+    unsafe { ioctl(fd, EVIOCGRAB, if grab { 1_usize } else { 0_usize }) == 0 }
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -428,6 +460,17 @@ impl QamOverlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_epoll_tfd_lines() {
+        let fdinfo = "\
+pos:\t0
+flags:\t02000002
+tfd:        42 events: 80000019 data: 42 pos:0 ino:1234 sdev:12
+tfd:        7 events: 80000019 data: 7 pos:0 ino:5678 sdev:13
+";
+        assert_eq!(parse_epoll_tfds(fdinfo), vec![42, 7]);
+    }
 
     #[test]
     fn parses_quickshell_action_lines() {

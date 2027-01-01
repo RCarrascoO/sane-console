@@ -698,6 +698,10 @@ pub fn scan_dolphin_with_roots(
         args.push(rom_path.clone());
         args.push("-C".to_string());
         args.push("Dolphin.Display.Fullscreen=True".to_string());
+        args.push("-C".to_string());
+        args.push("Dolphin.Display.BorderlessFullscreen=True".to_string());
+        args.push("-C".to_string());
+        args.push("Dolphin.Interface.ConfirmStop=False".to_string());
         games.push(GameEntry {
             id,
             title,
@@ -1973,10 +1977,20 @@ ISOPath5 = /no/debe/salir
         assert!(games.iter().any(|game| game.title == "RootGame"));
         assert_eq!(games[0].args[0], "-b");
         assert_eq!(games[0].args[1], "-e");
+        assert_eq!(games[0].args[games[0].args.len() - 6], "-C");
+        assert_eq!(
+            games[0].args[games[0].args.len() - 5],
+            "Dolphin.Display.Fullscreen=True"
+        );
+        assert_eq!(games[0].args[games[0].args.len() - 4], "-C");
+        assert_eq!(
+            games[0].args[games[0].args.len() - 3],
+            "Dolphin.Display.BorderlessFullscreen=True"
+        );
         assert_eq!(games[0].args[games[0].args.len() - 2], "-C");
         assert_eq!(
             games[0].args[games[0].args.len() - 1],
-            "Dolphin.Display.Fullscreen=True"
+            "Dolphin.Interface.ConfirmStop=False"
         );
 
         let _ = fs::remove_dir_all(&root);

@@ -1010,9 +1010,22 @@ async fn focus_window_value(backend: BackendKind, w: &Value) -> Result<(), Strin
 
 async fn fullscreen_window_value(backend: BackendKind, w: &Value) -> Result<(), String> {
     match backend {
-        BackendKind::Niri => run("niri", &["msg", "action", "fullscreen-window"])
-            .await
-            .map(|_| ()),
+        BackendKind::Niri => {
+            if let Some(id) = window_id(w) {
+                if run(
+                    "niri",
+                    &["msg", "action", "set-window-fullscreen", "--id", &id.to_string()],
+                )
+                .await
+                .is_ok()
+                {
+                    return Ok(());
+                }
+            }
+            run("niri", &["msg", "action", "fullscreen-window"])
+                .await
+                .map(|_| ())
+        },
         BackendKind::Hyprland => run("hyprctl", &["dispatch", "fullscreen", "0"])
             .await
             .map(|_| ()),
