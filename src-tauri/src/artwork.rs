@@ -142,6 +142,41 @@ pub fn title_similarity(query: &str, candidate: &str) -> f64 {
     }
 }
 
+fn strip_parentheticals(text: &str) -> String {
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut cleaned = String::new();
+    let mut previous_space = true;
+
+    for ch in text.chars() {
+        if ch == '(' {
+            paren_depth = paren_depth.saturating_add(1);
+        } else if ch == '[' {
+            bracket_depth = bracket_depth.saturating_add(1);
+        } else if ch == ')' {
+            paren_depth = paren_depth.saturating_sub(1);
+        } else if ch == ']' {
+            bracket_depth = bracket_depth.saturating_sub(1);
+        } else if paren_depth == 0 && bracket_depth == 0 {
+            if ch.is_whitespace() {
+                if !previous_space {
+                    cleaned.push(' ');
+                    previous_space = true;
+                }
+            } else {
+                cleaned.push(ch);
+                previous_space = false;
+            }
+        }
+    }
+
+    cleaned.trim().to_string()
+}
+
+fn best_title_similarity(query: &str, candidate: &str) -> f64 {
+    title_similarity(query, candidate).max(title_similarity(query, &strip_parentheticals(candidate)))
+}
+
 pub fn parse_steamgriddb_first_id(json: &str) -> Option<u64> {
     serde_json::from_str::<serde_json::Value>(json)
         .ok()?
@@ -161,6 +196,85 @@ pub fn parse_steamgriddb_first_url(json: &str) -> Option<String> {
         .get("url")?
         .as_str()?;
     is_allowed_art_url(url).then(|| url.to_string())
+}
+
+pub fn parse_steamgriddb_public_best_url(json: &str, query: &str, want_portrait: bool) -> Option<String> {
+    let value = serde_json::from_str::<serde_json::Value>(json).ok()?;
+    let games = value.get("data")?.get("games")?.as_array()?;
+    let mut best_game: Option<(f64, String)> = None;
+
+    for game in games {
+        let Some(name) = game
+            .get("game")
+            .and_then(|meta| meta.get("name"))
+            .and_then(|name| name.as_str())
+        else {
+            continue;
+        };
+        let similarity = best_title_similarity(query, name);
+        if similarity < 0.6 {
+            continue;
+        }
+        let assets = match game.get("assets").and_then(|assets| assets.as_array()) {
+            Some(assets) => assets,
+            None => continue,
+        };
+        let mut best_asset: Option<(u64, u64, u64, String)> = None;
+
+        for asset in assets {
+            if asset.get("nsfw").and_then(|v| v.as_bool()) == Some(true)
+                || asset.get("is_deleted").and_then(|v| v.as_bool()) == Some(true)
+                || asset.get("is_animated").and_then(|v| v.as_bool()) == Some(true)
+            {
+                continue;
+            }
+            let Some(url) = asset.get("url").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            if !is_allowed_art_url(url) {
+                continue;
+            }
+            let width = asset.get("width").and_then(|v| v.as_u64()).unwrap_or(0);
+            let height = asset.get("height").and_then(|v| v.as_u64()).unwrap_or(0);
+            let tier = if want_portrait {
+                if width == 600 && height == 900 {
+                    3
+                } else if height > width && height * 10 >= width * 13 {
+                    2
+                } else if width == height && width > 0 {
+                    1
+                } else {
+                    0
+                }
+            } else if width > height {
+                1
+            } else {
+                0
+            };
+            let hearts = asset.get("hearts").and_then(|v| v.as_u64()).unwrap_or(0);
+            let upvotes = asset.get("upvotes").and_then(|v| v.as_u64()).unwrap_or(0);
+            let downloads = asset.get("downloads").and_then(|v| v.as_u64()).unwrap_or(0);
+            let score = (tier, hearts.saturating_mul(2).saturating_add(upvotes), downloads);
+            let replace = match &best_asset {
+                Some((best_tier, best_engagement, best_downloads, _)) => {
+                    score > (*best_tier, *best_engagement, *best_downloads)
+                }
+                None => true,
+            };
+            if replace {
+                best_asset = Some((tier, hearts.saturating_mul(2).saturating_add(upvotes), downloads, url.to_string()));
+            }
+        }
+
+        if let Some((_, _, _, url)) = best_asset {
+            match &best_game {
+                Some((best_similarity, _)) if similarity <= *best_similarity => {}
+                _ => best_game = Some((similarity, url)),
+            }
+        }
+    }
+
+    best_game.map(|(_, url)| url)
 }
 
 pub fn parse_steam_store_best_appid(json: &str, title: &str) -> Option<u64> {
@@ -210,6 +324,38 @@ async fn curl_get_bytes(url: &str, bearer: Option<&str>, max_bytes: usize) -> Op
     (output.status.success() && output.stdout.len() <= max_bytes).then_some(output.stdout)
 }
 
+async fn curl_post_json(url: &str, json_body: &str, max_bytes: usize) -> Option<String> {
+    let mut command = Command::new("curl");
+    command
+        .args([
+            "-fsSL",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--max-time",
+            "6",
+            "--max-filesize",
+            &max_bytes.to_string(),
+            "-A",
+            "sane-console",
+            "-H",
+            "Content-Type: application/json",
+            "--data-raw",
+            json_body,
+            url,
+        ]);
+    let output = tokio::time::timeout(Duration::from_secs(8), command.output())
+        .await
+        .ok()?
+        .ok()?;
+    if output.status.success() && output.stdout.len() <= max_bytes {
+        String::from_utf8(output.stdout).ok()
+    } else {
+        None
+    }
+}
+
 async fn download_image_to(dir: &Path, key: &str, kind: &str, url: &str) -> Option<String> {
     if !is_allowed_art_url(url) {
         return None;
@@ -228,9 +374,13 @@ async fn download_image_to(dir: &Path, key: &str, kind: &str, url: &str) -> Opti
 }
 
 fn is_miss_fresh_in(dir: &Path, key: &str) -> bool {
-    let Ok(metadata) = std::fs::metadata(dir.join(format!("{key}.miss"))) else {
+    let miss_path = dir.join(format!("{key}.miss"));
+    let Ok(metadata) = std::fs::metadata(&miss_path) else {
         return false;
     };
+    if std::fs::read(&miss_path).ok().as_deref() != Some(b"v2") {
+        return false;
+    }
     metadata
         .modified()
         .ok()
@@ -240,7 +390,7 @@ fn is_miss_fresh_in(dir: &Path, key: &str) -> bool {
 
 fn write_miss_in(dir: &Path, key: &str) {
     if std::fs::create_dir_all(dir).is_ok() {
-        let _ = std::fs::write(dir.join(format!("{key}.miss")), b"");
+        let _ = std::fs::write(dir.join(format!("{key}.miss")), b"v2");
     }
 }
 
@@ -289,11 +439,34 @@ async fn try_steamgriddb_image(
     download_image_to(dir, key, kind, &image_url).await
 }
 
+async fn try_steamgriddb_public_image(
+    dir: &Path,
+    key: &str,
+    kind: &str,
+    asset_type: &str,
+    title: &str,
+    want_portrait: bool,
+) -> Option<String> {
+    let json_body = serde_json::json!({
+        "asset_type": asset_type,
+        "term": title
+    })
+    .to_string();
+    let body = curl_post_json(
+        "https://www.steamgriddb.com/api/public/search/main/games",
+        &json_body,
+        2 * 1024 * 1024,
+    )
+    .await?;
+    let image_url = parse_steamgriddb_public_best_url(&body, title, want_portrait)?;
+    download_image_to(dir, key, kind, &image_url).await
+}
+
 pub async fn fetch_for_game(game: &GameEntry, api_key: &str, force: bool) -> Option<ArtworkUpdate> {
     if game.source == GameSource::Steam && !force {
         return None;
     }
-    if !force && game.cover.is_some() && (api_key.trim().is_empty() || game.hero.is_some()) {
+    if !force && game.cover.is_some() && game.hero.is_some() {
         return None;
     }
 
@@ -304,20 +477,23 @@ pub async fn fetch_for_game(game: &GameEntry, api_key: &str, force: bool) -> Opt
     }
     let mut cover = game.cover.clone();
     let mut hero = game.hero.clone();
-    let mut updated_any = false;
+    let mut updated_cover = false;
+    let mut updated_hero = false;
 
+    // Tier 1: GameTDB for Dolphin/Wii games.
     if game.source == GameSource::Dolphin && (cover.is_none() || force) {
         if let Some(app_id) = game.app_id.as_deref() {
             for url in gametdb_urls_for_id(app_id) {
                 if let Some(path) = download_image_to(&dir, &key, "cover", &url).await {
                     cover = Some(path);
-                    updated_any = true;
+                    updated_cover = true;
                     break;
                 }
             }
         }
     }
 
+    // Tier 2a: SteamGridDB v2, when configured.
     let trimmed_key = api_key.trim();
     if !trimmed_key.is_empty() {
         let search_url = format!(
@@ -342,7 +518,7 @@ pub async fn fetch_for_game(game: &GameEntry, api_key: &str, force: bool) -> Opt
                     }
                     if new_cover.is_some() {
                         cover = new_cover;
-                        updated_any = true;
+                        updated_cover = true;
                     }
                 }
                 if hero.is_none() || force {
@@ -352,14 +528,47 @@ pub async fn fetch_for_game(game: &GameEntry, api_key: &str, force: bool) -> Opt
                         try_steamgriddb_image(&dir, &key, "hero", &hero_url, trimmed_key).await
                     {
                         hero = Some(new_hero);
-                        updated_any = true;
+                        updated_hero = true;
                     }
                 }
             }
         }
     }
 
-    if cover.is_none() || (force && !updated_any) {
+    // Tier 2b: SteamGridDB public endpoint.
+    if cover.is_none() || (force && !updated_cover) {
+        if let Some(new_cover) = try_steamgriddb_public_image(
+            &dir,
+            &key,
+            "cover",
+            "grid",
+            &game.title,
+            true,
+        )
+        .await
+        {
+            cover = Some(new_cover);
+            updated_cover = true;
+        }
+    }
+    if hero.is_none() || (force && !updated_hero) {
+        if let Some(new_hero) = try_steamgriddb_public_image(
+            &dir,
+            &key,
+            "hero",
+            "hero",
+            &game.title,
+            false,
+        )
+        .await
+        {
+            hero = Some(new_hero);
+            updated_hero = true;
+        }
+    }
+
+    // Tier 3: Steam Store.
+    if cover.is_none() || (force && !updated_cover && !updated_hero) {
         let store_url = format!(
             "https://store.steampowered.com/api/storesearch/?term={}&l=english",
             percent_encode(&game.title)
@@ -378,7 +587,7 @@ pub async fn fetch_for_game(game: &GameEntry, api_key: &str, force: bool) -> Opt
                 }
                 if new_cover.is_some() {
                     cover = new_cover;
-                    updated_any = true;
+                    updated_cover = true;
                 }
                 if hero.is_none() || force {
                     let hero_url = format!(
@@ -386,14 +595,14 @@ pub async fn fetch_for_game(game: &GameEntry, api_key: &str, force: bool) -> Opt
                     );
                     if let Some(new_hero) = download_image_to(&dir, &key, "hero", &hero_url).await {
                         hero = Some(new_hero);
-                        updated_any = true;
+                        updated_hero = true;
                     }
                 }
             }
         }
     }
 
-    if updated_any || cover != game.cover || hero != game.hero {
+    if updated_cover || updated_hero || cover != game.cover || hero != game.hero {
         clear_miss_in(&dir, &key);
         Some(ArtworkUpdate {
             id: game.id.clone(),
@@ -401,9 +610,7 @@ pub async fn fetch_for_game(game: &GameEntry, api_key: &str, force: bool) -> Opt
             hero,
         })
     } else {
-        if cover.is_none() {
-            write_miss_in(&dir, &key);
-        }
+        write_miss_in(&dir, &key);
         None
     }
 }
@@ -591,6 +798,48 @@ mod tests {
     }
 
     #[test]
+    fn steamgriddb_public_parser_prefers_600x900_and_filters_nsfw() {
+        let portrait = r#"{
+            "data":{"games":[
+                {"game":{"id":34346,"name":"Dolphin (Emulator)"},"assets":[
+                    {"url":"https://cdn.steamgriddb.com/grid/bad-nsfw.jpg","width":600,"height":900,"hearts":100,"nsfw":true},
+                    {"url":"https://cdn.steamgriddb.com/grid/bad-animated.jpg","width":600,"height":900,"hearts":100,"is_animated":true},
+                    {"url":"https://cdn.steamgriddb.com/grid/bad-deleted.jpg","width":600,"height":900,"hearts":100,"is_deleted":true},
+                    {"url":"https://evil.example/grid/bad-host.jpg","width":600,"height":900,"hearts":100},
+                    {"url":"https://cdn.steamgriddb.com/grid/square.jpg","width":512,"height":512,"hearts":100},
+                    {"url":"https://cdn.steamgriddb.com/grid/portrait.jpg","width":600,"height":900,"hearts":1}
+                ]},
+                {"game":{"id":5300000,"name":"Modrinth (Program)"},"assets":[
+                    {"url":"https://cdn.steamgriddb.com/grid/modrinth.jpg","width":600,"height":900,"hearts":100}
+                ]}
+            ]}
+        }"#;
+        assert_eq!(
+            parse_steamgriddb_public_best_url(portrait, "Dolphin Emulator", true),
+            Some("https://cdn.steamgriddb.com/grid/portrait.jpg".to_string())
+        );
+        assert_eq!(
+            parse_steamgriddb_public_best_url(portrait, "Modrinth", true),
+            Some("https://cdn.steamgriddb.com/grid/modrinth.jpg".to_string())
+        );
+
+        let hero = r#"{"data":{"games":[
+            {"game":{"id":34346,"name":"Dolphin (Emulator)"},"assets":[
+                {"url":"https://cdn.steamgriddb.com/hero/square.jpg","width":600,"height":600,"hearts":100},
+                {"url":"https://cdn.steamgriddb.com/hero/landscape.jpg","width":1920,"height":1080,"hearts":1}
+            ]}
+        ]}}"#;
+        assert_eq!(
+            parse_steamgriddb_public_best_url(hero, "Dolphin Emulator", false),
+            Some("https://cdn.steamgriddb.com/hero/landscape.jpg".to_string())
+        );
+        assert_eq!(
+            parse_steamgriddb_public_best_url(hero, "Completely Unrelated", true),
+            None
+        );
+    }
+
+    #[test]
     fn cached_art_and_miss_ttl_in_temp_dir() {
         let dir = temp_dir("cache");
         let key = cache_key("game-id");
@@ -613,6 +862,9 @@ mod tests {
                     .into()
             )
         );
+
+        fs::write(dir.join(format!("{key}.miss")), b"").unwrap();
+        assert!(!is_miss_fresh_in(&dir, &key));
 
         write_miss_in(&dir, &key);
         assert!(is_miss_fresh_in(&dir, &key));

@@ -1378,12 +1378,16 @@ async fn artwork_fetch_missing(
     app: AppHandle,
     state: State<'_, AppState>,
     force: bool,
+    retry_misses: Option<bool>,
 ) -> Result<usize, String> {
     let cfg = cfg_snapshot(&state).await;
     let api_key = config::effective_steamgriddb_key(&cfg);
     let games = tokio::task::spawn_blocking(move || library::scan_all(&cfg))
         .await
         .map_err(|e| e.to_string())?;
+    if force || retry_misses.unwrap_or(false) {
+        artwork::clear_all_misses();
+    }
     let count = artwork::fetch_missing(games, api_key, force, move |upd| {
         let _ = app.emit("artwork-updated", &upd);
     })

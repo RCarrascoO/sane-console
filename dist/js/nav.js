@@ -934,8 +934,7 @@ export function createNavController(deps = {}) {
     if (action === "x") {
       if (state.tab === "games" && !state.overlayOpen && !isLaunchScreenOpen() && !anyModalOpen()) {
         state.lastInputAt = Date.now();
-        if (state.gamesView === "all") deps.onOpenGamesSearch?.();
-        else deps.onOpenGameOptions?.();
+        deps.onOpenGameOptions?.();
       }
       return;
     }
@@ -1049,8 +1048,7 @@ export function createNavController(deps = {}) {
     if ((key === "x" || key === "X") && state.tab === "games" && !state.overlayOpen && !isLaunchScreenOpen() && !anyModalOpen()) {
       e.preventDefault();
       state.lastInputAt = Date.now();
-      if (state.gamesView === "all") deps.onOpenGamesSearch?.();
-      else deps.onOpenGameOptions?.();
+      deps.onOpenGameOptions?.();
       return;
     }
     if ((key === "f" || key === "F") && state.tab === "games" && !state.overlayOpen && !isLaunchScreenOpen() && !anyModalOpen()) {

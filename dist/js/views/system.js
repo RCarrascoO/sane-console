@@ -78,7 +78,7 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
     const el = $("art-status");
     if (!el) return;
     const st = state.artwork || {};
-    el.textContent = `GameTDB (Wii/GC): Activo · SteamGridDB: ${st.steamgriddb_configured ? "Configurada" : "Sin clave"}${st.cached_count ? ` · ${st.cached_count} en caché` : ""}`;
+    el.textContent = `GameTDB (Wii/GC) + SteamGridDB: Activo${st.steamgriddb_configured ? " (API v2)" : " (público)"}${st.cached_count ? ` · ${st.cached_count} en caché` : ""}`;
   }
 
   async function refreshArtworkStatus() {
@@ -739,7 +739,7 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
       if (btn) btn.disabled = true;
       toast("Buscando carátulas faltantes…");
       try {
-        const n = await call("artwork_fetch_missing", { force: false });
+        const n = await call("artwork_fetch_missing", { force: false, retryMisses: true });
         await refreshArtworkStatus();
         toast(n > 0 ? `${n} carátula(s) descargada(s)` : "No se encontraron carátulas nuevas");
       } finally {
