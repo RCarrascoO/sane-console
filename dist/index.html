@@ -684,6 +684,22 @@
                   </div>
                 </div>
 
+                <div id="artwork-card" class="emu-card">
+                  <div class="emu-card-head">
+                    <h3>Carátulas automáticas</h3>
+                    <strong id="art-status">GameTDB (Wii/GC): Activo · SteamGridDB: Sin clave</strong>
+                  </div>
+                  <small class="clip-modal-meta">Wii y GameCube funcionan sin clave (GameTDB). Añade tu API key gratuita de steamgriddb.com para juegos manuales y fondos Hero.</small>
+                  <div class="emu-dir-row">
+                    <input id="sgdb-key-input" type="password" placeholder="API key de SteamGridDB (opcional)" autocomplete="off" />
+                    <button id="btn-sgdb-osk" type="button" class="cta-ghost">Teclado</button>
+                    <button id="btn-sgdb-save" type="button" class="cta-ghost">Guardar clave</button>
+                  </div>
+                  <div class="head-actions">
+                    <button id="btn-art-fetch-all" type="button" class="cta-ghost">Buscar carátulas faltantes</button>
+                  </div>
+                </div>
+
                 <div class="voice-bridge-box sys-bridge-row">
                   <div class="bridge-head">
                     <div>
@@ -848,6 +864,7 @@
           <button id="gopt-gamescope" type="button" class="gopt-btn"><span>Pantalla optimizada (Gamescope)</span><small id="gopt-gs-val">OFF</small></button>
           <button id="gopt-proton" type="button" class="gopt-btn hidden"><span>Compatibilidad (Proton)</span><small id="gopt-proton-val">Auto</small></button>
           <button id="gopt-pepomote" type="button" class="gopt-btn hidden"><span>Mando móvil (PepoMote)</span><small id="gopt-pepomote-val">Auto</small></button>
+          <button id="gopt-fetch-cover" type="button" class="gopt-btn hidden"><span>Buscar carátula</span><small id="gopt-cover-val">Auto</small></button>
           <button id="gopt-validate" type="button" class="gopt-btn hidden"><span>Verificar archivos</span></button>
           <button id="gopt-uninstall" type="button" class="gopt-btn danger hidden"><span>Desinstalar juego</span></button>
           <button id="gopt-remove-custom" type="button" class="gopt-btn danger hidden"><span>Quitar de la biblioteca</span></button>

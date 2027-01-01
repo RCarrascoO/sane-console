@@ -74,6 +74,19 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
     }
   }
 
+  function renderArtworkStatus() {
+    const el = $("art-status");
+    if (!el) return;
+    const st = state.artwork || {};
+    el.textContent = `GameTDB (Wii/GC): Activo · SteamGridDB: ${st.steamgriddb_configured ? "Configurada" : "Sin clave"}${st.cached_count ? ` · ${st.cached_count} en caché` : ""}`;
+  }
+
+  async function refreshArtworkStatus() {
+    const st = await call("artwork_status");
+    if (st) state.artwork = st;
+    renderArtworkStatus();
+  }
+
   async function refreshDolphinEasy() {
     if (!isTauri) {
       renderDolphinEasy();
@@ -703,6 +716,34 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
           renderLibraryStats();
         }
         toast(`Carpeta añadida · ${info.game_count || 0} juego(s) en Dolphin`);
+        call("artwork_fetch_missing", { force: false });
+      }
+    });
+    $("btn-sgdb-osk")?.addEventListener("click", () => {
+      osk?.show?.($("sgdb-key-input"), $("sgdb-key-input")?.value || "", { mask: true, submitLabel: "Listo" });
+    });
+    $("btn-sgdb-save")?.addEventListener("click", async () => {
+      const apiKey = $("sgdb-key-input")?.value?.trim() || "";
+      const st = await call("artwork_set_sgdb_key", { apiKey });
+      if (st) {
+        state.artwork = st;
+        const input = $("sgdb-key-input");
+        if (input) input.value = "";
+        renderArtworkStatus();
+        toast(apiKey ? "Clave de SteamGridDB guardada" : "Clave de SteamGridDB eliminada");
+        if (apiKey) call("artwork_fetch_missing", { force: false });
+      }
+    });
+    $("btn-art-fetch-all")?.addEventListener("click", async () => {
+      const btn = $("btn-art-fetch-all");
+      if (btn) btn.disabled = true;
+      toast("Buscando carátulas faltantes…");
+      try {
+        const n = await call("artwork_fetch_missing", { force: false });
+        await refreshArtworkStatus();
+        toast(n > 0 ? `${n} carátula(s) descargada(s)` : "No se encontraron carátulas nuevas");
+      } finally {
+        if (btn) btn.disabled = false;
       }
     });
     $("btn-app-upd-check")?.addEventListener("click", () => refreshAppUpdate(true));
@@ -759,6 +800,7 @@ export function createSystemController({ state, sfx, osk, nav, getWizard, getCon
     renderUpdates, refreshUpdates, appendUpdateLog,
     renderAppUpdate, refreshAppUpdate, installAppUpdate, handleAppUpdateProgress,
     renderDolphinEasy, refreshDolphinEasy,
+    renderArtworkStatus, refreshArtworkStatus,
     openUpdateModal, closeUpdateModal, startNativeUpdate,
     clearSysPowerConfirm, renderSfxUi, toggleSfxMute, bindEvents,
   };

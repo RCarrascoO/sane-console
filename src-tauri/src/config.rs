@@ -26,8 +26,7 @@ pub fn config_exists() -> bool {
     config_path().is_file()
 }
 
-/// Guarda con escritura atómica `.tmp` + `rename` (lo usará el wizard).
-#[allow(dead_code)]
+/// Guarda con escritura atómica `.tmp` + `rename`.
 pub fn save_config(cfg: &AppConfig) -> Result<(), String> {
     let raw = toml::to_string_pretty(cfg).map_err(|e| e.to_string())?;
     let path = config_path();
@@ -155,7 +154,20 @@ pub fn default_config() -> AppConfig {
         },
         custom_games: vec![],
         app_overrides: HashMap::new(),
+        steamgriddb_api_key: String::new(),
         wizard_completed: false,
+    }
+}
+
+pub fn effective_steamgriddb_key(cfg: &AppConfig) -> String {
+    let configured = cfg.steamgriddb_api_key.trim();
+    if !configured.is_empty() {
+        configured.to_string()
+    } else {
+        std::env::var("STEAMGRIDDB_API_KEY")
+            .unwrap_or_default()
+            .trim()
+            .to_string()
     }
 }
 

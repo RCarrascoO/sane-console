@@ -149,6 +149,7 @@ pub fn find_steam_cover(steam_root: &Path, app_id: &str) -> (Option<String>, Opt
 pub fn parse_dolphin_iso_paths(ini_content: &str) -> Vec<String> {
     let mut in_general = false;
     let mut found: Vec<(usize, String)> = Vec::new();
+    let mut iso_paths_limit: Option<usize> = None;
 
     for raw_line in ini_content.lines() {
         let line = raw_line.trim();
@@ -162,8 +163,14 @@ pub fn parse_dolphin_iso_paths(ini_content: &str) -> Vec<String> {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
+        let key = key.trim();
+        if key.eq_ignore_ascii_case("ISOPaths") {
+            if let Ok(limit) = value.trim().parse::<usize>() {
+                iso_paths_limit = Some(limit);
+            }
+            continue;
+        }
         let Some(index) = key
-            .trim()
             .strip_prefix("ISOPath")
             .and_then(|n| n.parse::<usize>().ok())
         else {
@@ -182,56 +189,142 @@ pub fn parse_dolphin_iso_paths(ini_content: &str) -> Vec<String> {
     }
 
     found.sort_by_key(|(index, _)| *index);
-    found.into_iter().map(|(_, path)| path).collect()
+    found
+        .into_iter()
+        .filter(|(index, _)| iso_paths_limit.map_or(true, |limit| *index < limit))
+        .map(|(_, path)| path)
+        .collect()
 }
 
-pub fn classify_dolphin_rom(path: &Path) -> &'static str {
-    if let Some(ext) = path.extension().and_then(|ext| ext.to_str()) {
-        match ext.to_ascii_lowercase().as_str() {
-            "wbfs" | "wad" => return "wii",
-            "gcm" => return "gc",
-            _ => {}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DolphinRomMeta {
+    pub platform: &'static str,
+    pub game_id: Option<String>,
+    pub internal_title: Option<String>,
+}
+
+fn valid_game_id(raw: &[u8]) -> Option<String> {
+    let bytes = raw.get(..6)?;
+    if bytes
+        .iter()
+        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    {
+        Some(String::from_utf8_lossy(bytes).into_owned())
+    } else {
+        None
+    }
+}
+
+fn clean_cstr(raw: &[u8]) -> Option<String> {
+    let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+    let text = String::from_utf8_lossy(&raw[..end]).trim().to_string();
+    if text.is_empty() || text.chars().all(|c| c.is_control()) {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+pub fn extract_dolphin_rom_meta(path: &Path) -> DolphinRomMeta {
+    use std::io::Read;
+
+    let mut buf = [0u8; 0x1080];
+    let mut len = 0usize;
+    if let Ok(mut file) = fs::File::open(path) {
+        while len < buf.len() {
+            match file.read(&mut buf[len..]) {
+                Ok(0) => break,
+                Ok(n) => len += n,
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+    }
+    let buf = &buf[..len];
+
+    if len >= 0x20 {
+        let wii_magic = buf[0x18..0x1C] == [0x5D, 0x1C, 0x9E, 0xA3];
+        let gc_magic = buf[0x1C..0x20] == [0xC2, 0x33, 0x9F, 0x3D];
+        if wii_magic || gc_magic {
+            return DolphinRomMeta {
+                platform: if wii_magic { "wii" } else { "gc" },
+                game_id: valid_game_id(&buf[0..6]),
+                internal_title: if len >= 0x60 {
+                    clean_cstr(&buf[0x20..0x60])
+                } else {
+                    None
+                },
+            };
         }
     }
 
-    if path.is_file() {
-        if let Ok(mut file) = fs::File::open(path) {
-            use std::io::Read;
-            let mut buf = [0u8; 128];
-            if let Ok(len) = file.read(&mut buf) {
-                if len >= 0x20 {
-                    if buf[0x18..0x1C] == [0x5D, 0x1C, 0x9E, 0xA3] {
-                        return "wii";
-                    }
-                    if buf[0x1C..0x20] == [0xC2, 0x33, 0x9F, 0x3D] {
-                        return "gc";
-                    }
-                }
-                if len >= 0x4C
-                    && (&buf[0..4] == b"RVZ\x01" || &buf[0..4] == b"WIA\x01")
-                {
-                    let format_type =
-                        u32::from_be_bytes([buf[0x48], buf[0x49], buf[0x4A], buf[0x4B]]);
-                    match format_type {
-                        1 => return "gc",
-                        2 => return "wii",
-                        _ => {}
-                    }
-                }
-                if len >= 0x78 {
-                    if buf[0x70..0x74] == [0x5D, 0x1C, 0x9E, 0xA3] {
-                        return "wii";
-                    }
-                    if buf[0x74..0x78] == [0xC2, 0x33, 0x9F, 0x3D] {
-                        return "gc";
-                    }
-                }
+    if len >= 0x4C && (&buf[0..4] == b"RVZ\x01" || &buf[0..4] == b"WIA\x01") {
+        let format_type = u32::from_be_bytes([buf[0x48], buf[0x49], buf[0x4A], buf[0x4B]]);
+        let mut platform = match format_type {
+            1 => Some("gc"),
+            2 => Some("wii"),
+            _ => None,
+        };
+        if platform.is_none() && len >= 0x78 {
+            if buf[0x70..0x74] == [0x5D, 0x1C, 0x9E, 0xA3] {
+                platform = Some("wii");
+            } else if buf[0x74..0x78] == [0xC2, 0x33, 0x9F, 0x3D] {
+                platform = Some("gc");
+            }
+        }
+        if let Some(platform) = platform {
+            return DolphinRomMeta {
+                platform,
+                game_id: if len >= 0x5E {
+                    valid_game_id(&buf[0x58..0x5E])
+                } else {
+                    None
+                },
+                internal_title: if len > 0x78 {
+                    clean_cstr(&buf[0x78..len.min(0xB8)])
+                } else {
+                    None
+                },
+            };
+        }
+    }
+
+    if len >= 0x260 && &buf[0..4] == b"WBFS" {
+        let hd_sector_shift = buf[8];
+        if (9..=12).contains(&hd_sector_shift) {
+            let off = 1usize << hd_sector_shift;
+            if off + 0x60 <= len {
+                return DolphinRomMeta {
+                    platform: "wii",
+                    game_id: valid_game_id(&buf[off..off + 6]),
+                    internal_title: clean_cstr(&buf[off + 0x20..off + 0x60]),
+                };
             }
         }
     }
 
+    if let Some(ext) = path.extension().and_then(|ext| ext.to_str()) {
+        match ext.to_ascii_lowercase().as_str() {
+            "wbfs" | "wad" => {
+                return DolphinRomMeta {
+                    platform: "wii",
+                    game_id: None,
+                    internal_title: None,
+                };
+            }
+            "gcm" => {
+                return DolphinRomMeta {
+                    platform: "gc",
+                    game_id: None,
+                    internal_title: None,
+                };
+            }
+            _ => {}
+        }
+    }
+
     let lower = path.to_string_lossy().to_ascii_lowercase();
-    if lower.contains("gamecube")
+    let platform = if lower.contains("gamecube")
         || lower.contains("/gc/")
         || lower.contains("(gc)")
         || lower.contains("[gc]")
@@ -239,10 +332,72 @@ pub fn classify_dolphin_rom(path: &Path) -> &'static str {
         "gc"
     } else {
         "wii"
+    };
+    DolphinRomMeta {
+        platform,
+        game_id: None,
+        internal_title: None,
     }
 }
 
-pub fn parse_dolphin_recursive(ini: &str) -> bool {
+#[cfg(test)]
+pub fn classify_dolphin_rom(path: &Path) -> &'static str {
+    extract_dolphin_rom_meta(path).platform
+}
+
+fn is_game_id_title(value: &str) -> bool {
+    value.len() == 6
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+pub fn clean_rom_title(stem: &str, internal_title: Option<&str>) -> String {
+    let mut cleaned = String::new();
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    for ch in stem.chars() {
+        match ch {
+            '(' => {
+                paren_depth += 1;
+                continue;
+            }
+            ')' => {
+                paren_depth = paren_depth.saturating_sub(1);
+                continue;
+            }
+            '[' => {
+                bracket_depth += 1;
+                continue;
+            }
+            ']' => {
+                bracket_depth = bracket_depth.saturating_sub(1);
+                continue;
+            }
+            _ => {}
+        }
+        if paren_depth == 0 && bracket_depth == 0 {
+            cleaned.push(if ch == '_' { ' ' } else { ch });
+        }
+    }
+    let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !cleaned.is_empty() && !is_game_id_title(&cleaned) {
+        return cleaned;
+    }
+    if let Some(title) = internal_title {
+        let normalized = title
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect::<String>();
+        let normalized = normalized.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !normalized.is_empty() {
+            return normalized;
+        }
+    }
+    stem.to_string()
+}
+
+pub fn parse_dolphin_recursive_mode(ini: &str) -> Option<bool> {
     let mut in_general = false;
     for raw_line in ini.lines() {
         let line = raw_line.trim();
@@ -257,10 +412,41 @@ pub fn parse_dolphin_recursive(ini: &str) -> bool {
             continue;
         };
         if key.trim().eq_ignore_ascii_case("RecursiveISOPaths") {
-            return value.trim().eq_ignore_ascii_case("true");
+            return Some(value.trim().eq_ignore_ascii_case("true"));
         }
     }
-    false
+    None
+}
+
+#[cfg(test)]
+pub fn parse_dolphin_recursive(ini: &str) -> bool {
+    parse_dolphin_recursive_mode(ini) == Some(true)
+}
+
+pub fn standard_dolphin_rom_dirs(home: &Path) -> Vec<PathBuf> {
+    const RELATIVE: [&str; 16] = [
+        "Emulation/roms/wii",
+        "Emulation/roms/gc",
+        "Emulation/roms/gamecube",
+        "retrodeck/roms/wii",
+        "retrodeck/roms/gc",
+        "retrodeck/roms/gamecube",
+        "ROMs/Wii",
+        "ROMs/GameCube",
+        "ROMs/wii",
+        "ROMs/gc",
+        "Games/Wii",
+        "Games/GameCube",
+        "Games/Dolphin",
+        "Juegos/Wii",
+        "Juegos/GameCube",
+        "Juegos/Dolphin",
+    ];
+    RELATIVE
+        .iter()
+        .map(|rel| home.join(rel))
+        .filter(|path| path.is_dir())
+        .collect()
 }
 
 fn is_steam_manifest(name: &str) -> bool {
@@ -423,84 +609,111 @@ fn scan_dolphin_directory(
     files
 }
 
-/// Escanea los ISOs configurados en `Dolphin.ini`.
-pub fn scan_dolphin(cfg: &AppConfig) -> Vec<GameEntry> {
-    let (install_kind, _exec, config_dir) =
-        crate::system_extras::resolve_dolphin_install(cfg);
-    let ini_path = match install_kind.as_str() {
-        "flatpak" => config_dir.join("Dolphin.ini"),
-        "native" | "none" => PathBuf::from(expand_tilde(&cfg.paths.dolphin_ini)),
-        _ => PathBuf::from(expand_tilde(&cfg.paths.dolphin_ini)),
-    };
-    let Ok(ini_content) = fs::read_to_string(ini_path) else {
-        return Vec::new();
-    };
-    let recursive = parse_dolphin_recursive(&ini_content);
-    let args_prefix = if install_kind == "flatpak" {
-        vec![
-            "run".to_string(),
-            "org.DolphinEmu.dolphin-emu".to_string(),
-            "-b".to_string(),
-            "-e".to_string(),
-        ]
-    } else {
-        vec!["-b".to_string(), "-e".to_string()]
-    };
-    let exec = if install_kind == "flatpak" {
-        "flatpak".to_string()
-    } else {
-        "dolphin-emu".to_string()
-    };
+pub fn scan_dolphin_with_roots(
+    ini_paths: &[PathBuf],
+    extra_dirs: &[PathBuf],
+    install_kind: &str,
+    exec_cmd: &str,
+) -> Vec<GameEntry> {
+    let mut files_to_scan: Vec<PathBuf> = Vec::new();
+
+    for ini_path in ini_paths {
+        let Ok(ini_content) = fs::read_to_string(ini_path) else {
+            continue;
+        };
+        let max_depth = match parse_dolphin_recursive_mode(&ini_content) {
+            Some(true) => 4,
+            None => 2,
+            Some(false) => 0,
+        };
+        for raw_path in parse_dolphin_iso_paths(&ini_content) {
+            let path = PathBuf::from(expand_tilde(&raw_path));
+            if path.is_file() {
+                if has_rom_extension(&path) {
+                    files_to_scan.push(path);
+                }
+            } else {
+                let mut visited: HashSet<PathBuf> = HashSet::new();
+                files_to_scan.extend(scan_dolphin_directory(
+                    &path,
+                    max_depth > 0,
+                    max_depth,
+                    0,
+                    &mut visited,
+                ));
+            }
+        }
+    }
+
+    if install_kind != "none" {
+        for dir in extra_dirs {
+            let mut visited: HashSet<PathBuf> = HashSet::new();
+            files_to_scan.extend(scan_dolphin_directory(dir, true, 3, 0, &mut visited));
+        }
+    }
 
     let mut games = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut visited: HashSet<PathBuf> = HashSet::new();
+    let mut seen_canonical: HashSet<PathBuf> = HashSet::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
 
-    for raw_path in parse_dolphin_iso_paths(&ini_content) {
-        let path = PathBuf::from(expand_tilde(&raw_path));
-        let files: Vec<PathBuf> = if path.is_file() {
-            if has_rom_extension(&path) {
-                vec![path]
-            } else {
-                Vec::new()
-            }
-        } else {
-            scan_dolphin_directory(&path, recursive, 4, 0, &mut visited)
-        };
-
-        for file in files {
-            let Some(filename) = file.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            let id = format!("dolphin:{}", filename);
-            if !seen.insert(id.clone()) {
-                continue;
-            }
-            let Some(title) = file.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let rom_path = file.to_string_lossy().into_owned();
-            let mut args = args_prefix.clone();
-            args.push(rom_path.clone());
-            args.push("-C".to_string());
-            args.push("Dolphin.Display.Fullscreen=True".to_string());
-            games.push(GameEntry {
-                id,
-                title: title.to_string(),
-                source: GameSource::Dolphin,
-                exec: exec.clone(),
-                args,
-                cover: None,
-                hero: None,
-                installed: true,
-                use_gamescope: false,
-                app_id: None,
-                rom_path: Some(rom_path),
-                last_played: None,
-                favorite: false,
-                platform: Some(classify_dolphin_rom(&file).to_string()),
-            });
+    for file in files_to_scan {
+        let canonical = fs::canonicalize(&file).unwrap_or_else(|_| file.clone());
+        if !seen_canonical.insert(canonical) {
+            continue;
         }
+        let Some(filename) = file.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let id = format!("dolphin:{}", filename);
+        if !seen_ids.insert(id.clone()) {
+            continue;
+        }
+        let Some(stem) = file.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let meta = extract_dolphin_rom_meta(&file);
+        let title = clean_rom_title(stem, meta.internal_title.as_deref());
+        let rom_path = file.to_string_lossy().into_owned();
+        let (exec, mut args) = match install_kind {
+            "flatpak" => (
+                "flatpak".to_string(),
+                vec![
+                    "run".to_string(),
+                    "org.DolphinEmu.dolphin-emu".to_string(),
+                    "-b".to_string(),
+                    "-e".to_string(),
+                ],
+            ),
+            "appimage" => (exec_cmd.to_string(), vec!["-b".to_string(), "-e".to_string()]),
+            _ => (
+                if exec_cmd.is_empty() {
+                    "dolphin-emu"
+                } else {
+                    exec_cmd
+                }
+                .to_string(),
+                vec!["-b".to_string(), "-e".to_string()],
+            ),
+        };
+        args.push(rom_path.clone());
+        args.push("-C".to_string());
+        args.push("Dolphin.Display.Fullscreen=True".to_string());
+        games.push(GameEntry {
+            id,
+            title,
+            source: GameSource::Dolphin,
+            exec,
+            args,
+            cover: None,
+            hero: None,
+            installed: true,
+            use_gamescope: false,
+            app_id: meta.game_id,
+            rom_path: Some(rom_path),
+            last_played: None,
+            favorite: false,
+            platform: Some(meta.platform.to_string()),
+        });
     }
 
     games.sort_by(|a, b| {
@@ -509,6 +722,19 @@ pub fn scan_dolphin(cfg: &AppConfig) -> Vec<GameEntry> {
             .cmp(&b.title.to_ascii_lowercase())
     });
     games
+}
+
+/// Escanea los ISOs configurados en `Dolphin.ini`.
+pub fn scan_dolphin(cfg: &AppConfig) -> Vec<GameEntry> {
+    let (install_kind, exec_cmd, _config_dir) =
+        crate::system_extras::resolve_dolphin_install(cfg);
+    let ini_paths = crate::system_extras::discover_dolphin_ini_paths(cfg);
+    let extra_dirs = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .map(|home| standard_dolphin_rom_dirs(&home))
+        .unwrap_or_default();
+    scan_dolphin_with_roots(&ini_paths, &extra_dirs, &install_kind, &exec_cmd)
 }
 
 fn first_existing_image(base: &Path, stem: &str) -> Option<String> {
@@ -1037,6 +1263,15 @@ pub fn scan_all_with_meta(
         }
         game.last_played = recent.get(&game.id).copied();
         game.favorite = favorites.iter().any(|id| id == &game.id);
+        if game.cover.is_none() || game.hero.is_none() {
+            let (cached_cover, cached_hero) = crate::artwork::cached_art_for(&game.id);
+            if game.cover.is_none() {
+                game.cover = cached_cover;
+            }
+            if game.hero.is_none() {
+                game.hero = cached_hero;
+            }
+        }
     }
 
     sort_games(&mut games);
@@ -1479,6 +1714,238 @@ ISOPath5 = /no/debe/salir
     }
 
     #[test]
+    fn parse_dolphin_iso_paths_respects_iso_paths_limit() {
+        let ini = "[General]\nISOPath0 = /a\nISOPath1 = /b\nISOPath2 = /orphan\nISOPaths = 2\n";
+        assert_eq!(
+            parse_dolphin_iso_paths(ini),
+            vec!["/a".to_string(), "/b".to_string()]
+        );
+        let ini_without_limit = "[General]\nISOPath2 = /c\nISOPath0 = /a\nISOPath1 = /b\n";
+        assert_eq!(
+            parse_dolphin_iso_paths(ini_without_limit),
+            vec!["/a".to_string(), "/b".to_string(), "/c".to_string()]
+        );
+    }
+
+    #[test]
+    fn parse_dolphin_recursive_mode_tristate() {
+        assert_eq!(
+            parse_dolphin_recursive_mode("[General]\nRecursiveISOPaths = True\n"),
+            Some(true)
+        );
+        assert_eq!(
+            parse_dolphin_recursive_mode("[General]\nRecursiveISOPaths = false\n"),
+            Some(false)
+        );
+        assert_eq!(
+            parse_dolphin_recursive_mode("[Core]\nRecursiveISOPaths = True\n"),
+            None
+        );
+        assert_eq!(
+            parse_dolphin_recursive_mode("[General]\nISOPath0 = /x\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn extract_dolphin_rom_meta_rvz_iso_wbfs() {
+        let root = temp_dir("dolphin-meta");
+        let write = |name: &str, data: &[u8]| -> PathBuf {
+            let path = root.join(name);
+            fs::write(&path, data).unwrap();
+            path
+        };
+
+        let mut rvz_wii = vec![0u8; 0xC0];
+        rvz_wii[0..4].copy_from_slice(b"RVZ\x01");
+        rvz_wii[0x48..0x4C].copy_from_slice(&2u32.to_be_bytes());
+        rvz_wii[0x58..0x5E].copy_from_slice(b"SP2E01");
+        rvz_wii[0x78..0x78 + 17].copy_from_slice(b"Wii Sports Resort");
+        let path = write("wii_sports.rvz", &rvz_wii);
+        assert_eq!(
+            extract_dolphin_rom_meta(&path),
+            DolphinRomMeta {
+                platform: "wii",
+                game_id: Some("SP2E01".to_string()),
+                internal_title: Some("Wii Sports Resort".to_string()),
+            }
+        );
+
+        let mut wia_gc = vec![0u8; 0xC0];
+        wia_gc[0..4].copy_from_slice(b"WIA\x01");
+        wia_gc[0x48..0x4C].copy_from_slice(&1u32.to_be_bytes());
+        wia_gc[0x58..0x5E].copy_from_slice(b"RZTP01");
+        wia_gc[0x78..0x78 + 17].copy_from_slice(b"Twilight Princess");
+        let path = write("twilight.wia", &wia_gc);
+        assert_eq!(
+            extract_dolphin_rom_meta(&path),
+            DolphinRomMeta {
+                platform: "gc",
+                game_id: Some("RZTP01".to_string()),
+                internal_title: Some("Twilight Princess".to_string()),
+            }
+        );
+
+        let mut iso_gc = vec![0u8; 0x100];
+        iso_gc[0..6].copy_from_slice(b"GZLE01");
+        iso_gc[0x1C..0x20].copy_from_slice(&[0xC2, 0x33, 0x9F, 0x3D]);
+        iso_gc[0x20..0x20 + 10].copy_from_slice(b"Wind Waker");
+        let path = write("wind_waker.iso", &iso_gc);
+        assert_eq!(
+            extract_dolphin_rom_meta(&path),
+            DolphinRomMeta {
+                platform: "gc",
+                game_id: Some("GZLE01".to_string()),
+                internal_title: Some("Wind Waker".to_string()),
+            }
+        );
+
+        let mut iso_wii = vec![0u8; 0x100];
+        iso_wii[0..6].copy_from_slice(b"RMGE01");
+        iso_wii[0x18..0x1C].copy_from_slice(&[0x5D, 0x1C, 0x9E, 0xA3]);
+        iso_wii[0x20..0x20 + 18].copy_from_slice(b"Super Mario Galaxy");
+        let path = write("galaxy.iso", &iso_wii);
+        assert_eq!(
+            extract_dolphin_rom_meta(&path),
+            DolphinRomMeta {
+                platform: "wii",
+                game_id: Some("RMGE01".to_string()),
+                internal_title: Some("Super Mario Galaxy".to_string()),
+            }
+        );
+
+        let mut wbfs = vec![0u8; 0x300];
+        wbfs[0..4].copy_from_slice(b"WBFS");
+        wbfs[8] = 9;
+        let off = 1usize << 9;
+        wbfs[off..off + 6].copy_from_slice(b"RSPE01");
+        wbfs[off + 0x20..off + 0x20 + 10].copy_from_slice(b"Wii Sports");
+        let path = write("sports.wbfs", &wbfs);
+        assert_eq!(
+            extract_dolphin_rom_meta(&path),
+            DolphinRomMeta {
+                platform: "wii",
+                game_id: Some("RSPE01".to_string()),
+                internal_title: Some("Wii Sports".to_string()),
+            }
+        );
+        assert_eq!(classify_dolphin_rom(&path), "wii");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clean_rom_title_groups_game_id_and_underscores() {
+        assert_eq!(
+            clean_rom_title("Super_Mario_Galaxy_(USA)_(Rev_1)", None),
+            "Super Mario Galaxy"
+        );
+        assert_eq!(
+            clean_rom_title("Wii Sports [RSPE01] (En,Fr,De,Es,It)", Some("Wii Sports")),
+            "Wii Sports"
+        );
+        assert_eq!(
+            clean_rom_title("SP2E01", Some("Wii Sports Resort")),
+            "Wii Sports Resort"
+        );
+        assert_eq!(clean_rom_title("SP2E01", None), "SP2E01");
+        assert_eq!(
+            clean_rom_title("Game (Europe) (v1.02)", None),
+            "Game"
+        );
+        assert_eq!(
+            clean_rom_title("[RZTP01]", Some("Twilight Princess")),
+            "Twilight Princess"
+        );
+    }
+
+    #[test]
+    fn scan_dolphin_with_roots_dedups_ini_and_extra_dirs() {
+        let root = temp_dir("dolphin-roots");
+        let roms = root.join("roms");
+        let dup = root.join("dup");
+        let extra = root.join("extra");
+        fs::create_dir_all(&roms).unwrap();
+        fs::create_dir_all(&dup).unwrap();
+        fs::create_dir_all(&extra).unwrap();
+
+        let mut rvz = vec![0u8; 0xC0];
+        rvz[0..4].copy_from_slice(b"RVZ\x01");
+        rvz[0x48..0x4C].copy_from_slice(&2u32.to_be_bytes());
+        rvz[0x58..0x5E].copy_from_slice(b"RMKE01");
+        rvz[0x78..0x78 + 14].copy_from_slice(b"Mario Kart Wii");
+        let mario_name = "Mario Kart (USA).rvz";
+        fs::write(roms.join(mario_name), &rvz).unwrap();
+        touch(&dup.join(mario_name));
+        touch(&extra.join("Extra Game (Europe).iso"));
+
+        let ini1 = root.join("cfg1/Dolphin.ini");
+        fs::create_dir_all(ini1.parent().unwrap()).unwrap();
+        fs::write(
+            &ini1,
+            format!(
+                "[General]\nISOPath0 = {}\nISOPaths = 1\nRecursiveISOPaths = True\n",
+                roms.to_string_lossy()
+            ),
+        )
+        .unwrap();
+        let ini2 = root.join("cfg2/Dolphin.ini");
+        fs::create_dir_all(ini2.parent().unwrap()).unwrap();
+        fs::write(
+            &ini2,
+            format!(
+                "[General]\nISOPath0 = {}\nISOPath1 = {}\nISOPaths = 2\nRecursiveISOPaths = True\n",
+                roms.to_string_lossy(),
+                dup.to_string_lossy()
+            ),
+        )
+        .unwrap();
+
+        let games = scan_dolphin_with_roots(
+            &[ini1.clone(), ini2.clone()],
+            &[roms.clone(), extra.clone()],
+            "native",
+            "dolphin-emu",
+        );
+        let titles: Vec<&str> = games.iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(titles, vec!["Extra Game", "Mario Kart"]);
+        let mario = games.iter().find(|g| g.title == "Mario Kart").unwrap();
+        assert_eq!(mario.id, "dolphin:Mario Kart (USA).rvz");
+        assert_eq!(mario.app_id.as_deref(), Some("RMKE01"));
+        assert_eq!(mario.platform.as_deref(), Some("wii"));
+        assert_eq!(mario.exec, "dolphin-emu");
+
+        let appimage = scan_dolphin_with_roots(
+            &[ini1.clone()],
+            &[],
+            "appimage",
+            "/opt/Dolphin.AppImage",
+        );
+        assert_eq!(appimage.len(), 1);
+        assert_eq!(appimage[0].exec, "/opt/Dolphin.AppImage");
+
+        let flatpak = scan_dolphin_with_roots(&[ini1.clone()], &[], "flatpak", "flatpak");
+        assert_eq!(flatpak.len(), 1);
+        assert_eq!(flatpak[0].exec, "flatpak");
+        assert_eq!(
+            flatpak[0].args[0..4],
+            [
+                "run".to_string(),
+                "org.DolphinEmu.dolphin-emu".to_string(),
+                "-b".to_string(),
+                "-e".to_string()
+            ]
+        );
+
+        let no_extra =
+            scan_dolphin_with_roots(&[ini1], &[extra], "none", "");
+        assert_eq!(no_extra.len(), 1);
+        assert_eq!(no_extra[0].title, "Mario Kart");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn scan_dolphin_recursive_depth_limit_and_fullscreen_args() {
         let root = temp_dir("dolphin-recursive");
         let isos = root.join("isos");
@@ -1501,9 +1968,7 @@ ISOPath5 = /no/debe/salir
         )
         .unwrap();
 
-        let mut cfg = base_config();
-        cfg.paths.dolphin_ini = ini.to_string_lossy().into_owned();
-        let games = scan_dolphin(&cfg);
+        let games = scan_dolphin_with_roots(&[ini], &[], "native", "dolphin-emu");
         assert!(games.iter().any(|game| game.title == "DepthGame"));
         assert!(games.iter().any(|game| game.title == "RootGame"));
         assert_eq!(games[0].args[0], "-b");
@@ -1619,9 +2084,8 @@ ISOPath5 = /no/debe/salir
         )
         .unwrap();
 
-        let mut cfg = base_config();
-        cfg.paths.dolphin_ini = root.join("Dolphin.ini").to_string_lossy().into_owned();
-        let games = scan_dolphin(&cfg);
+        let ini = root.join("Dolphin.ini");
+        let games = scan_dolphin_with_roots(&[ini.clone()], &[], "none", "");
         let titles: Vec<&str> = games.iter().map(|g| g.title.as_str()).collect();
         assert_eq!(titles, vec!["Mario", "Metroid", "Zelda Wind Waker"]);
         assert_eq!(games[0].id, "dolphin:Mario.iso");
@@ -1635,8 +2099,7 @@ ISOPath5 = /no/debe/salir
         );
 
         // INI inexistente: vacío, sin pánico.
-        cfg.paths.dolphin_ini = root.join("no-existe.ini").to_string_lossy().into_owned();
-        assert!(scan_dolphin(&cfg).is_empty());
+        assert!(scan_dolphin_with_roots(&[root.join("no-existe.ini")], &[], "none", "").is_empty());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -1695,7 +2158,11 @@ ISOPath5 = /no/debe/salir
         assert!(!by_id("epic:launcher").use_gamescope);
         assert!(by_id("custom:missing").use_gamescope);
         // Orden alfabético por defecto mezclando fuentes.
-        let ordered_ids: Vec<&str> = all.iter().map(|g| g.id.as_str()).collect();
+        let ordered_ids: Vec<&str> = all
+            .iter()
+            .filter(|g| g.source != GameSource::Dolphin)
+            .map(|g| g.id.as_str())
+            .collect();
         assert_eq!(
             ordered_ids,
             vec!["epic:Alan Wake 2", "epic:launcher", "custom:ok", "custom:missing"]

@@ -60,6 +60,20 @@ pub struct GameEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtworkStatus {
+    pub gametdb_enabled: bool,
+    pub steamgriddb_configured: bool,
+    pub cached_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtworkUpdate {
+    pub id: String,
+    pub cover: Option<String>,
+    pub hero: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PepoMotePlayer {
     pub slot: u8,
     pub name: String,
@@ -303,6 +317,8 @@ pub struct AppConfig {
     pub gamescope: GamescopeConfig,
     pub custom_games: Vec<CustomGameConfig>,
     pub app_overrides: HashMap<String, bool>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub steamgriddb_api_key: String,
     #[serde(default = "default_true")]
     pub wizard_completed: bool,
 }
@@ -318,6 +334,7 @@ impl Default for AppConfig {
             gamescope: GamescopeConfig::default(),
             custom_games: Vec::new(),
             app_overrides: HashMap::new(),
+            steamgriddb_api_key: String::new(),
             wizard_completed: default_true(),
         }
     }

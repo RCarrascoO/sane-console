@@ -765,9 +765,35 @@ export function createGamesController(deps = {}) {
       const pref = state.pepomotePrefs?.[g.id] || "auto";
       $("gopt-pepomote-val").textContent = PEPOMOTE_PREF_LABELS[pref] || "Auto";
     }
+    $("gopt-fetch-cover")?.classList.toggle("hidden", !(g.source !== "steam" || !g.cover));
+    if ($("gopt-cover-val")) $("gopt-cover-val").textContent = g.cover ? "Actualizar" : "Buscar";
     $("gopt-validate")?.classList.toggle("hidden", !(isSteam && g.installed));
     $("gopt-uninstall")?.classList.toggle("hidden", !(isSteam && g.installed));
     $("gopt-remove-custom")?.classList.toggle("hidden", g.source !== "custom");
+  }
+
+  function applyArtworkUpdate(upd) {
+    if (!upd?.id) return;
+    const item = state.games?.find((x) => x.id === upd.id);
+    if (!item) return;
+    const selectedId = state.selectedId;
+    const active = document.activeElement;
+    const activeKey = active?.dataset?.navKey || active?.dataset?.id || "";
+    if (upd.cover) item.cover = upd.cover;
+    if (upd.hero) item.hero = upd.hero;
+    renderShelf();
+    renderHero();
+    if (state.gamesView === "all") renderAllGamesGrid();
+    state.selectedId = selectedId;
+    if (active && document.activeElement !== active) {
+      let target = null;
+      if (active.isConnected) target = active;
+      else if (activeKey) {
+        const container = state.gamesView === "all" ? $("games-all-grid") : $("games-shelf");
+        target = container?.querySelector(`[data-nav-key="${cssAttr(activeKey)}"]`) || null;
+      } else if (active.id) target = document.getElementById(active.id);
+      if (target) focusWithNav(target);
+    }
   }
 
   function openGameOptionsModal() {
@@ -1158,6 +1184,19 @@ export function createGamesController(deps = {}) {
       closeSession();
     });
     $("gopt-gamescope")?.addEventListener("click", () => toggleGamescopeForSelected());
+    $("gopt-fetch-cover")?.addEventListener("click", async () => {
+      const g = selectedGame();
+      if (!g) return;
+      toast("Buscando carátula…");
+      const res = await call("artwork_fetch_game", { id: g.id, force: true });
+      if (res && (res.cover || res.hero)) {
+        applyArtworkUpdate(res);
+        syncGameOptionsModal();
+        toast("Carátula actualizada");
+      } else {
+        toast("No se encontró carátula para este juego");
+      }
+    });
     $("gopt-proton")?.addEventListener("click", () => openProtonModal());
     $("gopt-pepomote")?.addEventListener("click", async () => {
       const g = selectedGame();
@@ -1335,6 +1374,7 @@ export function createGamesController(deps = {}) {
     selectProton,
     openGameOptionsModal,
     closeGameOptionsModal,
+    applyArtworkUpdate,
     launchSelected,
     launchGameDirect,
     launchMedia,

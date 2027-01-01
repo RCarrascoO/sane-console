@@ -154,27 +154,179 @@ fn flatpak_has(needle: &str) -> bool {
     false
 }
 
+fn find_dolphin_appimage() -> Option<PathBuf> {
+    let home = home_dir()?;
+    let mut found: Vec<PathBuf> = Vec::new();
+    for dir in [home.join("Applications"), home.join(".local/bin")] {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for path in entries.flatten().map(|entry| entry.path()) {
+            if !path.is_file() {
+                continue;
+            }
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if name.ends_with(".appimage") && name.contains("dolphin") {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found.into_iter().next()
+}
+
+pub fn discover_dolphin_ini_paths_with(
+    cfg: &AppConfig,
+    home: Option<&Path>,
+    xdg_config: Option<&Path>,
+    dolphin_userpath: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(userpath) = dolphin_userpath.filter(|p| !p.as_os_str().is_empty()) {
+        candidates.push(userpath.join("Config").join("Dolphin.ini"));
+    }
+    if !cfg.paths.dolphin_ini.trim().is_empty() {
+        candidates.push(config::expand_tilde(&cfg.paths.dolphin_ini));
+    }
+    if let Some(home) = home {
+        let xdg_base = xdg_config
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| home.join(".config"));
+        candidates.push(xdg_base.join("dolphin-emu").join("Dolphin.ini"));
+    } else if let Some(xdg) = xdg_config {
+        candidates.push(xdg.join("dolphin-emu").join("Dolphin.ini"));
+    }
+    if let Some(home) = home {
+        candidates.push(home.join(".dolphin-emu/Config/Dolphin.ini"));
+        candidates.push(
+            home.join(".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu/Dolphin.ini"),
+        );
+        candidates.push(
+            home.join(".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/Config/Dolphin.ini"),
+        );
+    }
+
+    let mut out = Vec::new();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    for path in candidates {
+        if !path.is_file() {
+            continue;
+        }
+        let key = path.canonicalize().unwrap_or_else(|_| path.clone());
+        if seen.insert(key) {
+            out.push(path);
+        }
+    }
+    out
+}
+
+pub fn discover_dolphin_ini_paths(cfg: &AppConfig) -> Vec<PathBuf> {
+    let home = home_dir();
+    let xdg = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let userpath = std::env::var_os("DOLPHIN_EMU_USERPATH")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    discover_dolphin_ini_paths_with(
+        cfg,
+        home.as_deref(),
+        xdg.as_deref(),
+        userpath.as_deref(),
+    )
+}
+
 pub fn resolve_dolphin_install(cfg: &AppConfig) -> (String, String, PathBuf) {
+    let home = home_dir();
+    let xdg_base = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|h| h.join(".config")));
+    let userpath = std::env::var_os("DOLPHIN_EMU_USERPATH")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
     let expanded_ini = PathBuf::from(config::expand_tilde(&cfg.paths.dolphin_ini));
-    let fallback = home_dir()
-        .unwrap_or_else(|| PathBuf::from("~"))
-        .join(".config/dolphin-emu");
+    let fallback = home
+        .as_ref()
+        .map(|h| h.join(".config/dolphin-emu"))
+        .unwrap_or_else(|| PathBuf::from("~/.config/dolphin-emu"));
     let cfg_dir = expanded_ini
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .map(Path::to_path_buf)
-        .unwrap_or(fallback);
+        .unwrap_or_else(|| fallback.clone());
 
-    if has_bin("dolphin-emu") || has_bin("dolphin-emu-nogui") {
-        ("native".to_string(), "dolphin-emu".to_string(), cfg_dir)
-    } else if flatpak_has("org.DolphinEmu.dolphin-emu") {
-        let config_dir = home_dir()
-            .unwrap_or_else(|| PathBuf::from("~"))
-            .join(".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu");
-        ("flatpak".to_string(), "flatpak".to_string(), config_dir)
-    } else {
-        ("none".to_string(), String::new(), cfg_dir)
+    let mut native_candidates: Vec<PathBuf> = Vec::new();
+    if let Some(userpath) = &userpath {
+        native_candidates.push(userpath.join("Config"));
     }
+    if let Some(parent) = expanded_ini
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        native_candidates.push(parent.to_path_buf());
+    }
+    if let Some(xdg) = &xdg_base {
+        native_candidates.push(xdg.join("dolphin-emu"));
+    }
+    if let Some(home) = &home {
+        native_candidates.push(home.join(".dolphin-emu/Config"));
+    }
+    let native_cfg_dir = native_candidates
+        .iter()
+        .find(|path| path.is_dir())
+        .cloned()
+        .unwrap_or_else(|| {
+            if cfg_dir.is_dir() {
+                cfg_dir.clone()
+            } else {
+                fallback.clone()
+            }
+        });
+
+    if has_bin("dolphin-emu") {
+        return ("native".to_string(), "dolphin-emu".to_string(), native_cfg_dir);
+    }
+    if has_bin("dolphin-emu-nogui") {
+        return (
+            "native".to_string(),
+            "dolphin-emu-nogui".to_string(),
+            native_cfg_dir,
+        );
+    }
+    if let Some(appimage) = find_dolphin_appimage() {
+        return (
+            "appimage".to_string(),
+            appimage.to_string_lossy().into_owned(),
+            native_cfg_dir,
+        );
+    }
+    if flatpak_has("org.DolphinEmu.dolphin-emu") {
+        let mut flatpak_candidates: Vec<PathBuf> = Vec::new();
+        if let Some(home) = &home {
+            flatpak_candidates.push(
+                home.join(".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu"),
+            );
+            flatpak_candidates.push(
+                home.join(".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/Config"),
+            );
+        }
+        let xdg_fallback = xdg_base
+            .as_ref()
+            .map(|xdg| xdg.join("dolphin-emu"))
+            .unwrap_or_else(|| fallback.clone());
+        let config_dir = flatpak_candidates
+            .iter()
+            .find(|path| path.is_dir())
+            .cloned()
+            .unwrap_or_else(|| flatpak_candidates.into_iter().next().unwrap_or(xdg_fallback));
+        return ("flatpak".to_string(), "flatpak".to_string(), config_dir);
+    }
+    ("none".to_string(), String::new(), cfg_dir)
 }
 
 pub fn upsert_dolphin_iso_path(ini: &str, dir: &str) -> String {
@@ -286,18 +438,23 @@ pub fn upsert_dolphin_iso_path(ini: &str, dir: &str) -> String {
 #[allow(dead_code)]
 pub fn dolphin_easy_status(cfg: &AppConfig) -> DolphinEasyStatus {
     let (install_kind, exec_cmd, config_dir) = resolve_dolphin_install(cfg);
-    let ini_path = if install_kind == "flatpak" {
-        config_dir.join("Dolphin.ini")
-    } else {
-        PathBuf::from(config::expand_tilde(&cfg.paths.dolphin_ini))
-    };
-    let ini = fs::read_to_string(&ini_path).unwrap_or_default();
+    let mut rom_dirs: Vec<String> = Vec::new();
+    for ini_path in discover_dolphin_ini_paths(cfg) {
+        let Ok(ini) = fs::read_to_string(ini_path) else {
+            continue;
+        };
+        for dir in crate::library::parse_dolphin_iso_paths(&ini) {
+            if !rom_dirs.iter().any(|existing| existing == &dir) {
+                rom_dirs.push(dir);
+            }
+        }
+    }
     DolphinEasyStatus {
-        installed: install_kind == "native" || install_kind == "flatpak",
+        installed: matches!(install_kind.as_str(), "native" | "appimage" | "flatpak"),
         install_kind,
         exec_cmd,
         config_dir: config_dir.to_string_lossy().into_owned(),
-        rom_dirs: crate::library::parse_dolphin_iso_paths(&ini),
+        rom_dirs,
         flatpak_available: has_bin("flatpak"),
         game_count: crate::library::scan_dolphin(cfg).len(),
     }
@@ -306,7 +463,7 @@ pub fn dolphin_easy_status(cfg: &AppConfig) -> DolphinEasyStatus {
 #[allow(dead_code)]
 pub async fn dolphin_easy_install(cfg: &AppConfig) -> Result<DolphinEasyStatus, String> {
     let (install_kind, _, _) = resolve_dolphin_install(cfg);
-    if install_kind == "native" || install_kind == "flatpak" {
+    if matches!(install_kind.as_str(), "native" | "appimage" | "flatpak") {
         return Ok(dolphin_easy_status(cfg));
     }
     if !has_bin("flatpak") {
@@ -1238,6 +1395,7 @@ mod tests {
             gamescope: Default::default(),
             custom_games: Vec::new(),
             app_overrides: Default::default(),
+            steamgriddb_api_key: String::new(),
             wizard_completed: false,
         }
     }
@@ -1545,5 +1703,60 @@ mod tests {
         )
         .unwrap();
         assert!(ok.custom_games[0].cover.is_none());
+    }
+
+    #[test]
+    fn discover_dolphin_ini_paths_finds_and_deduplicates() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "sane-console-dolphin-ini-{}-{}",
+            std::process::id(),
+            nanos
+        ));
+        let home = root.join("home");
+        let xdg = root.join("xdg");
+        let userpath = root.join("userpath");
+
+        let write_ini = |path: &Path| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "[General]\n").unwrap();
+        };
+        let user_ini = userpath.join("Config/Dolphin.ini");
+        let legacy_ini = home.join(".dolphin-emu/Config/Dolphin.ini");
+        let xdg_ini = xdg.join("dolphin-emu/Dolphin.ini");
+        let flatpak_ini = home
+            .join(".var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu/Dolphin.ini");
+        let flatpak_legacy_ini =
+            home.join(".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/Config/Dolphin.ini");
+        for path in [
+            &user_ini,
+            &legacy_ini,
+            &xdg_ini,
+            &flatpak_ini,
+            &flatpak_legacy_ini,
+        ] {
+            write_ini(path);
+        }
+
+        let mut cfg = base_cfg();
+        cfg.paths.dolphin_ini = legacy_ini.to_string_lossy().into_owned();
+
+        let found =
+            discover_dolphin_ini_paths_with(&cfg, Some(&home), Some(&xdg), Some(&userpath));
+        assert_eq!(
+            found,
+            vec![
+                user_ini,
+                legacy_ini,
+                xdg_ini,
+                flatpak_ini,
+                flatpak_legacy_ini,
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

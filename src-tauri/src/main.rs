@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app_updater;
+mod artwork;
 mod audio;
 mod bluetooth;
 mod config;
@@ -41,8 +42,8 @@ use crate::launcher::SessionManager;
 use crate::modes::InhibitGuard;
 use crate::overlay::QamOverlay;
 use crate::types::{
-    ActiveSession, AppConfig, ConsoleState, DolphinEasyStatus, GameEntry, GamepadInfo,
-    GamingProfile, MediaApp, Mode, NowPlaying, OutputInfo, PepoMoteStatus,
+    ActiveSession, AppConfig, ArtworkStatus, ArtworkUpdate, ConsoleState, DolphinEasyStatus,
+    GameEntry, GamepadInfo, GamingProfile, MediaApp, Mode, NowPlaying, OutputInfo, PepoMoteStatus,
 };
 
 struct AppState {
@@ -1346,6 +1347,78 @@ async fn dolphin_add_rom_dir(
 }
 
 #[tauri::command]
+async fn artwork_status(state: State<'_, AppState>) -> Result<ArtworkStatus, String> {
+    Ok(artwork::get_status(&cfg_snapshot(&state).await))
+}
+
+#[tauri::command]
+async fn artwork_set_sgdb_key(
+    state: State<'_, AppState>,
+    api_key: String,
+) -> Result<ArtworkStatus, String> {
+    let trimmed = api_key.trim();
+    if trimmed.len() > 256 || trimmed.chars().any(|c| c.is_control()) {
+        return Err("Clave de SteamGridDB inválida".to_string());
+    }
+    let mut next = cfg_snapshot(&state).await;
+    next.steamgriddb_api_key = trimmed.to_string();
+    config::save_config(&next)?;
+    {
+        let mut guard = state.cfg.write().await;
+        *guard = next.clone();
+    }
+    if !trimmed.is_empty() {
+        artwork::clear_all_misses();
+    }
+    Ok(artwork::get_status(&next))
+}
+
+#[tauri::command]
+async fn artwork_fetch_missing(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    force: bool,
+) -> Result<usize, String> {
+    let cfg = cfg_snapshot(&state).await;
+    let api_key = config::effective_steamgriddb_key(&cfg);
+    let games = tokio::task::spawn_blocking(move || library::scan_all(&cfg))
+        .await
+        .map_err(|e| e.to_string())?;
+    let count = artwork::fetch_missing(games, api_key, force, move |upd| {
+        let _ = app.emit("artwork-updated", &upd);
+    })
+    .await;
+    Ok(count)
+}
+
+#[tauri::command]
+async fn artwork_fetch_game(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    force: bool,
+) -> Result<Option<ArtworkUpdate>, String> {
+    let cfg = cfg_snapshot(&state).await;
+    let api_key = config::effective_steamgriddb_key(&cfg);
+    let target_id = id.clone();
+    let game = tokio::task::spawn_blocking(move || {
+        library::scan_all(&cfg)
+            .into_iter()
+            .find(|g| g.id == target_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(game) = game else {
+        return Ok(None);
+    };
+    let result = artwork::fetch_for_game(&game, &api_key, force).await;
+    if let Some(ref upd) = result {
+        let _ = app.emit("artwork-updated", upd);
+    }
+    Ok(result)
+}
+
+#[tauri::command]
 async fn close_active_session(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     state.launch_gen.fetch_add(1, Ordering::SeqCst);
     state.overlay_active.store(false, Ordering::SeqCst);
@@ -2113,6 +2186,10 @@ fn main() {
             dolphin_easy_status,
             dolphin_easy_install,
             dolphin_add_rom_dir,
+            artwork_status,
+            artwork_set_sgdb_key,
+            artwork_fetch_missing,
+            artwork_fetch_game,
             close_active_session,
             set_overlay_open,
             focus_console,

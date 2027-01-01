@@ -6,6 +6,7 @@ default_mode = "gaming"
 default_profile = "pc"
 # false abre el asistente de primer arranque (First-Run Wizard) al iniciar.
 wizard_completed = false
+# steamgriddb_api_key = ""
 
 [monitors]
 # Nombres de salida Wayland (consúltalos con `niri msg -j outputs` o `wlr-randr`).

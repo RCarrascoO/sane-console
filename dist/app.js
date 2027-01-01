@@ -30,6 +30,10 @@ const osk = new OnScreenKeyboard({
       const input = $("emu-dolphin-dir-input");
       if (input) input.value = text || "";
       requestAnimationFrame(() => nav.focusEl($("btn-emu-dolphin-add-dir")));
+    } else if (osk.targetInput?.id === "sgdb-key-input") {
+      const input = $("sgdb-key-input");
+      if (input) input.value = text || "";
+      requestAnimationFrame(() => nav.focusEl($("btn-sgdb-save")));
     } else if (osk.targetInput?.id === "upd-pass-input") {
       const input = $("upd-pass-input");
       if (input) input.value = text || "";
@@ -165,6 +169,7 @@ function setTab(tab) {
     views.system.renderAppUpdate?.();
     views.system.refreshUpdates();
     views.system.refreshDolphinEasy?.();
+    views.system.refreshArtworkStatus?.();
     views.system.renderLibraryStats?.();
     connectivity.onTabChanged(tab);
     wizard?.onTabChanged?.(tab);
@@ -277,6 +282,7 @@ function bindGlobalEvents() {
       views.games.renderAllGamesGrid();
       views.system.renderLibraryStats?.();
       toast(`${games.length} juegos encontrados`);
+      call("artwork_fetch_missing", { force: false });
     }
   });
 
@@ -375,6 +381,8 @@ function bindTauriEvents() {
     views.system.renderSfxUi();
   });
 
+  listen("artwork-updated", ({ payload }) => views.games.applyArtworkUpdate?.(payload));
+
   listen("updates-changed", ({ payload }) => {
     if (payload) { state.updates = payload; views.system.renderUpdates(); }
   });
@@ -472,7 +480,7 @@ async function init() {
   bindTauriEvents();
 
   if (isTauri) {
-    const [st, games, media, sf, protons, rec, vk, upd, appUpd, pmPrefs, dolphinEasy] = await Promise.all([
+    const [st, games, media, sf, protons, rec, vk, upd, appUpd, pmPrefs, dolphinEasy, artwork] = await Promise.all([
       call("get_state"),
       call("list_games"),
       call("list_media_apps"),
@@ -484,6 +492,7 @@ async function init() {
       call("app_update_status"),
       call("pepomote_get_game_prefs"),
       call("dolphin_easy_status"),
+      call("artwork_status"),
     ]);
     if (Array.isArray(protons) && protons.length > 0) state.protonTools = protons;
     if (st) {
@@ -501,6 +510,8 @@ async function init() {
     if (appUpd) state.appUpdate = appUpd;
     if (pmPrefs && typeof pmPrefs === "object") state.pepomotePrefs = pmPrefs;
     if (dolphinEasy && typeof dolphinEasy === "object") state.dolphinEasy = dolphinEasy;
+    if (artwork && typeof artwork === "object") state.artwork = artwork;
+    call("artwork_fetch_missing", { force: false });
   } else {
     state.games = PREVIEW_GAMES;
     state.media = PREVIEW_MEDIA;
@@ -532,6 +543,7 @@ async function init() {
   views.system.renderUpdates();
   views.system.renderAppUpdate?.();
   views.system.renderDolphinEasy?.();
+  views.system.renderArtworkStatus?.();
   views.system.renderSfxUi();
   await wizard.init();
   views.system.renderModes();
